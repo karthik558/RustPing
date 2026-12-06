@@ -1,7 +1,7 @@
 // src/db.rs
 use crate::models::{
-    AuditLog, Device, DeviceTemplate, IncidentTicket, MaintenanceWindow, RemoteProbe, SensorType,
-    SiteSettings, StatusPage, User, UserPermissions, UserRole,
+    AuditLog, Device, DeviceGroup, DeviceTemplate, IncidentTicket, MaintenanceWindow, RemoteProbe,
+    SensorType, SiteSettings, StatusPage, User, UserPermissions, UserRole,
 };
 use chrono::Utc;
 use log::info;
@@ -102,6 +102,7 @@ impl Database {
                 disk_space TEXT,
                 ws_status TEXT,
                 prtg_sensors TEXT DEFAULT '[]',
+                paused INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
             );
 
@@ -202,6 +203,14 @@ impl Database {
                 status TEXT NOT NULL,
                 timestamp TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS device_groups (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                parent_group TEXT,
+                created_at TEXT NOT NULL
+            );
             "
         )?;
 
@@ -219,6 +228,7 @@ impl Database {
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN disk_space TEXT", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN ws_status TEXT", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN prtg_sensors TEXT DEFAULT '[]'", []);
+        let _ = conn.execute("ALTER TABLE devices ADD COLUMN paused INTEGER NOT NULL DEFAULT 0", []);
 
         info!("Database schema initialized successfully.");
         Ok(())
@@ -379,7 +389,7 @@ impl Database {
 
     pub fn get_devices(&self) -> Result<Vec<Device>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]') FROM devices")?;
+        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]'), COALESCE(paused, 0) FROM devices")?;
 
         let device_rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
@@ -408,6 +418,7 @@ impl Database {
             let disk_space: Option<String> = row.get(23)?;
             let ws_status: Option<String> = row.get(24)?;
             let prtg_raw: String = row.get(25)?;
+            let paused_int: i64 = row.get(26)?;
 
             let sensors: Vec<SensorType> =
                 serde_json::from_str(&sensors_raw).unwrap_or_else(|_| vec![SensorType::Ping]);
@@ -421,6 +432,7 @@ impl Database {
                 category,
                 sensors,
                 prtg_sensors,
+                paused: paused_int != 0,
                 http_path,
                 port,
                 snmp_community,
@@ -463,9 +475,10 @@ impl Database {
         let sensors_json = serde_json::to_string(&device.sensors).unwrap_or_default();
         let prtg_json = serde_json::to_string(&device.prtg_sensors).unwrap_or_else(|_| "[]".to_string());
 
+        let paused_int: i64 = if device.paused { 1 } else { 0 };
         conn.execute(
-            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors, paused)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,
                 ip=excluded.ip,
@@ -475,8 +488,9 @@ impl Database {
                 port=excluded.port,
                 snmp_community=excluded.snmp_community,
                 parent_device=excluded.parent_device,
-                prtg_sensors=excluded.prtg_sensors",
-            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device, prtg_json],
+                prtg_sensors=excluded.prtg_sensors,
+                paused=excluded.paused",
+            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device, prtg_json, paused_int],
         )?;
 
         Ok(id)
@@ -1307,5 +1321,62 @@ impl Database {
             }));
         }
         Ok(baselines)
+    }
+
+    pub fn get_device_groups(&self) -> Result<Vec<DeviceGroup>> {
+        let conn = self.conn.lock().unwrap();
+        let cnt: i64 = conn.query_row("SELECT COUNT(*) FROM device_groups", [], |r| r.get(0))?;
+        if cnt == 0 {
+            let now = Utc::now().to_rfc3339();
+            let mut cat_stmt = conn.prepare("SELECT DISTINCT category FROM devices WHERE category IS NOT NULL AND category != ''")?;
+            let cats: Vec<String> = cat_stmt.query_map([], |r| r.get(0))?.filter_map(|x| x.ok()).collect();
+            for cat in cats.into_iter().chain(["Network".to_string(), "Services".to_string(), "Database".to_string()]) {
+                let id = Uuid::new_v4().to_string();
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO device_groups (id, name, description, parent_group, created_at) VALUES (?1,?2,'Device Group',NULL,?3)",
+                    params![id, cat, now],
+                );
+            }
+        }
+        let mut stmt = conn.prepare("SELECT id, name, description, parent_group, created_at FROM device_groups ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(DeviceGroup {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                parent_group: row.get(3)?,
+                created_at: row.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn save_device_group(&self, name: &str, description: &str, parent_group: Option<&str>) -> Result<DeviceGroup> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO device_groups (id, name, description, parent_group, created_at)
+             VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(name) DO UPDATE SET description=excluded.description, parent_group=excluded.parent_group",
+            params![id, name, description, parent_group, now],
+        )?;
+        Ok(DeviceGroup {
+            id,
+            name: name.to_string(),
+            description: description.to_string(),
+            parent_group: parent_group.map(|s| s.to_string()),
+            created_at: now,
+        })
+    }
+
+    pub fn delete_device_group(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM device_groups WHERE id=?1", params![id])?;
+        Ok(())
     }
 }

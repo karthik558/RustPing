@@ -33,6 +33,8 @@ pub struct Device {
     pub sensors: Vec<SensorType>,
     #[serde(default)]
     pub prtg_sensors: Vec<String>,
+    #[serde(default)]
+    pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +208,15 @@ pub struct RemoteProbe {
     pub latency_ms: u64,
     pub queue_depth: u64,
     pub last_seen_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DeviceGroup {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub parent_group: Option<String>,
+    pub created_at: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -10,8 +10,9 @@ mod sensors;
 use db::Database;
 use log::{debug, error, info};
 use models::{
-    AuditLog, Device as ModelDevice, DeviceTemplate, IncidentTicket, MaintenanceWindow,
-    RemoteProbe, SensorType, SiteSettings, StatusPage, User, UserPermissions, UserRole,
+    AuditLog, Device as ModelDevice, DeviceGroup, DeviceTemplate, IncidentTicket,
+    MaintenanceWindow, RemoteProbe, SensorType, SiteSettings, StatusPage, User, UserPermissions,
+    UserRole,
 };
 use rocket::fs::{relative, FileServer, NamedFile};
 use rocket::serde::json::Json;
@@ -536,6 +537,8 @@ struct WebDevice {
     sensors: Vec<SensorType>,
     #[serde(default)]
     prtg_sensors: Vec<String>,
+    #[serde(default)]
+    paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     http_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -555,6 +558,7 @@ impl From<WebDevice> for ModelDevice {
             category: web_device.category,
             sensors: web_device.sensors,
             prtg_sensors: web_device.prtg_sensors,
+            paused: web_device.paused,
             http_path: web_device.http_path,
             port: web_device.port,
             snmp_community: web_device.snmp_community,
@@ -2141,6 +2145,112 @@ async fn get_channel_baselines_api(_auth: Auth, db: &State<Database>) -> Json<Ve
     Json(db.get_channel_baselines().unwrap_or_default())
 }
 
+#[get("/api/groups")]
+async fn get_device_groups_api(_auth: Auth, db: &State<Database>) -> Json<Vec<DeviceGroup>> {
+    Json(db.get_device_groups().unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct CreateGroupReq {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    parent_group: Option<String>,
+}
+
+#[post("/api/groups", data = "<req>")]
+async fn save_device_group_api(
+    _auth: ManageDevices,
+    req: Json<CreateGroupReq>,
+    db: &State<Database>,
+) -> Result<Json<DeviceGroup>, Status> {
+    if req.name.trim().is_empty() {
+        return Err(Status::BadRequest);
+    }
+    db.save_device_group(
+        req.name.trim(),
+        req.description.trim(),
+        req.parent_group.as_deref(),
+    )
+    .map(Json)
+    .map_err(|_| Status::InternalServerError)
+}
+
+#[delete("/api/groups/<id>")]
+async fn delete_device_group_api(_auth: ManageDevices, id: &str, db: &State<Database>) -> Status {
+    match db.delete_device_group(id) {
+        Ok(_) => Status::Ok,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[post("/devices/<index>/probe")]
+async fn probe_single_device_api(
+    _auth: ManageDevices,
+    index: usize,
+    devices: &State<SharedDevices>,
+    stores: &State<sensor_lab::SensorRuntimeStores>,
+) -> Result<Json<serde_json::Value>, Status> {
+    let (dev, total_devices) = {
+        let locked = devices.lock().await;
+        if index >= locked.len() {
+            return Err(Status::NotFound);
+        }
+        (locked[index].clone(), locked.len())
+    };
+    let mut prtg_ids = dev.prtg_sensors.clone();
+    // Map core probes to their corresponding sensor_lab IDs if no explicit PRTG sensors attached
+    for s in &dev.sensors {
+        let mapped = match s {
+            SensorType::Ping => "ping",
+            SensorType::Jitter => "ping_jitter_v2",
+            SensorType::Http => "http",
+            SensorType::Https | SensorType::HttpLatency => "http_v2",
+            SensorType::SslCert => "ssl_tls_certificate",
+            SensorType::Dns => "dns_v2",
+            SensorType::Ntp => "sntp_v2",
+            SensorType::Port => "port",
+            SensorType::Ssh => "ssh_load_average_v2",
+            SensorType::Smtp => "smtp",
+            SensorType::Ftp => "ftp_v2",
+            SensorType::Database => "postgresql",
+            SensorType::Snmp | SensorType::Bandwidth => "snmp_traffic_v2",
+            SensorType::CpuLoad => "ssh_load_average_v2",
+            SensorType::DiskSpace => "ssh_disk_free_v2",
+            SensorType::PacketLoss => "ping_jitter",
+            SensorType::WebSocket => "http_content",
+        };
+        if !prtg_ids.iter().any(|x| x == mapped) {
+            prtg_ids.push(mapped.to_string());
+        }
+    }
+
+    let stores_ref = stores.inner();
+    let futs = prtg_ids.into_iter().map(|sid| {
+        let target = if sid.starts_with("http") || sid.contains("ssl") {
+            dev.http_path.clone().unwrap_or_else(|| dev.ip.clone())
+        } else {
+            dev.ip.clone()
+        };
+        let req = sensor_lab::SensorRunRequest {
+            sensor_id: sid,
+            target,
+            port: dev.port,
+            community: dev.snmp_community.clone(),
+            ..Default::default()
+        };
+        async move { sensor_lab::run_sensor_probe(&req, stores_ref, total_devices).await }
+    });
+    let results = futures::future::join_all(futs).await;
+    Ok(Json(json!({
+        "device_name": dev.name,
+        "device_ip": dev.ip,
+        "count": results.len(),
+        "results": results,
+    })))
+}
+
 fn build_rocket(
     devices: SharedDevices,
     db: Database,
@@ -2208,6 +2318,10 @@ fn build_rocket(
                 get_remote_probes_api,
                 probe_heartbeat_api,
                 get_channel_baselines_api,
+                get_device_groups_api,
+                save_device_group_api,
+                delete_device_group_api,
+                probe_single_device_api,
             ],
         )
         .mount(
@@ -2500,7 +2614,9 @@ async fn main() {
                     .as_deref()
                     .map(|p| !p.trim().is_empty() && down_parents.contains(p.trim()))
                     .unwrap_or(false);
-                let effective_ping = if parent_down {
+                let effective_ping = if dev.paused {
+                    "Paused".to_string()
+                } else if parent_down {
                     "Paused (Dependency)".to_string()
                 } else {
                     ping_result.clone()
@@ -2512,12 +2628,13 @@ async fn main() {
                 status.update_ping(effective_ping.clone());
                 status.http_status = http_status.clone();
 
-                let is_down_now = !parent_down
+                let is_down_now = !dev.paused
+                    && !parent_down
                     && (effective_ping == "Down"
                         || effective_ping == "Unreachable"
                         || http_status.as_deref() == Some("Down"));
 
-                if !parent_down && !alerts_suppressed && is_down_now != status.was_down {
+                if !dev.paused && !parent_down && !alerts_suppressed && is_down_now != status.was_down {
                     status.was_down = is_down_now;
                     alerted_transitions.insert(dev.id.clone().unwrap_or_default(), is_down_now);
                 }
@@ -2724,7 +2841,7 @@ mod e2e_tests {
 
     async fn create_test_client() -> Client {
         let db = Database::new(":memory:").expect("test db");
-        let devices: SharedDevices = Arc::new(Mutex::new(Vec::new()));
+        let devices: SharedDevices = Arc::new(Mutex::new(db.get_devices().unwrap_or_default()));
         let email_service = EmailService::new();
         let stores = sensor_lab::SensorRuntimeStores::new();
         Client::tracked(build_rocket(devices, db, email_service, stores))
@@ -2941,6 +3058,51 @@ mod e2e_tests {
         let baselines: Vec<serde_json::Value> = client.get("/api/analytics/baselines").dispatch().await.into_json().await.unwrap();
         assert!(!baselines.is_empty());
         assert_eq!(baselines[0]["anomaly"], json!(true));
+
+        // 6. Multi-Group CRUD + Device Pause/Resume + On-Demand Single-Device Probe
+        let grp_res = client.post("/api/groups").json(&json!({
+            "name": "DMZ Edge",
+            "description": "External firewall & proxy tier",
+            "parent_group": "Root"
+        })).dispatch().await;
+        assert_eq!(grp_res.status(), Status::Ok);
+        let created_grp: DeviceGroup = grp_res.into_json().await.unwrap();
+        assert_eq!(created_grp.name, "DMZ Edge");
+        let groups: Vec<DeviceGroup> = client.get("/api/groups").dispatch().await.into_json().await.unwrap();
+        assert!(groups.iter().any(|g| g.name == "DMZ Edge"));
+
+        let before_devs: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
+        let new_idx = before_devs.len();
+        assert_eq!(
+            client.post("/devices").json(&json!({
+                "name": "DMZ GW",
+                "ip": "127.0.0.1",
+                "category": "DMZ Edge",
+                "sensors": ["Ping"],
+                "prtg_sensors": ["system_uptime"]
+            })).dispatch().await.status(),
+            Status::Ok
+        );
+        let probe_res = client.post(format!("/devices/{}/probe", new_idx)).dispatch().await;
+        assert_eq!(probe_res.status(), Status::Ok);
+        let probe_body: serde_json::Value = probe_res.into_json().await.unwrap();
+        assert!(probe_body["count"].as_u64().unwrap() >= 2);
+
+        assert_eq!(
+            client.put(format!("/devices/{}", new_idx)).json(&json!({
+                "name": "DMZ GW",
+                "ip": "127.0.0.1",
+                "category": "DMZ Edge",
+                "sensors": ["Ping"],
+                "prtg_sensors": ["system_uptime"],
+                "paused": true
+            })).dispatch().await.status(),
+            Status::Ok
+        );
+        let devs: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
+        let dmz = devs.iter().find(|d| d["name"] == "DMZ GW").unwrap();
+        assert_eq!(dmz["paused"], json!(true));
+        assert_eq!(client.delete(format!("/api/groups/{}", created_grp.id)).dispatch().await.status(), Status::Ok);
     }
 }
 

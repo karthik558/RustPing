@@ -5,8 +5,8 @@ import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
   Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
-  CloudCog, Database, Download, FileClock, Gauge, LayoutDashboard, LogOut,
-  Menu, Mail, Moon, Network, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
+  CloudCog, Database, Download, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, LogOut,
+  Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
   PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
   ZoomIn, ZoomOut, Maximize2, Calendar
@@ -418,10 +418,196 @@ function deviceSensorSummaryBadges(device) {
 const isEditingDevice = ref(false)
 const editingDeviceIndex = ref(-1)
 
+const deviceGroups = ref([])
+const showGroupForm = ref(false)
+const groupForm = reactive({ name: '', description: '', parent_group: 'Root' })
+const expandedGroups = ref(Object.create(null))
+const expandedDevices = ref(Object.create(null))
+const selectedDeviceIp = ref(null)
+const selectedSensorKey = ref(null)
+const activeDeviceTab = ref('overview')
+const deviceGraphRange = ref('live')
+const deviceScanLoading = ref(false)
+const deviceProbeResults = ref(Object.create(null))
+const inlineSettingsForm = reactive({
+  name: '', ip: '', category: 'Network', port: null, http_path: '', snmp_community: '', parent_device: '', paused: false
+})
+
+const deviceInspectorTabs = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'channels', label: 'Channel list' },
+  { id: 'graph', label: 'Graph' },
+  { id: 'info', label: 'Info' },
+  { id: 'log', label: 'Log' },
+  { id: 'about', label: 'About Device' },
+  { id: 'settings', label: 'Settings' }
+]
+
 const availableCategories = computed(() => {
   const defaults = ['Network', 'Services', 'Storage', 'External', 'Database', 'Security', 'Telemetry']
+  const groups = deviceGroups.value.map(g => g.name).filter(Boolean)
   const existing = devices.value.map(d => d.category).filter(Boolean)
-  return Array.from(new Set([...defaults, ...existing]))
+  return Array.from(new Set([...defaults, ...groups, ...existing]))
+})
+
+async function loadDeviceGroups() {
+  if (!isAuthenticated.value) return
+  try {
+    const res = await fetch('/api/groups', { headers: { Accept: 'application/json' } })
+    if (res.ok) {
+      deviceGroups.value = await res.json()
+      deviceGroups.value.forEach(g => {
+        if (expandedGroups.value[g.name] === undefined) expandedGroups.value[g.name] = true
+      })
+    }
+  } catch { /* ignore */ }
+}
+
+async function createDeviceGroup() {
+  const name = groupForm.name.trim()
+  if (!name) {
+    flash('Group name is required.')
+    return
+  }
+  try {
+    const res = await fetch('/api/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        description: groupForm.description.trim(),
+        parent_group: groupForm.parent_group || 'Root'
+      })
+    })
+    if (!res.ok) throw new Error()
+    await loadDeviceGroups()
+    expandedGroups.value[name] = true
+    groupForm.name = ''
+    groupForm.description = ''
+    showGroupForm.value = false
+    flash(`Group "${name}" created.`)
+  } catch {
+    flash('Could not create group.')
+  }
+}
+
+async function deleteDeviceGroup(group) {
+  const inUse = devices.value.some(d => (d.category || 'Uncategorized') === group.name)
+  if (inUse && !window.confirm(`Group "${group.name}" still contains devices. Remove the group record anyway?`)) return
+  if (!inUse && !window.confirm(`Delete group "${group.name}"?`)) return
+  try {
+    const res = await fetch(`/api/groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
+    if (!res.ok) throw new Error()
+    await loadDeviceGroups()
+    flash(`Removed group "${group.name}".`)
+  } catch {
+    flash('Could not remove group.')
+  }
+}
+
+function getDeviceSensorStatus(device, sensorName, kind) {
+  if (device.paused || device.ping_status === 'Paused') return { state: 'paused', label: 'Paused', reading: 'Paused' }
+  const cached = deviceProbeResults.value[device.ip]?.results?.find(r => r.sensor_id === sensorName || r.sensor_name === sensorName)
+  if (cached) {
+    const state = cached.status === 'Down' ? 'down' : (cached.status === 'Warning' || cached.status === 'Blocked') ? 'warning' : 'up'
+    const firstCh = cached.channels && cached.channels.length ? `${cached.channels[0].value} ${cached.channels[0].unit || ''}`.trim() : cached.status
+    return { state, label: cached.status, reading: firstCh }
+  }
+  if (kind === 'core') {
+    const rawMap = {
+      Ping: device.ping_status,
+      Http: device.http_status,
+      Https: device.http_status,
+      SslCert: device.ssl_status,
+      Dns: device.dns_status,
+      Database: device.db_status,
+      Ssh: device.ssh_status,
+      Smtp: device.smtp_status,
+      Ntp: device.ntp_status,
+      Ftp: device.ftp_status,
+      Jitter: device.jitter_status,
+      HttpLatency: device.http_latency,
+      PacketLoss: device.packet_loss,
+      CpuLoad: device.cpu_load,
+      DiskSpace: device.disk_space,
+      WebSocket: device.ws_status,
+      Bandwidth: device.bandwidth_usage != null ? `${Number(device.bandwidth_usage).toFixed(1)} Mbps` : null
+    }
+    const raw = rawMap[sensorName]
+    if (!raw) {
+      if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') return { state: 'down', label: device.ping_status, reading: device.ping_status }
+      return { state: 'up', label: 'Monitoring', reading: device.ping_status || 'Up' }
+    }
+    const lower = String(raw).toLowerCase()
+    if (lower.includes('down') || lower.includes('fail') || lower.includes('expired') || lower.includes('unreachable') || lower.includes('error')) {
+      return { state: 'down', label: 'Down', reading: String(raw) }
+    }
+    if (lower.includes('warn') || lower.includes('expir') || lower.includes('paused')) {
+      return { state: 'warning', label: 'Warning', reading: String(raw) }
+    }
+    return { state: 'up', label: 'Up', reading: String(raw) }
+  }
+  if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') {
+    return { state: 'down', label: 'Host Down', reading: 'Host Down' }
+  }
+  return { state: 'up', label: 'Attached', reading: 'Ready' }
+}
+
+function getDeviceAttachedSensors(device) {
+  if (!device) return []
+  const catalogById = Object.create(null)
+  sensorCatalog.value.forEach(s => { catalogById[s.id] = s })
+  const items = []
+  ;(device.sensors || []).forEach(key => {
+    const spec = coreSensorSpecs.find(c => c.key === key)
+    const status = getDeviceSensorStatus(device, key, 'core')
+    items.push({
+      uid: `core:${key}`,
+      key,
+      name: spec ? spec.name : key,
+      kind: 'core',
+      adapter: spec ? spec.adapter : 'probe',
+      group: spec ? spec.group : 'Core Monitor',
+      support_tier: 'live_verified',
+      ...status
+    })
+  })
+  ;(device.prtg_sensors || []).forEach(id => {
+    const meta = catalogById[id]
+    const status = getDeviceSensorStatus(device, id, 'prtg')
+    items.push({
+      uid: `prtg:${id}`,
+      key: id,
+      name: meta ? meta.name : id,
+      kind: 'prtg',
+      adapter: meta ? meta.adapter : 'collector',
+      group: meta && meta.categories?.length ? meta.categories.join(', ') : 'PRTG Catalog',
+      support_tier: meta ? (meta.support_tier || 'catalog') : 'catalog',
+      ...status
+    })
+  })
+  return items
+}
+
+function deviceAggregateState(device) {
+  if (device.paused || device.ping_status === 'Paused') return 'paused'
+  if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') return 'down'
+  const sensors = getDeviceAttachedSensors(device)
+  if (sensors.some(s => s.state === 'down')) return 'down'
+  if (sensors.some(s => s.state === 'warning')) return 'warning'
+  return 'up'
+}
+
+const deviceStatusCounts = computed(() => {
+  const counts = { all: devices.value.length, up: 0, warn: 0, down: 0, paused: 0 }
+  devices.value.forEach(d => {
+    const st = deviceAggregateState(d)
+    if (st === 'paused') counts.paused++
+    else if (st === 'down') counts.down++
+    else if (st === 'warning') counts.warn++
+    else counts.up++
+  })
+  return counts
 })
 
 function onCategorySelectChange(e) {
@@ -1235,14 +1421,321 @@ const filteredDevices = computed(() => {
   return devices.value.filter(d => {
     const s = search.value.toLowerCase()
     const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || (d.category && d.category.toLowerCase().includes(s))
+    const agg = deviceAggregateState(d)
     const matchesStatus = statusFilter.value === 'all'
-      || (statusFilter.value === 'online' && (d.ping_status === 'Up' || d.ping_status === true))
-      || (statusFilter.value === 'offline' && (d.ping_status === 'Down' || d.ping_status === false || d.ping_status === 'Unreachable'))
+      || (statusFilter.value === 'online' && agg === 'up')
+      || (statusFilter.value === 'warning' && agg === 'warning')
+      || (statusFilter.value === 'offline' && agg === 'down')
+      || (statusFilter.value === 'paused' && agg === 'paused')
     const matchesCategory = selectedCategoryFilter.value === 'all' || d.category === selectedCategoryFilter.value
     const matchesTag = selectedTagFilter.value === 'all' || (Array.isArray(d.tags) && d.tags.includes(selectedTagFilter.value))
     return matchesSearch && matchesStatus && matchesCategory && matchesTag
   })
 })
+
+const groupedDeviceTree = computed(() => {
+  const s = search.value.trim().toLowerCase()
+  const matched = devices.value.filter(d => {
+    const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || (d.category && d.category.toLowerCase().includes(s))
+    const agg = deviceAggregateState(d)
+    const matchesStatus = statusFilter.value === 'all'
+      || (statusFilter.value === 'online' && agg === 'up')
+      || (statusFilter.value === 'warning' && agg === 'warning')
+      || (statusFilter.value === 'offline' && agg === 'down')
+      || (statusFilter.value === 'paused' && agg === 'paused')
+    const matchesCategory = selectedCategoryFilter.value === 'all' || (d.category || 'Network') === selectedCategoryFilter.value
+    return matchesSearch && matchesStatus && matchesCategory
+  })
+
+  const groupMap = Object.create(null)
+  const groupRecords = Object.create(null)
+  deviceGroups.value.forEach(g => {
+    groupRecords[g.name] = g
+    if (selectedCategoryFilter.value === 'all' || selectedCategoryFilter.value === g.name) {
+      groupMap[g.name] = { name: g.name, record: g, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
+    }
+  })
+  matched.forEach(d => {
+    const gName = d.category || 'Network'
+    if (!groupMap[gName]) {
+      groupMap[gName] = { name: gName, record: groupRecords[gName] || null, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
+    }
+    const sensors = getDeviceAttachedSensors(d)
+    const agg = deviceAggregateState(d)
+    if (agg === 'paused') groupMap[gName].paused++
+    else if (agg === 'down') groupMap[gName].down++
+    else if (agg === 'warning') groupMap[gName].warn++
+    else groupMap[gName].up++
+    groupMap[gName].devices.push({
+      device: d,
+      agg,
+      sensors,
+      up: sensors.filter(x => x.state === 'up').length,
+      warn: sensors.filter(x => x.state === 'warning').length,
+      down: sensors.filter(x => x.state === 'down').length,
+      paused: sensors.filter(x => x.state === 'paused').length
+    })
+  })
+
+  return Object.values(groupMap).sort((a, b) => b.devices.length - a.devices.length || a.name.localeCompare(b.name))
+})
+
+const selectedDevice = computed(() => {
+  if (selectedDeviceIp.value) {
+    const found = devices.value.find(d => d.ip === selectedDeviceIp.value)
+    if (found) return found
+  }
+  return filteredDevices.value[0] || devices.value[0] || null
+})
+
+const selectedDeviceSensors = computed(() => getDeviceAttachedSensors(selectedDevice.value))
+const selectedSensorObj = computed(() => {
+  if (!selectedSensorKey.value || !selectedDevice.value) return null
+  return selectedDeviceSensors.value.find(s => s.uid === selectedSensorKey.value) || null
+})
+
+const selectedDeviceChannels = computed(() => {
+  const dev = selectedDevice.value
+  if (!dev) return []
+  const channels = []
+  const probeRes = deviceProbeResults.value[dev.ip]
+  if (probeRes && Array.isArray(probeRes.results)) {
+    probeRes.results.forEach(r => {
+      if (selectedSensorObj.value && r.sensor_id !== selectedSensorObj.value.key && r.sensor_name !== selectedSensorObj.value.key) return
+      ;(r.channels || []).forEach(ch => {
+        const valStr = String(ch.value ?? '').trim()
+        const unitStr = String(ch.unit || '').trim()
+        const display = !unitStr || valStr.toLowerCase().includes(unitStr.toLowerCase()) ? valStr : `${valStr} ${unitStr}`
+        channels.push({
+          name: ch.name,
+          sensor: r.sensor_name || r.sensor_id,
+          value: ch.value,
+          unit: unitStr,
+          display,
+          status: r.status || 'Up',
+          pct: unitStr === '%' ? Math.min(100, Math.max(0, parseFloat(valStr) || 0)) : Math.min(100, Math.max(12, Math.round((parseFloat(valStr) || 18) % 100))),
+          min: ch.min ?? '—',
+          max: ch.max ?? '—'
+        })
+      })
+    })
+  }
+  const devLogs = logs.value.filter(l => l.device && (l.device === dev.name || l.device.startsWith(dev.name + ' (')))
+  const baselineMatches = channelBaselines.value.filter(b => b.device_name === dev.name)
+  baselineMatches.forEach(b => {
+    if (!channels.some(c => c.name === b.channel_name)) {
+      const latestVal = b.latest ?? b.latest_value ?? 0
+      const unitStr = String(b.unit || '').trim()
+      channels.push({
+        name: b.channel_name,
+        sensor: 'Baseline Monitor',
+        value: latestVal,
+        unit: unitStr,
+        display: `${latestVal}${unitStr ? ' ' + unitStr : ''}`,
+        status: b.anomaly ? 'Warning' : 'Up',
+        pct: Math.min(100, Math.max(10, Math.round(Number(latestVal) || 20))),
+        min: b.mean != null ? `mean ${b.mean}` : (b.mean_value != null ? `mean ${b.mean_value}` : '—'),
+        max: `z=${b.z_score ?? 0}`
+      })
+    }
+  })
+  if (dev.bandwidth_usage != null && !channels.some(c => c.name === 'Bandwidth Throughput')) {
+    channels.push({ name: 'Bandwidth Throughput', sensor: 'SNMP / Interface', value: dev.bandwidth_usage, unit: 'Mbps', display: `${Number(dev.bandwidth_usage).toFixed(1)} Mbps`, status: dev.paused ? 'Paused' : 'Up', pct: Math.min(100, Math.round((Number(dev.bandwidth_usage) || 0) / 10)), min: '0 Mbps', max: '1000 Mbps' })
+  }
+  if (dev.ping_status && !channels.some(c => c.name === 'ICMP Reachability')) {
+    channels.push({ name: 'ICMP Reachability', sensor: 'Ping', value: dev.ping_status === 'Up' ? 100 : 0, unit: '%', display: dev.ping_status, status: dev.ping_status, pct: dev.ping_status === 'Up' ? 100 : 0, min: '0%', max: '100%' })
+  }
+  if (dev.http_status && !channels.some(c => c.name === 'HTTP Availability')) {
+    channels.push({ name: 'HTTP Availability', sensor: 'HTTP/HTTPS', value: dev.http_status, unit: '', display: dev.http_status, status: String(dev.http_status).includes('Up') ? 'Up' : 'Down', pct: String(dev.http_status).includes('Up') ? 100 : 0, min: '—', max: '—' })
+  }
+  if (dev.http_latency && !channels.some(c => c.name === 'HTTP Response TTFB')) {
+    const ms = parseFloat(String(dev.http_latency)) || 0
+    channels.push({ name: 'HTTP Response TTFB', sensor: 'HttpLatency', value: ms, unit: 'ms', display: String(dev.http_latency), status: 'Up', pct: Math.min(100, Math.round(ms / 5)), min: '1 ms', max: '500 ms' })
+  }
+  if (dev.cpu_load && !channels.some(c => c.name === 'CPU Load')) {
+    const pct = parseFloat(String(dev.cpu_load)) || 0
+    channels.push({ name: 'CPU Load', sensor: 'CpuLoad', value: pct, unit: '%', display: String(dev.cpu_load), status: pct > 85 ? 'Warning' : 'Up', pct: Math.min(100, Math.round(pct)), min: '0%', max: '100%' })
+  }
+  if (dev.disk_space && !channels.some(c => c.name === 'Disk Usage')) {
+    const pct = parseFloat(String(dev.disk_space)) || 0
+    channels.push({ name: 'Disk Usage', sensor: 'DiskSpace', value: pct, unit: '%', display: String(dev.disk_space), status: pct > 90 ? 'Warning' : 'Up', pct: Math.min(100, Math.round(pct)), min: '0%', max: '100%' })
+  }
+  if (devLogs.length && !channels.some(c => c.name === 'Logged Checks')) {
+    channels.push({ name: 'Logged Checks', sensor: 'History', value: devLogs.length, unit: 'events', display: `${devLogs.length} events`, status: 'Up', pct: 100, min: '—', max: '—' })
+  }
+  return channels
+})
+
+const selectedDeviceLogs = computed(() => {
+  const dev = selectedDevice.value
+  if (!dev) return []
+  return logs.value
+    .filter(l => l.device && (l.device === dev.name || l.device.startsWith(dev.name + ' (') || l.device.includes(dev.ip)))
+    .slice()
+    .reverse()
+    .slice(0, 60)
+})
+
+const selectedDeviceUptimePct = computed(() => {
+  const devLogs = selectedDeviceLogs.value
+  if (!devLogs.length) return selectedDevice.value?.ping_status === 'Up' ? '100.0%' : '—'
+  const ok = devLogs.filter(l => !l.down).length
+  return `${((ok / devLogs.length) * 100).toFixed(1)}%`
+})
+
+const selectedDeviceGraphPoints = computed(() => {
+  const dev = selectedDevice.value
+  if (!dev) return { bw: [0], up: [100] }
+  const devLogs = logs.value.filter(l => l.device && (l.device === dev.name || l.device.startsWith(dev.name + ' (')))
+  const sliceSize = deviceGraphRange.value === 'live' ? 16 : deviceGraphRange.value === '2d' ? 28 : deviceGraphRange.value === '30d' ? 40 : 50
+  const recent = devLogs.slice(-sliceSize)
+  if (!recent.length) {
+    const baseBw = Number(dev.bandwidth_usage) || 12
+    return {
+      bw: Array.from({ length: 12 }, (_, i) => Math.max(1, Math.round((baseBw + (i % 3) * 2) * 10) / 10)),
+      up: Array.from({ length: 12 }, () => dev.ping_status === 'Down' ? 0 : 100)
+    }
+  }
+  return {
+    bw: recent.map(l => parseFloat(String(l.bandwidth || '0')) || 0),
+    up: recent.map(l => l.down ? 0 : 100)
+  }
+})
+
+function buildMiniPolyline(vals, maxVal) {
+  if (!vals.length) return '0,130'
+  const max = Math.max(1, maxVal || Math.max(...vals))
+  const w = 480
+  const h = 110
+  return vals.map((v, i) => {
+    const x = vals.length === 1 ? 0 : Math.round((i / (vals.length - 1)) * w) + 32
+    const y = Math.round(126 - (Math.min(max, Math.max(0, v)) / max) * h)
+    return `${x},${y}`
+  }).join(' ')
+}
+
+function selectTreeDevice(device, sensorUid = null) {
+  selectedDeviceIp.value = device.ip
+  selectedSensorKey.value = sensorUid
+  expandedGroups.value[device.category || 'Network'] = true
+  expandedDevices.value[device.ip] = true
+}
+
+function toggleGroupExpand(name) {
+  expandedGroups.value[name] = !isGroupExpanded(name)
+}
+
+function isGroupExpanded(name) {
+  return expandedGroups.value[name] !== false
+}
+
+function toggleDeviceExpand(ip) {
+  expandedDevices.value[ip] = !isDeviceExpanded(ip)
+}
+
+function isDeviceExpanded(ip) {
+  return expandedDevices.value[ip] !== false
+}
+
+watch(selectedDevice, (dev) => {
+  if (!dev) return
+  Object.assign(inlineSettingsForm, {
+    name: dev.name || '',
+    ip: dev.ip || '',
+    category: dev.category || 'Network',
+    port: dev.port || null,
+    http_path: dev.http_path || '',
+    snmp_community: dev.snmp_community || '',
+    parent_device: dev.parent_device || '',
+    paused: Boolean(dev.paused)
+  })
+}, { immediate: true })
+
+async function togglePauseDevice(device) {
+  const idx = devices.value.indexOf(device)
+  if (idx < 0) return
+  try {
+    const nextPaused = !device.paused
+    const payload = {
+      name: device.name,
+      ip: device.ip,
+      category: device.category || 'Network',
+      sensors: [...(device.sensors || [])],
+      prtg_sensors: [...(device.prtg_sensors || [])],
+      paused: nextPaused,
+      port: device.port || null,
+      http_path: device.http_path || null,
+      snmp_community: device.snmp_community || null,
+      parent_device: device.parent_device || null
+    }
+    const res = await fetch(`/devices/${idx}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    if (!res.ok) throw new Error()
+    await loadDevices()
+    flash(nextPaused ? `${device.name} paused.` : `${device.name} resumed.`)
+  } catch {
+    flash('Could not update device pause state.')
+  }
+}
+
+async function scanDeviceNow(device) {
+  const idx = devices.value.indexOf(device)
+  if (idx < 0) return
+  deviceScanLoading.value = true
+  try {
+    const res = await fetch(`/devices/${idx}/probe`, { method: 'POST' })
+    if (!res.ok) throw new Error()
+    const body = await res.json()
+    deviceProbeResults.value = {
+      ...deviceProbeResults.value,
+      [device.ip]: { results: body.results || [], scannedAt: new Date().toLocaleTimeString() }
+    }
+    await loadDevices()
+    await loadLogs()
+    await loadChannelBaselines()
+    flash(`Scanned ${device.name}: ${body.count} sensors evaluated.`)
+  } catch {
+    flash(`Live scan failed for ${device.name}.`)
+  } finally {
+    deviceScanLoading.value = false
+  }
+}
+
+async function saveInlineDeviceSettings() {
+  const dev = selectedDevice.value
+  if (!dev) return
+  const idx = devices.value.indexOf(dev)
+  if (idx < 0) return
+  try {
+    const payload = {
+      name: inlineSettingsForm.name.trim() || dev.name,
+      ip: inlineSettingsForm.ip.trim() || dev.ip,
+      category: inlineSettingsForm.category.trim() || 'Network',
+      sensors: [...(dev.sensors || [])],
+      prtg_sensors: [...(dev.prtg_sensors || [])],
+      paused: Boolean(inlineSettingsForm.paused),
+      port: inlineSettingsForm.port ? Number(inlineSettingsForm.port) : null,
+      http_path: inlineSettingsForm.http_path.trim() || null,
+      snmp_community: inlineSettingsForm.snmp_community.trim() || null,
+      parent_device: inlineSettingsForm.parent_device.trim() || null
+    }
+    const res = await fetch(`/devices/${idx}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    if (!res.ok) throw new Error()
+    selectedDeviceIp.value = payload.ip
+    await loadDevices()
+    await loadDeviceGroups()
+    flash(`Saved settings for ${payload.name}.`)
+  } catch {
+    flash('Could not save device settings.')
+  }
+}
 
 
 const logSelectedDevice = ref('all')
@@ -1696,6 +2189,7 @@ async function addDevice() {
     ...deviceForm, 
     sensors: [...deviceForm.sensors],
     prtg_sensors: [...(deviceForm.prtg_sensors || [])],
+    paused: isEditingDevice.value && editingDeviceIndex.value >= 0 ? Boolean(devices.value[editingDeviceIndex.value]?.paused) : false,
     port: deviceForm.port ? Number(deviceForm.port) : null,
     snmp_community: deviceForm.snmp_community || null,
     parent_device: deviceForm.parent_device || null,
@@ -1714,9 +2208,11 @@ async function addDevice() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       })
       if (!response.ok) throw new Error()
+      selectedDeviceIp.value = payload.ip
       flash(`${payload.name} is now being monitored.`)
     }
     await loadDevices()
+    await loadDeviceGroups()
   } catch {
     flash('Could not save this device.')
     return
@@ -1953,7 +2449,7 @@ watch(route, async next => {
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
-  if (next === 'devices') { await loadSensorLab(); await loadDeviceTemplates() }
+  if (next === 'devices') { await loadDeviceGroups(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await loadRemoteProbes()
   if (next === 'statuspages') {
     try {
@@ -2002,6 +2498,7 @@ onMounted(async () => {
   handleHash()
   if (isAuthenticated.value) {
     loadDevices()
+    loadDeviceGroups()
     loadNotifications()
     loadSystemInfo()
     resetInactivityTimer()
@@ -2146,8 +2643,22 @@ onBeforeUnmount(() => {
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
           <span class="brand-wordmark auth-wordmark"><b>RUST</b><em>PING</em></span>
         </button>
-        <section class="auth-copy"><div class="eyebrow"><span></span> Secure network console</div><h1>Signal is waiting.<br /><em>Step inside.</em></h1><p>One protected surface for the health, history, and control of your network.</p><div class="auth-metric"><span><Signal :size="18" /></span><div><small>SERVICE STATUS</small><strong>Monitoring engine ready</strong></div><i class="live-dot"></i></div></section>
-        <section class="login-panel"><div><small>AUTHENTICATION / 01</small><h2>Welcome back.</h2><p>Use your RustPing operator credentials.</p></div><form @submit.prevent="login"><label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label><label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label><p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p><button class="signal-button" type="submit">Enter console <ArrowRight :size="16" /></button></form></section>
+        <section class="auth-copy">
+          <h1>Infrastructure Monitoring</h1>
+          <p>Unified network telemetry, multi-protocol probes, and alert management.</p>
+        </section>
+        <section class="login-panel">
+          <div>
+            <h2>Operator Sign In</h2>
+            <p>Enter your credentials to access the monitoring console.</p>
+          </div>
+          <form @submit.prevent="login">
+            <label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label>
+            <label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label>
+            <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
+            <button class="signal-button" type="submit">Sign in <ArrowRight :size="16" /></button>
+          </form>
+        </section>
       </main>
     </template>
 
@@ -2441,18 +2952,447 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'devices'">
-              <div class="page-title"><div><h1>Monitored devices</h1><p>Manage every target and the checks assigned to it.</p></div><button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button></div>
-
-              <!-- Integrated Category Filter Bar -->
-              <div class="view-switch-bar" style="margin-bottom: 12px; width: 100%;">
-                <button :class="{active: selectedCategoryFilter === 'all'}" @click="selectedCategoryFilter = 'all'">All Categories ({{ devices.length }})</button>
-                <button v-for="cat in categoryStats" :key="cat.name" :class="{active: selectedCategoryFilter === cat.name}" @click="selectedCategoryFilter = cat.name">
-                  {{ cat.name }} ({{ cat.count }})
-                </button>
+              <div class="page-title">
+                <div>
+                  <h1>Device &amp; Group Tree</h1>
+                  <p>Organize infrastructure into multi-level groups, inspect attached sensors, and manage live channels.</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="showGroupForm = !showGroupForm">
+                    <FolderPlus :size="15" /> New Group
+                  </button>
+                  <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal">
+                    <Plus :size="15" /> Add Device
+                  </button>
+                </div>
               </div>
 
-              <div class="table-tools"><label><Search :size="16" /><input v-model="search" placeholder="Search name, IP, or category" /></label><div><button :class="{active: statusFilter === 'all'}" @click="statusFilter = 'all'">All Status</button><button :class="{active: statusFilter === 'online'}" @click="statusFilter = 'online'">Online</button><button :class="{active: statusFilter === 'offline'}" @click="statusFilter = 'offline'">Offline</button></div></div>
-              <section class="data-table"><div class="table-row table-head"><span>Device</span><span>Address</span><span>Category</span><span>Sensors</span><span>Status</span><span style="display:flex;justify-content:flex-end;"></span></div><div v-for="device in filteredDevices" :key="device.ip" class="table-row"><span class="device-cell"><i :class="{offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}"></i><b>{{ device.name }}</b></span><span class="mono">{{ device.ip }}</span><span>{{ device.category }}</span><span class="sensor-list" :title="deviceSensorSummaryBadges(device).join(', ')"><b v-for="sensor in deviceSensorSummaryBadges(device).slice(0, 4)" :key="sensor">{{ sensor }}</b><b v-if="deviceSensorSummaryBadges(device).length > 4">+{{ deviceSensorSummaryBadges(device).length - 4 }} more</b></span><span><em :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</em></span><span style="display:flex;justify-content:flex-end;gap:5px;"><button v-if="currentUser?.permissions?.manage_devices" class="icon-button" :aria-label="`Edit ${device.name}`" @click="editDevice(device)"><Pencil :size="15" /></button><button v-if="currentUser?.permissions?.manage_devices" class="icon-button danger-button" :aria-label="`Delete ${device.name}`" @click="deleteDevice(device)"><Trash2 :size="15" /></button></span></div><div v-if="!filteredDevices.length" class="empty-state"><Search :size="24" /><strong>No devices found</strong><span>Try another search or filter.</span></div></section>
+              <!-- Global Filter & PRTG Status Strip -->
+              <div class="prtg-top-toolbar">
+                <label class="prtg-search-box">
+                  <Search :size="15" />
+                  <input v-model="search" placeholder="Filter by keyword, device name, IP, or group..." />
+                </label>
+                <div class="prtg-status-pills">
+                  <button :class="['prtg-status-chip', {active: statusFilter === 'all'}]" @click="statusFilter = 'all'">
+                    All <b>{{ deviceStatusCounts.all }}</b>
+                  </button>
+                  <button :class="['prtg-status-chip up', {active: statusFilter === 'online'}]" @click="statusFilter = 'online'">
+                    <i class="dot"></i> Up <b>{{ deviceStatusCounts.up }}</b>
+                  </button>
+                  <button :class="['prtg-status-chip warn', {active: statusFilter === 'warning'}]" @click="statusFilter = 'warning'">
+                    <i class="dot"></i> Warning <b>{{ deviceStatusCounts.warn }}</b>
+                  </button>
+                  <button :class="['prtg-status-chip down', {active: statusFilter === 'offline'}]" @click="statusFilter = 'offline'">
+                    <i class="dot"></i> Down <b>{{ deviceStatusCounts.down }}</b>
+                  </button>
+                  <button :class="['prtg-status-chip paused', {active: statusFilter === 'paused'}]" @click="statusFilter = 'paused'">
+                    <i class="dot"></i> Paused <b>{{ deviceStatusCounts.paused }}</b>
+                  </button>
+                </div>
+                <CustomSelect
+                  v-model="selectedCategoryFilter"
+                  compact
+                  min-width="180px"
+                  :options="[{ label: `All Groups (${devices.length})`, value: 'all' }, ...availableCategories.map(c => ({ label: c, value: c }))]"
+                />
+              </div>
+
+              <!-- Split Pane: Left Group Tree | Right 7-Tab Inspector -->
+              <div class="prtg-split">
+                <!-- Left Pane: Multi-Group Hierarchy + Device & Sensor Tiles -->
+                <aside class="prtg-tree-pane">
+                  <div class="prtg-tree-head">
+                    <strong>ROOT / MONITORING TREE</strong>
+                    <span class="mono" style="font-size:10px;color:var(--muted)">{{ groupedDeviceTree.length }} groups · {{ devices.length }} devices</span>
+                  </div>
+
+                  <div v-if="showGroupForm" class="prtg-group-inline">
+                    <input v-model="groupForm.name" placeholder="Group name (e.g. Core Routers, DMZ)..." />
+                    <input v-model="groupForm.description" placeholder="Description (optional)" />
+                    <button class="signal-button compact" style="min-height:32px;padding:0 12px" @click="createDeviceGroup">Create</button>
+                    <button class="outline-button compact" style="min-height:32px;padding:0 10px" @click="showGroupForm = false"><X :size="14" /></button>
+                  </div>
+
+                  <div class="prtg-tree-body">
+                    <div v-for="grp in groupedDeviceTree" :key="grp.name" class="prtg-group-node">
+                      <div :class="['prtg-group-row', {open: isGroupExpanded(grp.name)}]" @click="toggleGroupExpand(grp.name)">
+                        <ChevronDown v-if="isGroupExpanded(grp.name)" :size="15" />
+                        <ChevronRight v-else :size="15" />
+                        <Folder :size="15" style="color:var(--lime)" />
+                        <span class="prtg-group-title">{{ grp.name }}</span>
+                        <div class="prtg-count-strip">
+                          <span v-if="grp.down" class="prtg-badge-down">{{ grp.down }}</span>
+                          <span v-if="grp.warn" class="prtg-badge-warn">{{ grp.warn }}</span>
+                          <span v-if="grp.paused" class="prtg-badge-paused">{{ grp.paused }}</span>
+                          <span class="prtg-badge-up">{{ grp.up }}</span>
+                        </div>
+                        <button
+                          v-if="grp.record && currentUser?.permissions?.manage_devices"
+                          class="icon-button danger-button"
+                          style="width:22px;height:22px"
+                          :aria-label="`Delete group ${grp.name}`"
+                          @click.stop="deleteDeviceGroup(grp.record)"
+                        >
+                          <Trash2 :size="12" />
+                        </button>
+                      </div>
+
+                      <div v-if="isGroupExpanded(grp.name)" class="prtg-device-list">
+                        <div v-if="!grp.devices.length" style="font-size:11px;color:var(--muted);padding:6px 4px">
+                          Empty group — assign or add a device here.
+                        </div>
+                        <div
+                          v-for="entry in grp.devices"
+                          :key="entry.device.ip"
+                          :class="['prtg-device-node', {selected: selectedDevice?.ip === entry.device.ip}]"
+                        >
+                          <div class="prtg-device-head" @click="selectTreeDevice(entry.device)">
+                            <button
+                              type="button"
+                              class="icon-button"
+                              style="width:22px;height:22px"
+                              :aria-label="`Toggle ${entry.device.name} sensors`"
+                              @click.stop="toggleDeviceExpand(entry.device.ip)"
+                            >
+                              <ChevronDown v-if="isDeviceExpanded(entry.device.ip)" :size="12" />
+                              <ChevronRight v-else :size="12" />
+                            </button>
+                            <Server :size="14" style="color:var(--muted)" />
+                            <div class="prtg-device-meta">
+                              <strong>{{ entry.device.name }}</strong>
+                              <small>{{ entry.device.ip }} · {{ entry.sensors.length }} sensors</small>
+                            </div>
+                            <div class="prtg-count-strip">
+                              <span v-if="entry.down" class="prtg-badge-down">{{ entry.down }}</span>
+                              <span v-if="entry.warn" class="prtg-badge-warn">{{ entry.warn }}</span>
+                              <span v-if="entry.paused" class="prtg-badge-paused">II {{ entry.paused }}</span>
+                              <span v-if="entry.up" class="prtg-badge-up">{{ entry.up }}</span>
+                            </div>
+                          </div>
+
+                          <div v-if="isDeviceExpanded(entry.device.ip)" class="prtg-sensor-tiles">
+                            <button
+                              v-for="s in entry.sensors"
+                              :key="s.uid"
+                              type="button"
+                              :class="['prtg-sensor-tile', s.state, {selected: selectedDevice?.ip === entry.device.ip && selectedSensorKey === s.uid}]"
+                              @click="selectTreeDevice(entry.device, s.uid)"
+                            >
+                              <b>{{ s.name }}</b>
+                              <small>{{ s.reading }}</small>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div v-if="!groupedDeviceTree.length" class="empty-state">
+                      <Search :size="24" />
+                      <strong>No groups or devices match</strong>
+                      <span>Clear your filter or create a new group and device.</span>
+                    </div>
+                  </div>
+                </aside>
+
+                <!-- Right Pane: PRTG-Style 7-Tab Device & Sensor Inspector -->
+                <section v-if="selectedDevice" class="prtg-detail-pane">
+                  <header class="prtg-detail-header">
+                    <div>
+                      <div class="prtg-crumb">
+                        Root / {{ selectedDevice.category || 'Network' }} / {{ selectedDevice.name }}
+                        <span v-if="selectedSensorObj"> / {{ selectedSensorObj.name }}</span>
+                      </div>
+                      <div class="prtg-detail-title">
+                        <Activity v-if="selectedSensorObj" :size="19" style="color:var(--lime)" />
+                        <Server v-else :size="19" style="color:var(--lime)" />
+                        <h2>{{ selectedSensorObj ? selectedSensorObj.name : selectedDevice.name }}</h2>
+                        <span :class="['status-pill', {offline: deviceAggregateState(selectedDevice) === 'down'}]">
+                          <i></i>{{ selectedDevice.paused ? 'Paused' : formatStatus(selectedDevice) }}
+                        </span>
+                      </div>
+                    </div>
+                    <div class="prtg-detail-actions">
+                      <button v-if="selectedSensorObj" class="outline-button compact" style="min-height:32px;padding:0 10px" @click="selectedSensorKey = null">
+                        All Sensors
+                      </button>
+                      <button
+                        v-if="currentUser?.permissions?.manage_devices"
+                        class="outline-button compact"
+                        style="min-height:32px;padding:0 10px"
+                        :disabled="deviceScanLoading"
+                        @click="scanDeviceNow(selectedDevice)"
+                      >
+                        <RefreshCw :class="{spin: deviceScanLoading}" :size="13" /> Scan Now
+                      </button>
+                      <button
+                        v-if="currentUser?.permissions?.manage_devices"
+                        class="outline-button compact"
+                        style="min-height:32px;padding:0 10px"
+                        @click="togglePauseDevice(selectedDevice)"
+                      >
+                        <Play v-if="selectedDevice.paused" :size="13" />
+                        <Pause v-else :size="13" />
+                        {{ selectedDevice.paused ? 'Resume' : 'Pause' }}
+                      </button>
+                      <button
+                        v-if="currentUser?.permissions?.manage_devices"
+                        class="outline-button compact"
+                        style="min-height:32px;padding:0 10px"
+                        @click="editDevice(selectedDevice)"
+                      >
+                        <Pencil :size="13" /> Edit Sensors
+                      </button>
+                      <button
+                        v-if="currentUser?.permissions?.manage_devices"
+                        class="icon-button danger-button"
+                        style="width:32px;height:32px"
+                        :aria-label="`Delete ${selectedDevice.name}`"
+                        @click="deleteDevice(selectedDevice)"
+                      >
+                        <Trash2 :size="14" />
+                      </button>
+                    </div>
+                  </header>
+
+                  <!-- Last Status Message Strip -->
+                  <div :class="['prtg-status-banner', {down: deviceAggregateState(selectedDevice) === 'down', paused: selectedDevice.paused}]">
+                    <span>
+                      <b>Last Message:</b>
+                      <template v-if="selectedDevice.paused">Monitoring paused manually by operator.</template>
+                      <template v-else-if="selectedSensorObj">{{ selectedSensorObj.label }} · Reading: {{ selectedSensorObj.reading }}</template>
+                      <template v-else>
+                        {{ formatStatus(selectedDevice) }}
+                        <template v-if="selectedDevice.http_status"> · HTTP: {{ selectedDevice.http_status }}</template>
+                        <template v-if="selectedDevice.ssl_status"> · SSL: {{ selectedDevice.ssl_status }}</template>
+                      </template>
+                    </span>
+                    <span>
+                      {{ deviceProbeResults[selectedDevice.ip]?.scannedAt ? `Scanned ${deviceProbeResults[selectedDevice.ip].scannedAt}` : 'Engine polling: 30s interval' }}
+                    </span>
+                  </div>
+
+                  <!-- 7 Requested Tabs -->
+                  <nav class="prtg-tabs" aria-label="Device inspector tabs">
+                    <button
+                      v-for="tab in deviceInspectorTabs"
+                      :key="tab.id"
+                      :class="{active: activeDeviceTab === tab.id}"
+                      @click="activeDeviceTab = tab.id"
+                    >
+                      {{ tab.label }}
+                    </button>
+                  </nav>
+
+                  <!-- Tab Body -->
+                  <div class="prtg-tab-body">
+                    <!-- 1. OVERVIEW TAB -->
+                    <template v-if="activeDeviceTab === 'overview'">
+                      <div class="prtg-meta-strip">
+                        <div><small>TARGET HOST</small><strong class="mono">{{ selectedDevice.ip }}</strong></div>
+                        <div><small>GROUP</small><strong>{{ selectedDevice.category || 'Network' }}</strong></div>
+                        <div><small>UPTIME SLA</small><strong>{{ selectedDeviceUptimePct }}</strong></div>
+                        <div><small>ATTACHED SENSORS</small><strong>{{ selectedDeviceSensors.length }}</strong></div>
+                        <div><small>INTERVAL</small><strong>30s</strong></div>
+                        <div><small>PARENT DEPENDENCY</small><strong>{{ selectedDevice.parent_device || 'None' }}</strong></div>
+                      </div>
+
+                      <div class="panel-title" style="margin-bottom:10px">
+                        <div><small>CHANNEL GAUGES</small><h2>Primary Readings</h2></div>
+                        <button @click="activeDeviceTab = 'channels'">View Channel List <ArrowRight :size="12" /></button>
+                      </div>
+                      <div class="prtg-channel-cards">
+                        <div v-for="ch in selectedDeviceChannels" :key="ch.name" class="prtg-channel-card">
+                          <small>{{ ch.name }}</small>
+                          <strong>{{ ch.display }}</strong>
+                          <div class="prtg-gauge-track">
+                            <div :class="['prtg-gauge-fill', {warn: ch.status === 'Warning', down: ch.status === 'Down'}]" :style="{width: `${ch.pct}%`}"></div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="panel-title" style="margin-bottom:10px">
+                        <div><small>MAPPED PROBES</small><h2>All Attached Sensors ({{ selectedDeviceSensors.length }})</h2></div>
+                        <button v-if="currentUser?.permissions?.manage_devices" @click="editDevice(selectedDevice)">+ Add / Remove Sensors</button>
+                      </div>
+                      <div class="prtg-sensor-tiles" style="padding:0;border:0;background:transparent">
+                        <button
+                          v-for="s in selectedDeviceSensors"
+                          :key="s.uid"
+                          type="button"
+                          :class="['prtg-sensor-tile', s.state, {selected: selectedSensorKey === s.uid}]"
+                          @click="selectTreeDevice(selectedDevice, s.uid)"
+                        >
+                          <b>{{ s.name }}</b>
+                          <small>{{ s.adapter.toUpperCase() }} · {{ s.reading }}</small>
+                        </button>
+                      </div>
+                    </template>
+
+                    <!-- 2. CHANNEL LIST TAB -->
+                    <template v-else-if="activeDeviceTab === 'channels'">
+                      <div class="panel-title">
+                        <div><small>LIVE TELEMETRY &amp; BASELINES</small><h2>Channel List ({{ selectedDeviceChannels.length }})</h2></div>
+                        <button class="outline-button compact" style="min-height:30px;padding:0 10px" @click="scanDeviceNow(selectedDevice)">Refresh Channels</button>
+                      </div>
+                      <div class="data-table">
+                        <div class="table-row table-head" style="grid-template-columns:1.4fr 1.2fr 1fr .8fr .8fr .8fr">
+                          <span>Channel</span><span>Sensor Source</span><span>Last Value</span><span>Minimum</span><span>Maximum</span><span>Status</span>
+                        </div>
+                        <div v-for="ch in selectedDeviceChannels" :key="ch.name" class="table-row" style="grid-template-columns:1.4fr 1.2fr 1fr .8fr .8fr .8fr">
+                          <b>{{ ch.name }}</b>
+                          <span class="mono">{{ ch.sensor }}</span>
+                          <strong class="mono">{{ ch.display }}</strong>
+                          <span class="mono">{{ ch.min }}</span>
+                          <span class="mono">{{ ch.max }}</span>
+                          <span><em :class="['status-pill', {offline: ch.status === 'Down'}]"><i></i>{{ ch.status }}</em></span>
+                        </div>
+                      </div>
+                    </template>
+
+                    <!-- 3. GRAPH TAB -->
+                    <template v-else-if="activeDeviceTab === 'graph'">
+                      <div class="panel-title">
+                        <div><small>HISTORICAL &amp; LIVE GRAPHS</small><h2>Device Performance</h2></div>
+                        <div class="view-switch-bar">
+                          <button :class="{active: deviceGraphRange === 'live'}" @click="deviceGraphRange = 'live'">Live</button>
+                          <button :class="{active: deviceGraphRange === '2d'}" @click="deviceGraphRange = '2d'">2 Days</button>
+                          <button :class="{active: deviceGraphRange === '30d'}" @click="deviceGraphRange = '30d'">30 Days</button>
+                          <button :class="{active: deviceGraphRange === '365d'}" @click="deviceGraphRange = '365d'">365 Days</button>
+                        </div>
+                      </div>
+                      <div class="dashboard-grid">
+                        <article class="panel span-6">
+                          <div class="panel-title"><div><small>BANDWIDTH CHANNEL</small><h2>Throughput (Mbps)</h2></div><span>{{ selectedDevice.bandwidth_usage != null ? `${Number(selectedDevice.bandwidth_usage).toFixed(1)} Mbps` : 'N/A' }}</span></div>
+                          <div class="chart-box compact">
+                            <svg viewBox="0 0 540 150" class="svg-chart">
+                              <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                              <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                              <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                              <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
+                            </svg>
+                          </div>
+                        </article>
+                        <article class="panel span-6">
+                          <div class="panel-title"><div><small>AVAILABILITY CHANNEL</small><h2>Reachability (%)</h2></div><span>{{ selectedDeviceUptimePct }}</span></div>
+                          <div class="chart-box compact">
+                            <svg viewBox="0 0 540 150" class="svg-chart">
+                              <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                              <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                              <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                              <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.up, 100)" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
+                            </svg>
+                          </div>
+                        </article>
+                      </div>
+                    </template>
+
+                    <!-- 4. INFO TAB -->
+                    <template v-else-if="activeDeviceTab === 'info'">
+                      <div class="prtg-info-grid">
+                        <div class="prtg-info-card"><small>DEVICE NAME</small><strong>{{ selectedDevice.name }}</strong></div>
+                        <div class="prtg-info-card"><small>TARGET ADDRESS</small><strong class="mono">{{ selectedDevice.ip }}</strong></div>
+                        <div class="prtg-info-card"><small>GROUP / CATEGORY</small><strong>{{ selectedDevice.category || 'Network' }}</strong></div>
+                        <div class="prtg-info-card"><small>DEPENDENCY PARENT</small><strong class="mono">{{ selectedDevice.parent_device || 'Root Probe (Direct)' }}</strong></div>
+                        <div class="prtg-info-card"><small>TARGET PORT</small><strong class="mono">{{ selectedDevice.port || 'Auto / Protocol Default' }}</strong></div>
+                        <div class="prtg-info-card"><small>HTTP MONITOR URL</small><strong class="mono">{{ selectedDevice.http_path || 'Not configured' }}</strong></div>
+                        <div class="prtg-info-card"><small>SNMP COMMUNITY</small><strong class="mono">{{ selectedDevice.snmp_community ? 'Configured (hidden)' : 'public (default)' }}</strong></div>
+                        <div class="prtg-info-card"><small>MONITORING STATE</small><strong>{{ selectedDevice.paused ? 'Paused' : 'Active (30s poll)' }}</strong></div>
+                        <div class="prtg-info-card"><small>HISTORICAL CHECKS</small><strong>{{ selectedDeviceLogs.length }} logged events shown</strong></div>
+                      </div>
+                    </template>
+
+                    <!-- 5. LOG TAB -->
+                    <template v-else-if="activeDeviceTab === 'log'">
+                      <div class="panel-title">
+                        <div><small>DEVICE EVENT LOG</small><h2>History for {{ selectedDevice.name }}</h2></div>
+                        <a class="outline-button compact" style="min-height:30px;padding:0 10px" :href="`/export_log?devices=${encodeURIComponent(selectedDevice.name)}&format=csv`"><Download :size="13" /> Export CSV</a>
+                      </div>
+                      <section class="terminal-log">
+                        <div class="log-head"><b>DEVICE LOG STREAM</b><small>{{ selectedDeviceLogs.length }} ENTRIES</small></div>
+                        <div v-for="entry in selectedDeviceLogs" :key="entry.timestamp + entry.device" class="log-line">
+                          <span class="mono">{{ entry.timestamp }}</span>
+                          <b :class="{down: entry.down}">{{ entry.down ? 'DOWN' : 'OK' }}</b>
+                          <strong>{{ entry.device }}</strong>
+                          <em>{{ entry.ping }}</em>
+                          <em>{{ entry.http }}</em>
+                          <small>{{ entry.bandwidth }}</small>
+                        </div>
+                        <div v-if="!selectedDeviceLogs.length" class="empty-state" style="min-height:140px">
+                          <History :size="20" />
+                          <strong>No log events recorded yet for {{ selectedDevice.name }}</strong>
+                          <span>Click "Scan Now" or wait for the next 30-second monitoring cycle.</span>
+                        </div>
+                      </section>
+                    </template>
+
+                    <!-- 6. ABOUT DEVICE TAB -->
+                    <template v-else-if="activeDeviceTab === 'about'">
+                      <div class="panel-title">
+                        <div><small>SENSOR ADAPTER &amp; CAPABILITY INVENTORY</small><h2>About {{ selectedDevice.name }}</h2></div>
+                        <span>{{ selectedDeviceSensors.length }} PROBES CONFIGURED</span>
+                      </div>
+                      <div class="data-table">
+                        <div class="table-row table-head" style="grid-template-columns:1.6fr 1fr .9fr .9fr 1fr">
+                          <span>Sensor Name</span><span>Catalog Group</span><span>Adapter</span><span>Classification</span><span>Current Reading</span>
+                        </div>
+                        <div v-for="s in selectedDeviceSensors" :key="s.uid" class="table-row" style="grid-template-columns:1.6fr 1fr .9fr .9fr 1fr">
+                          <b>{{ s.name }}</b>
+                          <span>{{ s.group }}</span>
+                          <span class="mono">{{ s.adapter }}</span>
+                          <span class="mono">{{ s.support_tier }}</span>
+                          <span class="mono">{{ s.reading }}</span>
+                        </div>
+                      </div>
+                    </template>
+
+                    <!-- 7. SETTINGS TAB -->
+                    <template v-else-if="activeDeviceTab === 'settings'">
+                      <div class="panel-title">
+                        <div><small>DEVICE CONFIGURATION</small><h2>Settings for {{ selectedDevice.name }}</h2></div>
+                        <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="editDevice(selectedDevice)">
+                          <Sliders :size="14" /> Configure Attached Sensors ({{ selectedDeviceSensors.length }})
+                        </button>
+                      </div>
+                      <div class="field-grid">
+                        <label>Device Name<input v-model="inlineSettingsForm.name" /></label>
+                        <label>IP Address / Hostname<input v-model="inlineSettingsForm.ip" /></label>
+                        <label>Assigned Group / Category
+                          <div style="margin-top:6px">
+                            <CustomSelect
+                              v-model="inlineSettingsForm.category"
+                              min-width="100%"
+                              :options="availableCategories.map(c => ({ label: c, value: c }))"
+                            />
+                          </div>
+                        </label>
+                        <label>Parent Dependency IP<input v-model="inlineSettingsForm.parent_device" placeholder="Optional gateway IP" /></label>
+                        <label>Target Port<input v-model.number="inlineSettingsForm.port" type="number" placeholder="Optional custom port" /></label>
+                        <label>HTTP/HTTPS Probe URL<input v-model="inlineSettingsForm.http_path" placeholder="https://host/health" /></label>
+                        <label>SNMP Community String<input v-model="inlineSettingsForm.snmp_community" placeholder="public" /></label>
+                        <label>Monitoring State
+                          <div style="margin-top:10px;display:flex;align-items:center;gap:10px">
+                            <input type="checkbox" v-model="inlineSettingsForm.paused" />
+                            <span>Pause monitoring probes for this device</span>
+                          </div>
+                        </label>
+                      </div>
+                      <div style="display:flex;gap:10px;margin-top:20px">
+                        <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="saveInlineDeviceSettings">Save Device Settings</button>
+                        <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="scanDeviceNow(selectedDevice)">Run Verification Scan</button>
+                      </div>
+                    </template>
+                  </div>
+                </section>
+
+                <section v-else class="prtg-detail-pane">
+                  <div class="empty-state" style="min-height:360px">
+                    <Server :size="28" />
+                    <strong>No device selected</strong>
+                    <span>Add a device or select an entry from the monitoring tree on the left.</span>
+                  </div>
+                </section>
+              </div>
             </template>
 
             <template v-else-if="route === 'sensors'">
