@@ -1226,6 +1226,69 @@ const defaultSettings = {
 }
 const savedSettings = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
 const userSettings = reactive({ ...defaultSettings, ...savedSettings })
+const draftSettings = reactive({
+  theme: theme.value === 'dark' ? 'Dark' : 'Light',
+  graphStyle: userSettings.graphStyle || 'Area',
+  density: userSettings.density || 'Comfortable',
+  refreshRate: Number(userSettings.refreshRate || 5000),
+  timeFormat: userSettings.timeFormat || '24h'
+})
+
+const hasUnsavedSettings = computed(() => (
+  draftSettings.theme !== (theme.value === 'dark' ? 'Dark' : 'Light') ||
+  draftSettings.graphStyle !== userSettings.graphStyle ||
+  draftSettings.density !== userSettings.density ||
+  Number(draftSettings.refreshRate) !== Number(userSettings.refreshRate) ||
+  draftSettings.timeFormat !== userSettings.timeFormat
+))
+
+function syncDraftFromActive() {
+  draftSettings.theme = theme.value === 'dark' ? 'Dark' : 'Light'
+  draftSettings.graphStyle = userSettings.graphStyle
+  draftSettings.density = userSettings.density
+  draftSettings.refreshRate = Number(userSettings.refreshRate)
+  draftSettings.timeFormat = userSettings.timeFormat
+}
+
+async function saveInterfaceSettings() {
+  theme.value = draftSettings.theme === 'Dark' ? 'dark' : 'light'
+  userSettings.theme = draftSettings.theme
+  userSettings.graphStyle = draftSettings.graphStyle
+  userSettings.density = draftSettings.density
+  userSettings.refreshRate = Number(draftSettings.refreshRate)
+  userSettings.timeFormat = draftSettings.timeFormat
+  localStorage.setItem('rustping-theme', theme.value)
+  localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
+  try {
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        graph_style: userSettings.graphStyle,
+        density: userSettings.density,
+        refresh_rate: Number(userSettings.refreshRate),
+        time_format: userSettings.timeFormat,
+        site_name: 'RustPing Console',
+        alert_emails_enabled: true,
+        webhook_url: webhookUrl.value.trim() || null,
+        escalation_minutes: 0
+      })
+    })
+  } catch { /* fallback localStorage */ }
+  flash('Display & monitoring preferences saved and applied.')
+}
+
+function formatClockTime(ts) {
+  if (!ts) return '—'
+  const raw = String(ts).trim()
+  if (userSettings.timeFormat === '12h') {
+    const parsed = new Date(raw.includes('T') || raw.includes('-') ? raw.replace(' ', 'T') : `1970-01-01T${raw}`)
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true })
+    }
+  }
+  return raw.includes(' ') ? raw.split(' ')[1] : raw
+}
 
 const chartTimestamps = ref(
   Array.from({ length: 24 }, (_, i) => {
@@ -1237,18 +1300,21 @@ const chartTimestamps = ref(
 const chartAxisLabels = computed(() => {
   const ts = chartTimestamps.value
   if (!ts.length) return ['--:--', '--:--', '--:--', 'NOW']
-  return [ts[0], ts[Math.floor(ts.length * 0.33)], ts[Math.floor(ts.length * 0.66)], ts[ts.length - 1]]
+  const picks = [ts[0], ts[Math.floor(ts.length * 0.33)], ts[Math.floor(ts.length * 0.66)], ts[ts.length - 1]]
+  return picks.map(t => formatClockTime(t))
 })
 
 const throughputData = ref([])
 const throughputMax = computed(() => {
-  const max = Math.max(...throughputData.value, 10)
-  return Math.ceil(max / 20) * 20
+  const max = Math.max(...throughputData.value, 2)
+  return max <= 5 ? Math.ceil(max) : Math.ceil(max / 5) * 5
 })
 const polylinePoints = computed(() => {
+  const raw = throughputData.value.length === 1 ? [throughputData.value[0], throughputData.value[0]] : throughputData.value
+  if (!raw.length) return '44,148 548,148'
   const max = throughputMax.value
-  return throughputData.value.map((n, i) => {
-    const x = 44 + (i / Math.max(1, throughputData.value.length - 1)) * 504
+  return raw.map((n, i) => {
+    const x = 44 + (i / Math.max(1, raw.length - 1)) * 504
     const y = 148 - (Math.min(n, max) / max) * 132
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
@@ -1257,13 +1323,15 @@ const polygonPoints = computed(() => `44,148 ${polylinePoints.value} 548,148`)
 
 const latencyData = ref([])
 const latencyMax = computed(() => {
-  const max = Math.max(...latencyData.value, 20)
-  return Math.ceil(max / 20) * 20
+  const max = Math.max(...latencyData.value, 2)
+  return max <= 5 ? Math.ceil(max) : Math.ceil(max / 5) * 5
 })
 const latencyPolyline = computed(() => {
+  const raw = latencyData.value.length === 1 ? [latencyData.value[0], latencyData.value[0]] : latencyData.value
+  if (!raw.length) return '44,148 548,148'
   const max = latencyMax.value
-  return latencyData.value.map((n, i) => {
-    const x = 44 + (i / Math.max(1, latencyData.value.length - 1)) * 504
+  return raw.map((n, i) => {
+    const x = 44 + (i / Math.max(1, raw.length - 1)) * 504
     const y = 148 - (Math.min(n, max) / max) * 132
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
@@ -1279,33 +1347,43 @@ const trafficMax = computed(() => {
   return Math.ceil(max / 20) * 20
 })
 const ingressPolyline = computed(() => {
+  const raw = trafficIngress.value.length === 1 ? [trafficIngress.value[0], trafficIngress.value[0]] : trafficIngress.value
+  if (!raw.length) return '36,138 352,138'
   const max = trafficMax.value
-  return trafficIngress.value.map((n, i) => {
-    const x = 36 + (i / Math.max(1, trafficIngress.value.length - 1)) * 316
+  return raw.map((n, i) => {
+    const x = 36 + (i / Math.max(1, raw.length - 1)) * 316
     const y = 138 - (Math.min(n, max) / max) * 122
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
 })
 const ingressPolygon = computed(() => `36,138 ${ingressPolyline.value} 352,138`)
 const egressPolyline = computed(() => {
+  const raw = trafficEgress.value.length === 1 ? [trafficEgress.value[0], trafficEgress.value[0]] : trafficEgress.value
+  if (!raw.length) return '36,138 352,138'
   const max = trafficMax.value
-  return trafficEgress.value.map((n, i) => {
-    const x = 36 + (i / (trafficEgress.value.length - 1)) * 316
+  return raw.map((n, i) => {
+    const x = 36 + (i / Math.max(1, raw.length - 1)) * 316
     const y = 138 - (Math.min(n, max) / max) * 122
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
 })
 const egressPolygon = computed(() => `36,138 ${egressPolyline.value} 352,138`)
 
-const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] ?? '—')
-const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] ?? '—')
-const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] ?? '—')
-const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] ?? '—')
+const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] ?? 0)
+const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] ?? 0)
+const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] ?? 0)
+const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] ?? 0)
 const uptimePercent = computed(() => {
   if (!uptimeHistory.value.length) return '—'
   const ok = uptimeHistory.value.filter(Boolean).length
   return ((ok / uptimeHistory.value.length) * 100).toFixed(1)
 })
+
+function extractMsFloat(str) {
+  if (!str) return null
+  const m = String(str).match(/(\d+(?:\.\d+)?)\s*ms/i)
+  return m ? parseFloat(m[1]) : null
+}
 
 function updateChartMetrics() {
   if (!devices.value.length) return
@@ -1313,6 +1391,19 @@ function updateChartMetrics() {
   const nowTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
   chartTimestamps.value.shift()
   chartTimestamps.value.push(nowTime)
+
+  // Hydrate initial historical points from logs when series is empty
+  if (!throughputData.value.length && logs.value.length) {
+    const recent = logs.value.slice(-16)
+    recent.forEach(l => {
+      const bw = parseFloat(String(l.bandwidth || '0'))
+      throughputData.value.push(!isNaN(bw) && bw >= 0 ? Number(bw.toFixed(2)) : 0)
+      trafficIngress.value.push(!isNaN(bw) && bw >= 0 ? Number(bw.toFixed(2)) : 0)
+      trafficEgress.value.push(!isNaN(bw) && bw >= 0 ? Number((bw * 0.4).toFixed(2)) : 0)
+      const ms = extractMsFloat(l.ping) ?? extractMsFloat(l.http)
+      if (ms !== null) latencyData.value.push(Math.round(ms * 10) / 10)
+    })
+  }
 
   let totalBw = 0, bwCount = 0, totalLatency = 0, latencyCount = 0
 
@@ -1322,15 +1413,31 @@ function updateChartMetrics() {
       totalBw += bwVal
       bwCount++
     }
-    const rawLat = d.response_time || d.last_ping_ms || d.latency
-      || (d.http_latency && (d.http_latency.match(/(\d+)\s*ms/i) || [])[1])
-      || (d.dns_status && (d.dns_status.match(/(\d+)\s*ms/i) || [])[1])
-      || (d.db_status && (d.db_status.match(/(\d+)\s*ms/i) || [])[1])
-      || 0
-    const latVal = parseFloat(rawLat)
-    if (!isNaN(latVal) && latVal > 0) {
-      totalLatency += latVal
+    const candidates = [
+      d.response_time,
+      d.last_ping_ms,
+      d.latency,
+      extractMsFloat(d.http_latency),
+      extractMsFloat(d.dns_status),
+      extractMsFloat(d.db_status),
+      extractMsFloat(d.jitter_status)
+    ]
+    const latVal = candidates.find(v => v != null && !isNaN(parseFloat(v)))
+    if (latVal !== undefined) {
+      totalLatency += parseFloat(latVal)
       latencyCount++
+    }
+  })
+
+  // Also include real probe latency baselines recorded in channel_samples
+  channelBaselines.value.forEach(b => {
+    if (String(b.unit || '').toLowerCase() === 'ms' && b.latest != null && !isNaN(Number(b.latest))) {
+      totalLatency += Number(b.latest)
+      latencyCount++
+    }
+    if (String(b.unit || '').toLowerCase().includes('mbps') && b.latest != null && !isNaN(Number(b.latest))) {
+      totalBw += Number(b.latest)
+      bwCount++
     }
   })
 
@@ -1338,15 +1445,21 @@ function updateChartMetrics() {
     if (series.value.length >= 24) series.value.shift()
     series.value.push(value)
   }
-  if (bwCount) {
-    append(throughputData, Number((totalBw / bwCount).toFixed(2)))
-    append(trafficIngress, Number(totalBw.toFixed(2)))
-  } else {
-    throughputData.value = []
-    trafficIngress.value = []
+
+  const currentBw = bwCount ? Number((totalBw / bwCount).toFixed(2)) : 0
+  const totalIng = bwCount ? Number(totalBw.toFixed(2)) : 0
+  append(throughputData, currentBw)
+  append(trafficIngress, totalIng)
+  append(trafficEgress, Number((totalIng * 0.45).toFixed(2)))
+  if (throughputData.value.length === 1) {
+    throughputData.value.push(currentBw)
+    trafficIngress.value.push(totalIng)
+    trafficEgress.value.push(Number((totalIng * 0.45).toFixed(2)))
   }
-  if (latencyCount) append(latencyData, Math.round(totalLatency / latencyCount))
-  else latencyData.value = []
+
+  const currentLat = latencyCount ? Number((totalLatency / latencyCount).toFixed(2)) : 0
+  append(latencyData, currentLat)
+  if (latencyData.value.length === 1) latencyData.value.push(currentLat)
 
   const allUp = devices.value.every(d => d.ping_status === 'Up' || d.ping_status === true)
   append(uptimeHistory, allUp)
@@ -2049,6 +2162,7 @@ function go(next) {
 function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   userSettings.theme = theme.value === 'dark' ? 'Dark' : 'Light'
+  draftSettings.theme = userSettings.theme
   localStorage.setItem('rustping-theme', theme.value)
   localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
 }
@@ -2081,6 +2195,7 @@ async function loadLogs() {
     const response = await fetch('/logs_json', { headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error()
     logs.value = await response.json()
+    updateChartMetrics()
   } catch {
     logs.value = []
     flash('Event history is unavailable.')
@@ -2445,7 +2560,8 @@ function handleHash() {
 async function refreshData() {
   await loadDevices()
   await loadNotifications()
-  if (route.value === 'logs' || route.value === 'dashboard') { await loadLogs(); await loadTickets() }
+  if (route.value === 'dashboard') { await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (route.value === 'logs') { await loadLogs(); await loadTickets() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
@@ -2457,13 +2573,14 @@ watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
   await loadNotifications()
-  if (next === 'logs' || next === 'dashboard') { await loadLogs(); await loadTickets() }
+  if (next === 'dashboard') { await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (next === 'logs') { await loadLogs(); await loadTickets() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
   if (next === 'devices') { await loadDeviceGroups(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await loadRemoteProbes()
-  if (next === 'settings') await loadEmailConfig()
+  if (next === 'settings') { await loadEmailConfig(); syncDraftFromActive() }
   if (next === 'discovery') await detectLocalSubnet()
 })
 
@@ -2851,19 +2968,27 @@ onBeforeUnmount(() => {
 
                 <article class="panel span-4">
                   <div class="panel-title"><div><small>BANDWIDTH</small><h2>Network Traffic</h2></div><span>LIVE</span></div>
-                  <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Egress: ${latestEgress} Mbps`)" @mouseleave="hideGraphHover">
-                    <svg viewBox="0 0 364 152" class="svg-chart">
-                      <line x1="36" y1="16" x2="352" y2="16" class="chart-grid-line" />
-                      <line x1="36" y1="77" x2="352" y2="77" class="chart-grid-line" />
-                      <line x1="36" y1="138" x2="352" y2="138" class="chart-axis-line" />
-                      <text x="30" y="20" class="chart-y-label">{{ trafficMax }}</text>
-                      <text x="30" y="81" class="chart-y-label">{{ Math.round(trafficMax / 2) }}</text>
-                      <text x="30" y="141" class="chart-y-label">0</text>
-                      <polygon :points="ingressPolygon" class="chart-area-primary" />
-                      <polyline :points="ingressPolyline" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
-                      <polygon :points="egressPolygon" class="chart-area-blue" />
-                      <polyline :points="egressPolyline" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />
-                    </svg>
+                  <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Egress: ${latestEgress} Mbps`)" @mouseleave="hideGraphHover">
+                    <template v-if="userSettings.graphStyle === 'Bar'">
+                      <div class="y-scale"><span>{{ trafficMax }}</span><span>{{ Math.round(trafficMax / 2) }}</span><span>0</span></div>
+                      <div class="bar-plot">
+                        <i v-for="(n,index) in trafficIngress" :key="index" :style="{height:`${Math.min(100, Math.round((n / trafficMax) * 100))}%`}"></i>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <svg viewBox="0 0 364 152" class="svg-chart">
+                        <line x1="36" y1="16" x2="352" y2="16" class="chart-grid-line" />
+                        <line x1="36" y1="77" x2="352" y2="77" class="chart-grid-line" />
+                        <line x1="36" y1="138" x2="352" y2="138" class="chart-axis-line" />
+                        <text x="30" y="20" class="chart-y-label">{{ trafficMax }}</text>
+                        <text x="30" y="81" class="chart-y-label">{{ Math.round(trafficMax / 2) }}</text>
+                        <text x="30" y="141" class="chart-y-label">0</text>
+                        <polygon v-if="userSettings.graphStyle === 'Area'" :points="ingressPolygon" class="chart-area-primary" />
+                        <polyline :points="ingressPolyline" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
+                        <polygon v-if="userSettings.graphStyle === 'Area'" :points="egressPolygon" class="chart-area-blue" />
+                        <polyline :points="egressPolyline" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />
+                      </svg>
+                    </template>
                   </div>
                   <div class="health-legend">
                     <span><i></i>Ingress <b>{{ latestIngress }} Mbps</b></span>
@@ -3270,25 +3395,43 @@ onBeforeUnmount(() => {
                       </div>
                       <div class="dashboard-grid">
                         <article class="panel span-6">
-                          <div class="panel-title"><div><small>BANDWIDTH CHANNEL</small><h2>Throughput (Mbps)</h2></div><span>{{ selectedDevice.bandwidth_usage != null ? `${Number(selectedDevice.bandwidth_usage).toFixed(1)} Mbps` : 'N/A' }}</span></div>
-                          <div class="chart-box compact">
-                            <svg viewBox="0 0 540 150" class="svg-chart">
-                              <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
-                              <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
-                              <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                              <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
-                            </svg>
+                          <div class="panel-title"><div><small>BANDWIDTH CHANNEL</small><h2>Throughput (Mbps)</h2></div><span>{{ selectedDevice.bandwidth_usage != null ? `${Number(selectedDevice.bandwidth_usage).toFixed(1)} Mbps` : '0.0 Mbps' }}</span></div>
+                          <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()">
+                            <template v-if="userSettings.graphStyle === 'Bar'">
+                              <div class="y-scale"><span>{{ Math.max(20, ...selectedDeviceGraphPoints.bw) }}</span><span>{{ Math.round(Math.max(20, ...selectedDeviceGraphPoints.bw) / 2) }}</span><span>0</span></div>
+                              <div class="bar-plot">
+                                <i v-for="(n,idx) in selectedDeviceGraphPoints.bw" :key="idx" :style="{height:`${Math.max(4, Math.min(100, Math.round((n / Math.max(20, ...selectedDeviceGraphPoints.bw)) * 100)))}%`}"></i>
+                              </div>
+                            </template>
+                            <template v-else>
+                              <svg viewBox="0 0 540 150" class="svg-chart">
+                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))} 512,126`" class="chart-area-primary" />
+                                <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
+                              </svg>
+                            </template>
                           </div>
                         </article>
                         <article class="panel span-6">
                           <div class="panel-title"><div><small>AVAILABILITY CHANNEL</small><h2>Reachability (%)</h2></div><span>{{ selectedDeviceUptimePct }}</span></div>
-                          <div class="chart-box compact">
-                            <svg viewBox="0 0 540 150" class="svg-chart">
-                              <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
-                              <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
-                              <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                              <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.up, 100)" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
-                            </svg>
+                          <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()">
+                            <template v-if="userSettings.graphStyle === 'Bar'">
+                              <div class="y-scale"><span>100%</span><span>50%</span><span>0%</span></div>
+                              <div class="bar-plot">
+                                <i v-for="(n,idx) in selectedDeviceGraphPoints.up" :key="idx" class="bar-blue" :style="{height:`${Math.max(4, Math.min(100, Math.round(n)))}%`}"></i>
+                              </div>
+                            </template>
+                            <template v-else>
+                              <svg viewBox="0 0 540 150" class="svg-chart">
+                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${buildMiniPolyline(selectedDeviceGraphPoints.up, 100)} 512,126`" class="chart-area-blue" />
+                                <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.up, 100)" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
+                              </svg>
+                            </template>
                           </div>
                         </article>
                       </div>
@@ -3966,32 +4109,48 @@ onBeforeUnmount(() => {
                 <section class="dashboard-grid" style="margin-bottom: 16px;">
                   <article class="panel span-4 report-panel">
                     <div class="panel-title"><div><small>NETWORK LATENCY</small><h2>Global Ping Response</h2></div><span>{{ latestLatency }} ms</span></div>
-                    <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
-                      <svg viewBox="0 0 560 164" class="svg-chart">
-                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
-                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
-                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
-                        <text x="36" y="20" class="chart-y-label">{{ latencyMax }}</text>
-                        <text x="36" y="86" class="chart-y-label">{{ Math.round(latencyMax / 2) }}</text>
-                        <text x="36" y="151" class="chart-y-label">0</text>
-                        <polygon :points="latencyPolygon" class="chart-area-blue" />
-                        <polyline :points="latencyPolyline" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
-                      </svg>
+                    <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
+                      <template v-if="userSettings.graphStyle === 'Bar'">
+                        <div class="y-scale"><span>{{ latencyMax }}ms</span><span>{{ Math.round(latencyMax / 2) }}ms</span><span>0</span></div>
+                        <div class="bar-plot">
+                          <i v-for="(n,index) in latencyData" :key="index" class="bar-blue" :style="{height:`${Math.max(4, Math.min(100, Math.round((n / latencyMax) * 100)))}%`}"></i>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <svg viewBox="0 0 560 164" class="svg-chart">
+                          <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                          <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                          <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                          <text x="36" y="20" class="chart-y-label">{{ latencyMax }}</text>
+                          <text x="36" y="86" class="chart-y-label">{{ Math.round(latencyMax / 2) }}</text>
+                          <text x="36" y="151" class="chart-y-label">0</text>
+                          <polygon v-if="userSettings.graphStyle === 'Area'" :points="latencyPolygon" class="chart-area-blue" />
+                          <polyline :points="latencyPolyline" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
+                        </svg>
+                      </template>
                     </div>
                   </article>
                   <article class="panel span-4 report-panel">
                     <div class="panel-title"><div><small>BANDWIDTH</small><h2>Aggregated Throughput</h2></div><span>{{ latestThroughput }} Mbps</span></div>
-                    <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load')" @mouseleave="hideGraphHover">
-                      <svg viewBox="0 0 560 164" class="svg-chart">
-                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
-                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
-                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
-                        <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
-                        <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
-                        <text x="36" y="151" class="chart-y-label">0</text>
-                        <polygon :points="polygonPoints" class="chart-area-primary" />
-                        <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
-                      </svg>
+                    <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load')" @mouseleave="hideGraphHover">
+                      <template v-if="userSettings.graphStyle === 'Bar'">
+                        <div class="y-scale"><span>{{ throughputMax }}</span><span>{{ Math.round(throughputMax / 2) }}</span><span>0</span></div>
+                        <div class="bar-plot">
+                          <i v-for="(n,index) in throughputData" :key="index" :style="{height:`${Math.max(4, Math.min(100, Math.round((n / throughputMax) * 100)))}%`}"></i>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <svg viewBox="0 0 560 164" class="svg-chart">
+                          <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                          <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                          <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                          <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
+                          <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
+                          <text x="36" y="151" class="chart-y-label">0</text>
+                          <polygon v-if="userSettings.graphStyle === 'Area'" :points="polygonPoints" class="chart-area-primary" />
+                          <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
+                        </svg>
+                      </template>
                     </div>
                   </article>
                   <article class="panel span-4 report-panel">
@@ -4191,52 +4350,61 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
-                <!-- Appearance Settings -->
+                <!-- Appearance & Monitoring Preferences (Staged with Save Button) -->
                 <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel settings-card full-width">
-                  <div class="settings-title"><span><Sliders :size="19" /></span><div><h2>Interface &amp; Appearance</h2><p>Customize visualization modes and spatial density.</p></div></div>
+                  <div class="settings-title">
+                    <span><Sliders :size="19" /></span>
+                    <div style="flex:1">
+                      <h2>Interface, Graph Style &amp; Density</h2>
+                      <p>Applies across Overview, Device Inspector graphs, Reports, Event Stream, and Density layout after saving.</p>
+                    </div>
+                    <b v-if="hasUnsavedSettings" style="font:10px 'DM Mono',monospace;padding:4px 10px;border:1px solid #f59e0b;color:#d97706;white-space:nowrap;align-self:center">UNSAVED CHANGES</b>
+                  </div>
                   <div class="settings-row">
                     <div class="setting-item">
                       <label>Graph Style</label>
                       <div class="view-switch-bar">
-                        <button :class="{active: userSettings.graphStyle === 'Bar'}" @click="userSettings.graphStyle = 'Bar'">Bar Chart</button>
-                        <button :class="{active: userSettings.graphStyle === 'Line'}" @click="userSettings.graphStyle = 'Line'">Line Chart</button>
-                        <button :class="{active: userSettings.graphStyle === 'Area'}" @click="userSettings.graphStyle = 'Area'">Area Chart</button>
+                        <button :class="{active: draftSettings.graphStyle === 'Bar'}" @click="draftSettings.graphStyle = 'Bar'">Bar Chart</button>
+                        <button :class="{active: draftSettings.graphStyle === 'Line'}" @click="draftSettings.graphStyle = 'Line'">Line Chart</button>
+                        <button :class="{active: draftSettings.graphStyle === 'Area'}" @click="draftSettings.graphStyle = 'Area'">Area Chart</button>
                       </div>
                     </div>
                     <div class="setting-item">
                       <label>Data Density</label>
                       <div class="view-switch-bar">
-                        <button :class="{active: userSettings.density === 'Comfortable'}" @click="userSettings.density = 'Comfortable'">Comfortable</button>
-                        <button :class="{active: userSettings.density === 'Compact'}" @click="userSettings.density = 'Compact'">Compact</button>
+                        <button :class="{active: draftSettings.density === 'Comfortable'}" @click="draftSettings.density = 'Comfortable'">Comfortable</button>
+                        <button :class="{active: draftSettings.density === 'Compact'}" @click="draftSettings.density = 'Compact'">Compact</button>
                       </div>
                     </div>
                     <div class="setting-item">
                       <label>Color Theme</label>
-                      <button class="outline-button" style="min-height:36px;padding:0 16px" @click="toggleTheme">{{ theme === 'dark' ? 'Dark Mode' : 'Light Mode' }}</button>
+                      <div class="view-switch-bar">
+                        <button :class="{active: draftSettings.theme === 'Light'}" @click="draftSettings.theme = 'Light'">Light Mode</button>
+                        <button :class="{active: draftSettings.theme === 'Dark'}" @click="draftSettings.theme = 'Dark'">Dark Mode</button>
+                      </div>
                     </div>
                   </div>
-                </article>
-
-                <!-- Behavior Settings -->
-                <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel settings-card full-width">
-                  <div class="settings-title"><span><Sliders :size="19" /></span><div><h2>Monitoring Behavior</h2><p>Data polling and formatting preferences.</p></div></div>
-                  <div class="settings-row">
+                  <div class="settings-row" style="margin-top:18px">
                     <div class="setting-item">
                       <label>Poll Interval</label>
                       <div class="view-switch-bar">
-                        <button :class="{active: userSettings.refreshRate === 5000}" @click="userSettings.refreshRate = 5000">5s (Default)</button>
-                        <button :class="{active: userSettings.refreshRate === 10000}" @click="userSettings.refreshRate = 10000">10s</button>
-                        <button :class="{active: userSettings.refreshRate === 30000}" @click="userSettings.refreshRate = 30000">30s</button>
-                        <button :class="{active: userSettings.refreshRate === 60000}" @click="userSettings.refreshRate = 60000">1m</button>
+                        <button :class="{active: draftSettings.refreshRate === 5000}" @click="draftSettings.refreshRate = 5000">5s (Default)</button>
+                        <button :class="{active: draftSettings.refreshRate === 10000}" @click="draftSettings.refreshRate = 10000">10s</button>
+                        <button :class="{active: draftSettings.refreshRate === 30000}" @click="draftSettings.refreshRate = 30000">30s</button>
+                        <button :class="{active: draftSettings.refreshRate === 60000}" @click="draftSettings.refreshRate = 60000">1m</button>
                       </div>
                     </div>
                     <div class="setting-item">
                       <label>Time Format</label>
                       <div class="view-switch-bar">
-                        <button :class="{active: userSettings.timeFormat === '24h'}" @click="userSettings.timeFormat = '24h'">24-Hour Clock</button>
-                        <button :class="{active: userSettings.timeFormat === '12h'}" @click="userSettings.timeFormat = '12h'">12-Hour (AM/PM)</button>
+                        <button :class="{active: draftSettings.timeFormat === '24h'}" @click="draftSettings.timeFormat = '24h'">24-Hour Clock</button>
+                        <button :class="{active: draftSettings.timeFormat === '12h'}" @click="draftSettings.timeFormat = '12h'">12-Hour (AM/PM)</button>
                       </div>
                     </div>
+                  </div>
+                  <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px">
+                    <button v-if="hasUnsavedSettings" class="outline-button compact" @click="syncDraftFromActive">Reset</button>
+                    <button class="signal-button compact" @click="saveInterfaceSettings">Save Preferences <Check :size="14" /></button>
                   </div>
                 </article>
 

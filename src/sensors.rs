@@ -85,11 +85,23 @@ fn is_localhost(ip: &str) -> bool {
     h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
-// 1. ICMP Ping
-pub async fn monitor_ping(ip: &str) -> bool {
+fn parse_ping_rtt_ms(stdout: &str) -> Option<f64> {
+    let lower = stdout.to_ascii_lowercase();
+    let idx = lower.find("time=").or_else(|| lower.find("time<"))?;
+    let rest = &lower[idx + 5..];
+    let num_str: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num_str.parse::<f64>().ok()
+}
+
+// 1. ICMP Ping (with measured RTT in milliseconds)
+pub async fn monitor_ping_with_rtt(ip: &str) -> (bool, Option<f64>) {
     let target_host = clean_hostname(ip);
     debug!("Pinging {}", target_host);
     let mut success_count = 0;
+    let mut rtts: Vec<f64> = Vec::new();
     let attempts = 3;
     for i in 1..=attempts {
         let output = if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
@@ -113,6 +125,10 @@ pub async fn monitor_ping(ip: &str) -> bool {
             Ok(Ok(out)) => {
                 if out.status.success() {
                     success_count += 1;
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    if let Some(rtt) = parse_ping_rtt_ms(&text) {
+                        rtts.push(rtt);
+                    }
                     debug!("Ping {} OK for {}", i, target_host);
                 } else {
                     debug!("Ping {} FAIL for {}", i, target_host);
@@ -122,11 +138,16 @@ pub async fn monitor_ping(ip: &str) -> bool {
             Err(_) => error!("Ping {} timeout for {}", i, target_host),
         }
         if success_count >= 2 {
+            let avg_rtt = if rtts.is_empty() {
+                None
+            } else {
+                Some(((rtts.iter().sum::<f64>() / rtts.len() as f64) * 100.0).round() / 100.0)
+            };
             info!(
                 "Ping UP for {} ({}/{} ok)",
                 target_host, success_count, attempts
             );
-            return true;
+            return (true, avg_rtt);
         }
         if i - success_count >= 2 {
             error!(
@@ -135,17 +156,26 @@ pub async fn monitor_ping(ip: &str) -> bool {
                 i - success_count,
                 attempts
             );
-            return false;
+            return (false, None);
         }
         sleep(Duration::from_millis(200)).await;
     }
     let status = success_count > attempts / 2;
+    let avg_rtt = if rtts.is_empty() {
+        None
+    } else {
+        Some(((rtts.iter().sum::<f64>() / rtts.len() as f64) * 100.0).round() / 100.0)
+    };
     if status {
         info!("Ping UP for {}", target_host);
     } else {
         error!("Ping DOWN for {}", target_host);
     }
-    status
+    (status, avg_rtt)
+}
+
+pub async fn monitor_ping(ip: &str) -> bool {
+    monitor_ping_with_rtt(ip).await.0
 }
 
 // 2. HTTP/HTTPS

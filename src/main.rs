@@ -2404,6 +2404,7 @@ async fn main() {
                                     return (
                                         dev,
                                         "Unreachable".to_string(),
+                                        None,
                                         Some("Unreachable".to_string()),
                                         None,
                                         None,
@@ -2425,8 +2426,11 @@ async fn main() {
                         }
 
                         let mut is_up = true;
+                        let mut ping_rtt_ms: Option<f64> = None;
                         if dev.sensors.contains(&SensorType::Ping) {
-                            is_up = is_up && monitor_ping(&dev.ip).await;
+                            let (ok, rtt) = sensors::monitor_ping_with_rtt(&dev.ip).await;
+                            is_up = is_up && ok;
+                            ping_rtt_ms = rtt;
                         }
                         if dev.sensors.contains(&SensorType::Port) {
                             if let Some(port) = dev.port {
@@ -2553,6 +2557,7 @@ async fn main() {
                         (
                             dev,
                             ping_result_str,
+                            ping_rtt_ms,
                             http_status,
                             bandwidth_usage,
                             ssl_status,
@@ -2584,7 +2589,7 @@ async fn main() {
 
             // Build parent failure lookup (by parent name or IP) for dependency suppression
             let mut down_parents: std::collections::HashSet<String> = std::collections::HashSet::new();
-            for (d, ping_r, http_r, ..) in &check_results {
+            for (d, ping_r, _rtt, http_r, ..) in &check_results {
                 if ping_r == "Down" || ping_r == "Unreachable" || http_r.as_deref() == Some("Down") {
                     down_parents.insert(d.name.clone());
                     down_parents.insert(d.ip.clone());
@@ -2603,6 +2608,7 @@ async fn main() {
             for (
                 dev,
                 ping_result,
+                ping_rtt_ms,
                 http_status,
                 bandwidth_usage,
                 ssl_status,
@@ -2651,16 +2657,21 @@ async fn main() {
                 }
 
                 // Persist channel metrics for rolling baseline & anomaly math
+                if let Some(rtt) = ping_rtt_ms {
+                    let _ = db_clone.add_channel_sample(&dev.name, "Ping RTT", rtt, "ms", &effective_ping, &sample_ts);
+                }
                 if let Some(bw) = bandwidth_usage {
                     let _ = db_clone.add_channel_sample(&dev.name, "Bandwidth", bw, "Mbps", &effective_ping, &sample_ts);
                 }
                 if let Some(lat_s) = &http_latency {
-                    if let Some(val) = lat_s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
+                    let num_s: String = lat_s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                    if let Ok(val) = num_s.parse::<f64>() {
                         let _ = db_clone.add_channel_sample(&dev.name, "HTTP TTFB", val, "ms", &effective_ping, &sample_ts);
                     }
                 }
                 if let Some(jit_s) = &jitter_status {
-                    if let Some(val) = jit_s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
+                    let num_s: String = jit_s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+                    if let Ok(val) = num_s.parse::<f64>() {
                         let _ = db_clone.add_channel_sample(&dev.name, "Ping Jitter", val, "ms", &effective_ping, &sample_ts);
                     }
                 }
