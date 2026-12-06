@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } 
 import {
   Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
   CloudCog, Database, Download, FileClock, Gauge, LayoutDashboard, LogOut,
-  Menu, Moon, Network, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
+  Menu, Mail, Moon, Network, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
   PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder
 } from 'lucide-vue-next'
@@ -1425,7 +1425,8 @@ onBeforeUnmount(() => {
             <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
             <button :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
             <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event stream</span></button>
-            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
+            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
+            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
             <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
           </nav>
@@ -1489,11 +1490,8 @@ onBeforeUnmount(() => {
           <main class="app-content">
             <template v-if="route === 'dashboard'">
               <div class="page-title">
-                <div><small>LIVE OPERATIONS</small><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <button v-if="currentUser?.permissions?.manage_settings" class="outline-button compact" @click="go('settings'); settingsSection = 'smtp'"><Bell :size="14" /> SMTP Alerts</button>
-                  <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button>
-                </div>
+                <div><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div>
+                <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button>
               </div>
               <section class="metric-grid">
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
@@ -1685,7 +1683,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'devices'">
-              <div class="page-title"><div><small>INVENTORY / {{ devices.length.toString().padStart(2,'0') }}</small><h1>Monitored devices</h1><p>Manage every target and the checks assigned to it.</p></div><button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button></div>
+              <div class="page-title"><div><h1>Monitored devices</h1><p>Manage every target and the checks assigned to it.</p></div><button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button></div>
 
               <!-- Integrated Category Filter Bar -->
               <div class="view-switch-bar" style="margin-bottom: 12px; width: 100%;">
@@ -1701,7 +1699,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'discovery'">
               <div class="page-title">
-                <div><small>AUTO DISCOVERY</small><h1>Network Subnet Scanner</h1><p>Automatically discover active IP targets, hostnames, and open ports on your network.</p></div>
+                <div><h1>Network Subnet Scanner</h1><p>Automatically discover active IP targets, hostnames, and open ports on your network.</p></div>
                 <button class="signal-button compact" :disabled="scanningNetwork" @click="runNetworkScan">
                   <RefreshCw :class="{spin: scanningNetwork}" :size="15" /> {{ scanningNetwork ? 'Scanning...' : 'Scan Subnet' }}
                 </button>
@@ -1740,7 +1738,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'system_health'">
               <div class="page-title">
-                <div><small>HOST HARDWARE TELEMETRY</small><h1>Host System & Telemetry</h1><p>Real-time CPU thermal state, memory utilization, and disk filesystem partitions.</p></div>
+                <div><h1>Host System & Telemetry</h1><p>Real-time CPU thermal state, memory utilization, and disk filesystem partitions.</p></div>
                 <button class="outline-button compact" @click="refreshData"><RefreshCw :size="14" /> Refresh Host</button>
               </div>
               <!-- OS Identity Row -->
@@ -1791,7 +1789,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'map'">
               <div class="page-title">
-                <div><small>TOPOLOGY</small><h1>Network Map</h1><p>Visual relationship of monitored infrastructure.</p></div>
+                <div><h1>Network Map</h1><p>Visual relationship of monitored infrastructure.</p></div>
                 <div class="view-switch-bar">
                   <button :class="{active: mapView === 'ring'}" @click="mapView = 'ring'">Ring</button>
                   <button :class="{active: mapView === 'star'}" @click="mapView = 'star'">Star Hub</button>
@@ -1870,7 +1868,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'reports'">
-              <div class="page-title"><div><small>ANALYTICS</small><h1>SLA & Reports</h1><p>Performance tracking and historical uptime metrics.</p></div>
+              <div class="page-title"><div><h1>SLA & Reports</h1><p>Performance tracking and historical uptime metrics.</p></div>
                 <div style="display: flex; gap: 10px; align-items: center;">
                   <button class="signal-button compact" @click="generateCustomReport"><FileClock :size="14" /> Generate Report</button>
                   <button class="outline-button" @click="printReport"><Download :size="15" /> Export PDF</button>
@@ -1966,7 +1964,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'integrations'">
-              <div class="page-title"><div><small>EXTERNAL SERVICES</small><h1>Integrations</h1><p>Manage email alerting, webhooks, and external alert dispatching.</p></div></div>
+              <div class="page-title"><div><h1>Integrations</h1><p>Manage email alerting, webhooks, and external alert dispatching.</p></div></div>
               <section class="settings-grid" style="margin-top: 20px">
                 <article class="panel settings-card full-width">
                   <div class="settings-title"><span><Bell :size="19" /></span><div><h2>SMTP Email Alerts</h2><p>Receive RustPing-styled HTML down alerts directly in your inbox when any monitored host goes offline.</p></div></div>
@@ -1986,7 +1984,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'logs'">
-              <div class="page-title"><div><small>DIAGNOSTICS</small><h1>Live event stream</h1><p>Raw evidence from every active network check.</p></div><div style="display:flex;gap:10px;"><button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button><button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button></div></div>
+              <div class="page-title"><div><h1>Live event stream</h1><p>Raw evidence from every active network check.</p></div><div style="display:flex;gap:10px;"><button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button><button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button></div></div>
               <div class="table-tools" style="display: flex; gap: 12px; align-items: center;">
                 <label style="flex: 1;"><Search :size="16" /><input v-model="logSearch" placeholder="Search logs by IP, device, timestamp, or protocol..." /></label>
                 <label style="min-width: 180px; height: 36px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); padding: 0 10px;">
@@ -2007,7 +2005,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'settings'">
               <div class="page-title">
-                <div><small>PREFERENCES &amp; ALERTS</small><h1>Settings &amp; SMTP</h1><p>Configure interface options, SMTP email alerts, and operator security.</p></div>
+                <div><h1>Settings &amp; SMTP</h1><p>Configure interface options, SMTP email alerts, and operator security.</p></div>
                 <button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP configuration <Check :size="15" /></button>
               </div>
               <div class="view-switch-bar" style="margin-bottom: 18px;">
@@ -2105,7 +2103,7 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'users'">
-              <div class="page-title"><div><small>ACCESS CONTROL / {{ appUsers.length.toString().padStart(2,'0') }}</small><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>
+              <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>
               <section class="data-table">
                 <div class="table-row table-head"><span>Operator</span><span>Role</span><span style="grid-column: span 2">Permissions</span><span></span></div>
                 <div v-for="(user, index) in appUsers" :key="user.username" class="table-row">
