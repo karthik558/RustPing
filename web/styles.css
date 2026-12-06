@@ -1069,6 +1069,56 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   }
 }
 
+/* Tablet & Mobile Responsive Login Page */
+@media (max-width: 1024px) {
+  .auth-page {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: auto auto 1fr;
+    min-height: 100vh;
+  }
+  .auth-brand {
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    width: 100% !important;
+    padding: 24px 32px 8px !important;
+    background: linear-gradient(90deg, #080a09, #0b0f0b) !important;
+    justify-content: flex-start !important;
+  }
+  .auth-copy {
+    padding: 20px 32px 32px !important;
+  }
+  .auth-copy h1 {
+    font-size: clamp(38px, 6.5vw, 58px) !important;
+    line-height: 0.98 !important;
+  }
+  .auth-copy > p {
+    margin: 16px 0 24px !important;
+    max-width: 560px !important;
+  }
+  .auth-metric {
+    margin-top: 0 !important;
+    max-width: 100% !important;
+  }
+  .login-panel {
+    padding: 40px 32px 56px !important;
+    justify-content: flex-start !important;
+  }
+  .login-panel > div,
+  .login-panel form {
+    width: 100%;
+    max-width: 520px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .login-panel h2 {
+    font-size: 36px !important;
+  }
+  .login-panel form {
+    margin-top: 28px !important;
+  }
+}
+
 /* Sidebar Backdrop Overlay for Mobile Drawer */
 .sidebar-backdrop {
   position: fixed;
@@ -1182,6 +1232,36 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 }
 
 @media (max-width: 600px) {
+  .auth-brand {
+    padding: 20px 20px 6px !important;
+  }
+  .auth-copy {
+    padding: 16px 20px 26px !important;
+  }
+  .auth-copy h1 {
+    font-size: 34px !important;
+    letter-spacing: -0.055em !important;
+  }
+  .auth-copy > p {
+    font-size: 12px !important;
+    margin: 12px 0 18px !important;
+  }
+  .auth-metric {
+    padding: 12px 14px !important;
+  }
+  .login-panel {
+    padding: 28px 20px 44px !important;
+  }
+  .login-panel h2 {
+    font-size: 30px !important;
+    margin: 12px 0 6px !important;
+  }
+  .login-panel form {
+    margin-top: 22px !important;
+  }
+  .login-panel input {
+    height: 44px !important;
+  }
   .metric-grid {
     grid-template-columns: 1fr !important;
   }
