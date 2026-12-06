@@ -760,6 +760,20 @@ async fn favicon_png() -> Option<NamedFile> {
         .ok()
 }
 
+#[get("/apple-touch-icon.png")]
+async fn apple_touch_icon() -> Option<NamedFile> {
+    NamedFile::open(relative!("static/app/favicon.png"))
+        .await
+        .ok()
+}
+
+#[get("/apple-touch-icon-precomposed.png")]
+async fn apple_touch_icon_precomposed() -> Option<NamedFile> {
+    NamedFile::open(relative!("static/app/favicon.png"))
+        .await
+        .ok()
+}
+
 #[derive(Deserialize)]
 struct ChangePasswordReq {
     username: String,
@@ -2264,6 +2278,8 @@ fn build_rocket(
                 login_page,
                 favicon_ico,
                 favicon_png,
+                apple_touch_icon,
+                apple_touch_icon_precomposed,
                 get_devices,
                 export_log,
                 logs_json,
