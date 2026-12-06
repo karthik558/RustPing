@@ -10,8 +10,8 @@ mod sensors;
 use db::Database;
 use log::{debug, error, info};
 use models::{
-    AuditLog, Device as ModelDevice, MaintenanceWindow, SensorType, SiteSettings, StatusPage, User,
-    UserPermissions, UserRole,
+    AuditLog, Device as ModelDevice, DeviceTemplate, IncidentTicket, MaintenanceWindow,
+    RemoteProbe, SensorType, SiteSettings, StatusPage, User, UserPermissions, UserRole,
 };
 use rocket::fs::{relative, FileServer, NamedFile};
 use rocket::serde::json::Json;
@@ -1951,12 +1951,194 @@ async fn ingest_packet_sensor(
     kind: &str,
     stores: &State<sensor_lab::SensorRuntimeStores>,
 ) -> Json<serde_json::Value> {
-    let count = stores.record_packet(kind, 1).await;
+    stores
+        .record_flow(
+            &[kind],
+            sensor_lab::FlowRecord {
+                protocol: kind.to_string(),
+                src_ip: "127.0.0.1".into(),
+                dst_ip: "collector".into(),
+                dst_port: if kind.contains("syslog") { 514 } else if kind.contains("sflow") { 6343 } else if kind.contains("trap") { 162 } else { 2055 },
+                bytes: 512,
+                packets: 1,
+                summary: format!("Sample {} telemetry packet recorded", kind),
+                timestamp_utc: chrono::Utc::now().to_rfc3339(),
+            },
+        )
+        .await;
+    let count = stores.packet_counters.read().await.get(kind).copied().unwrap_or(1);
     Json(json!({
         "status": "recorded",
         "kind": kind,
         "count": count,
     }))
+}
+
+#[get("/api/flows/toplists")]
+async fn get_flow_toplists(
+    _auth: Auth,
+    stores: &State<sensor_lab::SensorRuntimeStores>,
+) -> Json<sensor_lab::FlowToplistResponse> {
+    Json(stores.get_toplists().await)
+}
+
+#[get("/api/templates")]
+async fn get_device_templates(_auth: Auth, db: &State<Database>) -> Json<Vec<DeviceTemplate>> {
+    Json(db.get_device_templates().unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct CreateTemplateReq {
+    name: String,
+    category: String,
+    sensors: Vec<SensorType>,
+    #[serde(default)]
+    prtg_sensors: Vec<String>,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    http_path: Option<String>,
+    #[serde(default)]
+    match_ports: Vec<u16>,
+}
+
+#[post("/api/templates", data = "<req>")]
+async fn save_device_template_api(
+    _auth: ManageDevices,
+    req: Json<CreateTemplateReq>,
+    db: &State<Database>,
+) -> Result<Json<DeviceTemplate>, Status> {
+    if req.name.trim().is_empty() || (req.sensors.is_empty() && req.prtg_sensors.is_empty()) {
+        return Err(Status::BadRequest);
+    }
+    let tpl = DeviceTemplate {
+        id: String::new(),
+        name: req.name.trim().to_string(),
+        category: req.category.clone(),
+        sensors: req.sensors.clone(),
+        prtg_sensors: req.prtg_sensors.clone(),
+        port: req.port,
+        http_path: req.http_path.clone(),
+        match_ports: req.match_ports.clone(),
+        created_at: String::new(),
+    };
+    db.save_device_template(&tpl)
+        .map(Json)
+        .map_err(|_| Status::InternalServerError)
+}
+
+#[delete("/api/templates/<id>")]
+async fn delete_device_template_api(_auth: ManageDevices, id: &str, db: &State<Database>) -> Status {
+    match db.delete_device_template(id) {
+        Ok(_) => Status::Ok,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/tickets")]
+async fn get_tickets_api(_auth: ViewLogs, db: &State<Database>) -> Json<Vec<IncidentTicket>> {
+    Json(db.get_tickets().unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct CreateTicketReq {
+    device_name: String,
+    device_ip: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default = "default_sev")]
+    severity: String,
+}
+fn default_sev() -> String {
+    "critical".to_string()
+}
+
+#[post("/api/tickets", data = "<req>")]
+async fn create_ticket_api(
+    _auth: ManageDevices,
+    req: Json<CreateTicketReq>,
+    db: &State<Database>,
+) -> Result<Json<IncidentTicket>, Status> {
+    db.open_incident_ticket(
+        &req.device_name,
+        &req.device_ip,
+        &req.title,
+        &req.description,
+        &req.severity,
+    )
+    .map(Json)
+    .map_err(|_| Status::InternalServerError)
+}
+
+#[derive(Deserialize)]
+struct UpdateTicketReq {
+    status: Option<String>,
+    assignee: Option<String>,
+    notes: Option<String>,
+}
+
+#[put("/api/tickets/<id>", data = "<req>")]
+async fn update_ticket_api(
+    _auth: ManageDevices,
+    id: &str,
+    req: Json<UpdateTicketReq>,
+    db: &State<Database>,
+) -> Status {
+    match db.update_ticket(
+        id,
+        req.status.as_deref(),
+        req.assignee.as_deref(),
+        req.notes.as_deref(),
+    ) {
+        Ok(_) => Status::Ok,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/probes")]
+async fn get_remote_probes_api(_auth: Auth, db: &State<Database>) -> Json<Vec<RemoteProbe>> {
+    Json(db.get_remote_probes().unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct ProbeHeartbeatReq {
+    #[serde(default)]
+    id: String,
+    name: String,
+    location: String,
+    #[serde(default = "default_probe_status")]
+    status: String,
+    #[serde(default)]
+    latency_ms: u64,
+    #[serde(default)]
+    queue_depth: u64,
+}
+fn default_probe_status() -> String {
+    "online".to_string()
+}
+
+#[post("/api/probes/heartbeat", data = "<req>")]
+async fn probe_heartbeat_api(
+    _auth: ManageDevices,
+    req: Json<ProbeHeartbeatReq>,
+    db: &State<Database>,
+) -> Result<Json<RemoteProbe>, Status> {
+    db.upsert_remote_probe(
+        &req.id,
+        &req.name,
+        &req.location,
+        &req.status,
+        req.latency_ms,
+        req.queue_depth,
+    )
+    .map(Json)
+    .map_err(|_| Status::InternalServerError)
+}
+
+#[get("/api/analytics/baselines")]
+async fn get_channel_baselines_api(_auth: Auth, db: &State<Database>) -> Json<Vec<serde_json::Value>> {
+    Json(db.get_channel_baselines().unwrap_or_default())
 }
 
 fn build_rocket(
@@ -2016,6 +2198,16 @@ fn build_rocket(
                 run_all_sensor_tests,
                 ingest_push_sensor,
                 ingest_packet_sensor,
+                get_flow_toplists,
+                get_device_templates,
+                save_device_template_api,
+                delete_device_template_api,
+                get_tickets_api,
+                create_ticket_api,
+                update_ticket_api,
+                get_remote_probes_api,
+                probe_heartbeat_api,
+                get_channel_baselines_api,
             ],
         )
         .mount(
@@ -2035,6 +2227,8 @@ async fn main() {
     let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
     let email_service = EmailService::new();
     let sensor_stores = sensor_lab::SensorRuntimeStores::new();
+    sensor_lab::spawn_udp_flow_listeners(sensor_stores.clone());
+    let _ = db.ensure_default_templates();
 
     let rocket_instance = build_rocket(
         devices.clone(),
@@ -2259,10 +2453,20 @@ async fn main() {
             let alerts_suppressed = db_clone
                 .alerts_suppressed(&chrono::Utc::now().to_rfc3339())
                 .unwrap_or(true);
-            let email_enabled = db_clone
-                .get_site_settings()
-                .map(|s| s.alert_emails_enabled)
-                .unwrap_or(false);
+            let site_cfg = db_clone.get_site_settings().unwrap_or_default();
+            let email_enabled = site_cfg.alert_emails_enabled;
+            let webhook_target = site_cfg.webhook_url.clone().filter(|u| !u.trim().is_empty());
+
+            // Build parent failure lookup (by parent name or IP) for dependency suppression
+            let mut down_parents: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (d, ping_r, http_r, ..) in &check_results {
+                if ping_r == "Down" || ping_r == "Unreachable" || http_r.as_deref() == Some("Down") {
+                    down_parents.insert(d.name.clone());
+                    down_parents.insert(d.ip.clone());
+                }
+            }
+
+            let sample_ts = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             let mut alerted_transitions: HashMap<String, bool> = HashMap::new();
             let mut devices_locked = devices_clone.lock().await;
             let device_index: HashMap<String, usize> = devices_locked
@@ -2291,26 +2495,53 @@ async fn main() {
                 ws_status,
             ) in check_results
             {
+                let parent_down = dev
+                    .parent_device
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty() && down_parents.contains(p.trim()))
+                    .unwrap_or(false);
+                let effective_ping = if parent_down {
+                    "Paused (Dependency)".to_string()
+                } else {
+                    ping_result.clone()
+                };
+
                 let status = device_statuses
                     .entry(dev.id.clone().unwrap_or_default())
                     .or_insert_with(DeviceStatus::new);
-                status.update_ping(ping_result.clone());
+                status.update_ping(effective_ping.clone());
                 status.http_status = http_status.clone();
 
-                let is_down_now = ping_result == "Down"
-                    || ping_result == "Unreachable"
-                    || http_status.as_deref() == Some("Down");
+                let is_down_now = !parent_down
+                    && (effective_ping == "Down"
+                        || effective_ping == "Unreachable"
+                        || http_status.as_deref() == Some("Down"));
 
-                if !alerts_suppressed && is_down_now != status.was_down {
+                if !parent_down && !alerts_suppressed && is_down_now != status.was_down {
                     status.was_down = is_down_now;
                     alerted_transitions.insert(dev.id.clone().unwrap_or_default(), is_down_now);
+                }
+
+                // Persist channel metrics for rolling baseline & anomaly math
+                if let Some(bw) = bandwidth_usage {
+                    let _ = db_clone.add_channel_sample(&dev.name, "Bandwidth", bw, "Mbps", &effective_ping, &sample_ts);
+                }
+                if let Some(lat_s) = &http_latency {
+                    if let Some(val) = lat_s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
+                        let _ = db_clone.add_channel_sample(&dev.name, "HTTP TTFB", val, "ms", &effective_ping, &sample_ts);
+                    }
+                }
+                if let Some(jit_s) = &jitter_status {
+                    if let Some(val) = jit_s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
+                        let _ = db_clone.add_channel_sample(&dev.name, "Ping Jitter", val, "ms", &effective_ping, &sample_ts);
+                    }
                 }
 
                 if let Some(device) = device_index
                     .get(dev.id.as_deref().unwrap_or(""))
                     .and_then(|i| devices_locked.get_mut(*i))
                 {
-                    device.ping_status = Some(ping_result.clone());
+                    device.ping_status = Some(effective_ping.clone());
                     device.http_status = http_status.clone();
                     device.bandwidth_usage = bandwidth_usage;
                     device.ssl_status = ssl_status.clone();
@@ -2329,7 +2560,7 @@ async fn main() {
 
                     let _ = db_clone.update_device_statuses(
                         device.id.as_deref().unwrap_or(""),
-                        Some(&ping_result),
+                        Some(&effective_ping),
                         http_status.as_deref(),
                         bandwidth_usage,
                         ssl_status.as_deref(),
@@ -2420,6 +2651,34 @@ async fn main() {
                             if *down { "critical" } else { "info" },
                             &ts_str,
                         );
+
+                        if *down {
+                            let _ = db_clone.open_incident_ticket(
+                                &dev.name,
+                                &dev.ip,
+                                &format!("{} ({}) unreachable", dev.name, dev.ip),
+                                &format!("Automated incident: PING={}, HTTP={}", ping_status_str, http_status),
+                                "critical",
+                            );
+                        }
+
+                        if let Some(ref wh_url) = webhook_target {
+                            let wh_url_c = wh_url.clone();
+                            let payload = serde_json::json!({
+                                "text": format!("[RustPing] {} ({}) is {} · PING: {} · HTTP: {}", dev.name, dev.ip, state, ping_status_str, http_status),
+                                "device": dev.name,
+                                "ip": dev.ip,
+                                "state": state,
+                                "ping": ping_status_str,
+                                "http": http_status,
+                                "timestamp": ts_str,
+                            });
+                            tokio::spawn(async move {
+                                if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                                    let _ = client.post(wh_url_c).json(&payload).send().await;
+                                }
+                            });
+                        }
 
                         if !email_enabled {
                             continue;
@@ -2609,6 +2868,79 @@ mod e2e_tests {
         let wmi_json: sensor_lab::SensorProbeResult =
             wmi_probe.into_json().await.expect("wmi json");
         assert_eq!(wmi_json.status, sensor_lab::ProbeStatus::Blocked);
+    }
+
+    #[rocket::async_test]
+    async fn e2e_enterprise_templates_tickets_probes_toplists_baselines() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+
+        // 1. Default seeded templates + create + delete template
+        let tpls: Vec<DeviceTemplate> = client.get("/api/templates").dispatch().await.into_json().await.unwrap();
+        assert!(tpls.len() >= 4);
+        let new_tpl = client.post("/api/templates").json(&json!({
+            "name": "Custom API Stack",
+            "category": "Services",
+            "sensors": ["Ping", "Https", "SslCert"],
+            "prtg_sensors": ["rest_json_data"],
+            "port": 443,
+            "match_ports": [443]
+        })).dispatch().await;
+        assert_eq!(new_tpl.status(), Status::Ok);
+        let created_tpl: DeviceTemplate = new_tpl.into_json().await.unwrap();
+        assert_eq!(client.delete(format!("/api/templates/{}", created_tpl.id)).dispatch().await.status(), Status::Ok);
+
+        // 2. Incident ticket open -> acknowledge -> resolve lifecycle
+        let tkt_res = client.post("/api/tickets").json(&json!({
+            "device_name": "Edge FW",
+            "device_ip": "10.0.0.1",
+            "title": "Edge FW unreachable",
+            "description": "ICMP timeout",
+            "severity": "critical"
+        })).dispatch().await;
+        assert_eq!(tkt_res.status(), Status::Ok);
+        let tkt: IncidentTicket = tkt_res.into_json().await.unwrap();
+        assert_eq!(tkt.status, "open");
+        assert_eq!(
+            client.put(format!("/api/tickets/{}", tkt.id)).json(&json!({
+                "status": "resolved",
+                "assignee": "admin",
+                "notes": "Reset uplink interface"
+            })).dispatch().await.status(),
+            Status::Ok
+        );
+        let tickets: Vec<IncidentTicket> = client.get("/api/tickets").dispatch().await.into_json().await.unwrap();
+        assert_eq!(tickets[0].status, "resolved");
+
+        // 3. Distributed probe heartbeat registry
+        let hb_res = client.post("/api/probes/heartbeat").json(&json!({
+            "id": "probe-eu-west",
+            "name": "EU-West DMZ Probe",
+            "location": "Frankfurt VPC",
+            "status": "online",
+            "latency_ms": 14,
+            "queue_depth": 0
+        })).dispatch().await;
+        assert_eq!(hb_res.status(), Status::Ok);
+        let probes: Vec<RemoteProbe> = client.get("/api/probes").dispatch().await.into_json().await.unwrap();
+        assert_eq!(probes.len(), 1);
+
+        // 4. Flow Toplist API (with recorded packet)
+        assert_eq!(client.post("/api/sensors/packet/netflow_v5").dispatch().await.status(), Status::Ok);
+        let top: sensor_lab::FlowToplistResponse = client.get("/api/flows/toplists").dispatch().await.into_json().await.unwrap();
+        assert!(top.total_packets >= 1);
+        assert!(!top.top_talkers.is_empty());
+
+        // 5. Channel Baseline & Anomaly Detection math
+        {
+            let db = client.rocket().state::<Database>().unwrap();
+            for v in [10.0, 10.5, 9.8, 10.2, 10.1, 45.0] {
+                db.add_channel_sample("Edge FW", "HTTP TTFB", v, "ms", "Up", "2026-12-06 10:00:00").unwrap();
+            }
+        }
+        let baselines: Vec<serde_json::Value> = client.get("/api/analytics/baselines").dispatch().await.into_json().await.unwrap();
+        assert!(!baselines.is_empty());
+        assert_eq!(baselines[0]["anomaly"], json!(true));
     }
 }
 

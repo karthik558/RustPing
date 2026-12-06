@@ -1,7 +1,7 @@
 // src/db.rs
 use crate::models::{
-    AuditLog, Device, MaintenanceWindow, SensorType, SiteSettings, StatusPage, User,
-    UserPermissions, UserRole,
+    AuditLog, Device, DeviceTemplate, IncidentTicket, MaintenanceWindow, RemoteProbe, SensorType,
+    SiteSettings, StatusPage, User, UserPermissions, UserRole,
 };
 use chrono::Utc;
 use log::info;
@@ -155,6 +155,52 @@ impl Database {
                 severity TEXT NOT NULL,
                 is_read INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS device_templates (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                category TEXT NOT NULL,
+                sensors TEXT NOT NULL,
+                prtg_sensors TEXT NOT NULL DEFAULT '[]',
+                port INTEGER,
+                http_path TEXT,
+                match_ports TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tickets (
+                id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                device_ip TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                assignee TEXT,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS remote_probes (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                location TEXT NOT NULL,
+                status TEXT NOT NULL,
+                latency_ms INTEGER NOT NULL DEFAULT 1,
+                queue_depth INTEGER NOT NULL DEFAULT 0,
+                last_seen_utc TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS channel_samples (
+                id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                channel_name TEXT NOT NULL,
+                value REAL NOT NULL,
+                unit TEXT NOT NULL,
+                status TEXT NOT NULL,
+                timestamp TEXT NOT NULL
             );
             "
         )?;
@@ -653,6 +699,15 @@ impl Database {
             .as_deref()
             .unwrap_or("true")
             == "true";
+        settings.webhook_url = conn
+            .query_row("SELECT value FROM site_settings WHERE key='webhook_url'", [], |r| r.get::<_, String>(0))
+            .optional()?
+            .filter(|v| !v.trim().is_empty());
+        if let Ok(esc) = conn.query_row("SELECT value FROM site_settings WHERE key='escalation_minutes'", [], |r| r.get::<_, String>(0)) {
+            if let Ok(m) = esc.parse::<u32>() {
+                settings.escalation_minutes = m;
+            }
+        }
         Ok(settings)
     }
 
@@ -669,6 +724,8 @@ impl Database {
                 "alert_emails_enabled",
                 settings.alert_emails_enabled.to_string(),
             ),
+            ("webhook_url", settings.webhook_url.clone().unwrap_or_default()),
+            ("escalation_minutes", settings.escalation_minutes.to_string()),
         ] {
             tx.execute("INSERT INTO site_settings (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,value])?;
         }
@@ -992,5 +1049,263 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM notifications", [])?;
         Ok(())
+    }
+
+    pub fn ensure_default_templates(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let cnt: i64 = conn.query_row("SELECT COUNT(*) FROM device_templates", [], |r| r.get(0))?;
+        if cnt == 0 {
+            let now = Utc::now().to_rfc3339();
+            let defaults = [
+                ("Web & TLS Server", "Services", r#"["Ping","Http","Https","HttpLatency","SslCert"]"#, r#"["http_content","ssl_tls_certificate","rest_json_data"]"#, Some(443i64), "[80,443]"),
+                ("Database Node", "Database", r#"["Ping","Database","DiskSpace"]"#, r#"["postgresql","mysql_v2"]"#, Some(5432i64), "[5432,3306]"),
+                ("Linux / macOS Host", "Infrastructure", r#"["Ping","Ssh","CpuLoad","DiskSpace"]"#, r#"["ssh_load_average_v2","ssh_disk_free_v2"]"#, Some(22i64), "[22]"),
+                ("SNMP Core Switch", "Network", r#"["Ping","Snmp","Bandwidth","Jitter"]"#, r#"["ping_jitter_v2","snmp_traffic_v2"]"#, Some(161i64), "[161]"),
+            ];
+            for (name, cat, s, p, port, mp) in defaults {
+                let id = Uuid::new_v4().to_string();
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO device_templates (id, name, category, sensors, prtg_sensors, port, http_path, match_ports, created_at) VALUES (?1,?2,?3,?4,?5,?6,NULL,?7,?8)",
+                    params![id, name, cat, s, p, port, mp, now],
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_device_templates(&self) -> Result<Vec<DeviceTemplate>> {
+        let _ = self.ensure_default_templates();
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, name, category, sensors, prtg_sensors, port, http_path, match_ports, created_at FROM device_templates ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            let s_raw: String = row.get(3)?;
+            let p_raw: String = row.get(4)?;
+            let m_raw: String = row.get(7)?;
+            Ok(DeviceTemplate {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                category: row.get(2)?,
+                sensors: serde_json::from_str(&s_raw).unwrap_or_default(),
+                prtg_sensors: serde_json::from_str(&p_raw).unwrap_or_default(),
+                port: row.get(5)?,
+                http_path: row.get(6)?,
+                match_ports: serde_json::from_str(&m_raw).unwrap_or_default(),
+                created_at: row.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn save_device_template(&self, tpl: &DeviceTemplate) -> Result<DeviceTemplate> {
+        let conn = self.conn.lock().unwrap();
+        let id = if tpl.id.is_empty() { Uuid::new_v4().to_string() } else { tpl.id.clone() };
+        let now = Utc::now().to_rfc3339();
+        let s_json = serde_json::to_string(&tpl.sensors).unwrap_or_else(|_| "[]".into());
+        let p_json = serde_json::to_string(&tpl.prtg_sensors).unwrap_or_else(|_| "[]".into());
+        let m_json = serde_json::to_string(&tpl.match_ports).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "INSERT INTO device_templates (id, name, category, sensors, prtg_sensors, port, http_path, match_ports, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(name) DO UPDATE SET category=excluded.category, sensors=excluded.sensors, prtg_sensors=excluded.prtg_sensors, port=excluded.port, http_path=excluded.http_path, match_ports=excluded.match_ports",
+            params![id, tpl.name, tpl.category, s_json, p_json, tpl.port, tpl.http_path, m_json, now],
+        )?;
+        Ok(DeviceTemplate { id, created_at: now, ..tpl.clone() })
+    }
+
+    pub fn delete_device_template(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM device_templates WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn get_tickets(&self) -> Result<Vec<IncidentTicket>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, device_name, device_ip, title, description, severity, status, assignee, notes, created_at, updated_at FROM tickets ORDER BY updated_at DESC LIMIT 200")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(IncidentTicket {
+                id: row.get(0)?,
+                device_name: row.get(1)?,
+                device_ip: row.get(2)?,
+                title: row.get(3)?,
+                description: row.get(4)?,
+                severity: row.get(5)?,
+                status: row.get(6)?,
+                assignee: row.get(7)?,
+                notes: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        })?;
+        let mut items = Vec::new();
+        for r in rows {
+            items.push(r?);
+        }
+        Ok(items)
+    }
+
+    pub fn open_incident_ticket(&self, device_name: &str, device_ip: &str, title: &str, description: &str, severity: &str) -> Result<IncidentTicket> {
+        let conn = self.conn.lock().unwrap();
+        // Avoid duplicating an already open ticket for the same device
+        if let Some(existing) = conn.query_row(
+            "SELECT id, device_name, device_ip, title, description, severity, status, assignee, notes, created_at, updated_at FROM tickets WHERE device_name=?1 AND status!='resolved' LIMIT 1",
+            params![device_name],
+            |row| Ok(IncidentTicket {
+                id: row.get(0)?,
+                device_name: row.get(1)?,
+                device_ip: row.get(2)?,
+                title: row.get(3)?,
+                description: row.get(4)?,
+                severity: row.get(5)?,
+                status: row.get(6)?,
+                assignee: row.get(7)?,
+                notes: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            }),
+        ).optional()? {
+            return Ok(existing);
+        }
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO tickets (id, device_name, device_ip, title, description, severity, status, assignee, notes, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,'open',NULL,'',?7,?7)",
+            params![id, device_name, device_ip, title, description, severity, now],
+        )?;
+        Ok(IncidentTicket {
+            id,
+            device_name: device_name.to_string(),
+            device_ip: device_ip.to_string(),
+            title: title.to_string(),
+            description: description.to_string(),
+            severity: severity.to_string(),
+            status: "open".to_string(),
+            assignee: None,
+            notes: String::new(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn update_ticket(&self, id: &str, status: Option<&str>, assignee: Option<&str>, notes: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE tickets SET status=COALESCE(?1, status), assignee=COALESCE(?2, assignee), notes=COALESCE(?3, notes), updated_at=?4 WHERE id=?5",
+            params![status, assignee, notes, now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_remote_probe(&self, id: &str, name: &str, location: &str, status: &str, latency_ms: u64, queue_depth: u64) -> Result<RemoteProbe> {
+        let conn = self.conn.lock().unwrap();
+        let probe_id = if id.is_empty() { Uuid::new_v4().to_string() } else { id.to_string() };
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO remote_probes (id, name, location, status, latency_ms, queue_depth, last_seen_utc)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, location=excluded.location, status=excluded.status, latency_ms=excluded.latency_ms, queue_depth=excluded.queue_depth, last_seen_utc=excluded.last_seen_utc",
+            params![probe_id, name, location, status, latency_ms as i64, queue_depth as i64, now],
+        )?;
+        Ok(RemoteProbe {
+            id: probe_id,
+            name: name.to_string(),
+            location: location.to_string(),
+            status: status.to_string(),
+            latency_ms,
+            queue_depth,
+            last_seen_utc: now,
+        })
+    }
+
+    pub fn get_remote_probes(&self) -> Result<Vec<RemoteProbe>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, name, location, status, latency_ms, queue_depth, last_seen_utc FROM remote_probes ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RemoteProbe {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                location: row.get(2)?,
+                status: row.get(3)?,
+                latency_ms: row.get::<_, i64>(4)?.max(0) as u64,
+                queue_depth: row.get::<_, i64>(5)?.max(0) as u64,
+                last_seen_utc: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_channel_sample(&self, device_name: &str, channel_name: &str, value: f64, unit: &str, status: &str, timestamp: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO channel_samples (id, device_name, channel_name, value, unit, status, timestamp) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![id, device_name, channel_name, value, unit, status, timestamp],
+        )?;
+        // Prune very old rows above 20000 to keep SQLite compact
+        let _ = conn.execute(
+            "DELETE FROM channel_samples WHERE rowid NOT IN (SELECT rowid FROM channel_samples ORDER BY rowid DESC LIMIT 20000)",
+            [],
+        );
+        Ok(())
+    }
+
+    pub fn get_channel_baselines(&self) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT device_name, channel_name, value, unit, status, timestamp FROM channel_samples ORDER BY rowid DESC LIMIT 3000"
+        )?;
+        let mut series: std::collections::BTreeMap<(String, String), Vec<(f64, String, String, String)>> = std::collections::BTreeMap::new();
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, f64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        for r in rows {
+            let (dev, ch, val, unit, st, ts) = r?;
+            series.entry((dev, ch)).or_default().push((val, unit, st, ts));
+        }
+
+        let mut baselines = Vec::new();
+        for ((dev, ch), vals) in series {
+            if vals.is_empty() { continue; }
+            let n = vals.len() as f64;
+            let mean = vals.iter().map(|v| v.0).sum::<f64>() / n;
+            let var = vals.iter().map(|v| (v.0 - mean).powi(2)).sum::<f64>() / n;
+            let stddev = var.sqrt();
+            let min = vals.iter().map(|v| v.0).fold(f64::INFINITY, f64::min);
+            let max = vals.iter().map(|v| v.0).fold(f64::NEG_INFINITY, f64::max);
+            let (latest, unit, latest_status, latest_ts) = &vals[0];
+            let z = if stddev > 0.0001 { (latest - mean) / stddev } else { 0.0 };
+            let anomaly = vals.len() >= 5 && z.abs() > 2.0;
+            baselines.push(serde_json::json!({
+                "device_name": dev,
+                "channel_name": ch,
+                "samples": vals.len(),
+                "latest": (latest * 100.0).round() / 100.0,
+                "mean": (mean * 100.0).round() / 100.0,
+                "stddev": (stddev * 100.0).round() / 100.0,
+                "min": (min * 100.0).round() / 100.0,
+                "max": (max * 100.0).round() / 100.0,
+                "unit": unit,
+                "status": latest_status,
+                "z_score": (z * 100.0).round() / 100.0,
+                "anomaly": anomaly,
+                "last_seen": latest_ts,
+            }));
+        }
+        Ok(baselines)
     }
 }

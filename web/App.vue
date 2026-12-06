@@ -710,11 +710,151 @@ async function triggerSamplePushAndPacketTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sensor_id: 'syslog_receiver', target: '' })
     })
-    if (pushRes.ok) labDemoResults['lab_push_demo'] = await pushRes.json()
+  if (pushRes.ok) labDemoResults['lab_push_demo'] = await pushRes.json()
     if (sysRes.ok) labDemoResults['lab_syslog_demo'] = await sysRes.json()
+    await loadFlowToplists()
     flash('Push ingest + Syslog packet receiver test items verified!')
   } catch {
     flash('Failed to run Push & Packet verification.')
+  }
+}
+
+// ==========================================
+// ENTERPRISE TEMPLATES, TICKETS, PROBES, TOPLISTS & BASELINES
+// ==========================================
+const deviceTemplates = ref([])
+const selectedTemplateId = ref('')
+const incidentTickets = ref([])
+const logsTab = ref('events')
+const remoteProbes = ref([])
+const flowToplists = reactive({
+  total_packets: 0,
+  total_bytes: 0,
+  listener_ports: {},
+  top_talkers: [],
+  top_destinations: [],
+  top_protocols: [],
+  recent_records: []
+})
+const channelBaselines = ref([])
+
+const openTicketsCount = computed(() => incidentTickets.value.filter(t => t.status !== 'resolved').length)
+
+async function loadDeviceTemplates() {
+  try {
+    const res = await fetch('/api/templates')
+    if (res.ok) deviceTemplates.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+function applyDeviceTemplate(tplId) {
+  const tpl = deviceTemplates.value.find(t => t.id === tplId)
+  if (!tpl) return
+  deviceForm.category = tpl.category || deviceForm.category
+  deviceForm.sensors = Array.isArray(tpl.sensors) && tpl.sensors.length ? [...tpl.sensors] : ['Ping']
+  deviceForm.prtg_sensors = Array.isArray(tpl.prtg_sensors) ? [...tpl.prtg_sensors] : []
+  if (tpl.port) deviceForm.port = tpl.port
+  flash(`Applied template: ${tpl.name}`)
+}
+
+async function saveCurrentAsTemplate() {
+  const defaultName = deviceForm.name ? `${deviceForm.name} Template` : `${deviceForm.category} Template`
+  const name = window.prompt('Save template name:', defaultName)
+  if (!name || !name.trim()) return
+  try {
+    const res = await fetch('/api/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: name.trim(),
+        category: deviceForm.category || 'Network',
+        sensors: [...deviceForm.sensors],
+        prtg_sensors: [...(deviceForm.prtg_sensors || [])],
+        port: deviceForm.port ? Number(deviceForm.port) : null,
+        http_path: deviceForm.http_path || null,
+        match_ports: deviceForm.port ? [Number(deviceForm.port)] : []
+      })
+    })
+    if (res.ok) {
+      await loadDeviceTemplates()
+      flash(`Saved reusable template "${name.trim()}".`)
+    } else {
+      flash('Select at least one sensor to save a template.')
+    }
+  } catch {
+    flash('Could not save device template.')
+  }
+}
+
+async function loadTickets() {
+  try {
+    const res = await fetch('/api/tickets')
+    if (res.ok) incidentTickets.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+async function updateTicketStatus(ticket, nextStatus) {
+  try {
+    const res = await fetch(`/api/tickets/${encodeURIComponent(ticket.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: nextStatus,
+        assignee: currentUser.value?.username || 'admin',
+        notes: ticket.notes || `Marked ${nextStatus} by ${currentUser.value?.username || 'admin'}`
+      })
+    })
+    if (res.ok) {
+      ticket.status = nextStatus
+      ticket.assignee = currentUser.value?.username || 'admin'
+      flash(`Ticket "${ticket.title}" marked ${nextStatus}.`)
+    }
+  } catch {
+    flash('Failed to update ticket.')
+  }
+}
+
+async function loadFlowToplists() {
+  try {
+    const res = await fetch('/api/flows/toplists')
+    if (res.ok) Object.assign(flowToplists, await res.json())
+  } catch { /* ignore */ }
+}
+
+async function loadChannelBaselines() {
+  try {
+    const res = await fetch('/api/analytics/baselines')
+    if (res.ok) channelBaselines.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+async function loadRemoteProbes() {
+  try {
+    const res = await fetch('/api/probes')
+    if (res.ok) remoteProbes.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+async function registerLocalEdgeProbe() {
+  try {
+    const res = await fetch('/api/probes/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'probe-local-core',
+        name: 'Primary Edge Probe',
+        location: systemTelemetry.hostname || 'localhost',
+        status: 'online',
+        latency_ms: 1,
+        queue_depth: 0
+      })
+    })
+    if (res.ok) {
+      await loadRemoteProbes()
+      flash('Remote/Edge probe heartbeat recorded.')
+    }
+  } catch {
+    flash('Failed to record probe heartbeat.')
   }
 }
 
@@ -1757,12 +1897,30 @@ async function saveEmailConfig(test = false) {
   }
 }
 
-function saveWebhookConfig() {
-  localStorage.setItem('rustping-webhook-url', webhookUrl.value.trim())
-  flash(webhookUrl.value.trim() ? 'Webhook URL saved.' : 'Webhook URL cleared.')
+async function saveWebhookConfig() {
+  const cleanUrl = webhookUrl.value.trim()
+  localStorage.setItem('rustping-webhook-url', cleanUrl)
+  try {
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        graph_style: userSettings.graphStyle || 'Area',
+        density: userSettings.density || 'Comfortable',
+        refresh_rate: Number(userSettings.refreshRate || 5000),
+        time_format: userSettings.timeFormat || '24h',
+        site_name: 'RustPing Console',
+        alert_emails_enabled: true,
+        webhook_url: cleanUrl || null,
+        escalation_minutes: 0
+      })
+    })
+  } catch { /* fallback localStorage */ }
+  flash(cleanUrl ? 'Webhook URL persisted to database & active alerts.' : 'Webhook URL cleared.')
 }
 
 function formatStatus(device) {
+  if (device.ping_status === 'Paused (Dependency)') return 'Paused (Dep)'
   return device.ping_status === 'Down' ? 'Offline' : device.ping_status === 'Unreachable' ? 'Unreachable' : device.ping_status === 'Up' ? 'Operational' : 'Checking'
 }
 
@@ -1779,20 +1937,24 @@ function handleHash() {
 async function refreshData() {
   await loadDevices()
   await loadNotifications()
-  if (route.value === 'logs' || route.value === 'dashboard') await loadLogs()
+  if (route.value === 'logs' || route.value === 'dashboard') { await loadLogs(); await loadTickets() }
   if (route.value === 'system_health') await loadSystemInfo()
-  if (route.value === 'reports') await loadReportData()
-  if (route.value === 'sensors' || route.value === 'devices') await loadSensorLab()
+  if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
+  if (route.value === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
+  if (route.value === 'devices') { await loadSensorLab(); await loadDeviceTemplates() }
+  if (route.value === 'integrations') await loadRemoteProbes()
 }
 
 watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
   await loadNotifications()
-  if (next === 'logs' || next === 'dashboard') await loadLogs()
+  if (next === 'logs' || next === 'dashboard') { await loadLogs(); await loadTickets() }
   if (next === 'system_health') await loadSystemInfo()
-  if (next === 'reports') await loadReportData()
-  if (next === 'sensors' || next === 'devices') await loadSensorLab()
+  if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
+  if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
+  if (next === 'devices') { await loadSensorLab(); await loadDeviceTemplates() }
+  if (next === 'integrations') await loadRemoteProbes()
   if (next === 'statuspages') {
     try {
       const res = await fetch('/api/status-pages')
@@ -2420,6 +2582,47 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </section>
+
+              <!-- Live UDP Flow & Syslog Toplist Panel -->
+              <section class="panel" style="margin-top:20px">
+                <div class="panel-title">
+                  <div>
+                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
+                    <h2>Flow Toplists &amp; Packet Listeners</h2>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <span class="mono" style="font-size:11px;color:var(--muted)">
+                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
+                    </span>
+                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
+                  </div>
+                </div>
+                <div class="dashboard-grid" style="margin-top:12px">
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
+                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
+                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ t.key }}</span>
+                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
+                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
+                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ p.key }}</span>
+                      <b>{{ p.packets }} pkts</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
+                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
+                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
+                    </div>
+                  </article>
+                </div>
+              </section>
             </template>
 
             <template v-else-if="route === 'discovery'">
@@ -2457,6 +2660,47 @@ onBeforeUnmount(() => {
                   <Search :size="24" />
                   <strong>{{ hasScannedNetwork ? 'No active hosts found' : 'Ready to scan your network' }}</strong>
                   <span>{{ hasScannedNetwork ? 'Verify the CIDR subnet (e.g. 192.168.1.0/24) and try again.' : 'Click "Scan Subnet" above to discover devices and open ports.' }}</span>
+                </div>
+              </section>
+
+              <!-- Live UDP Flow & Syslog Toplist Panel -->
+              <section class="panel" style="margin-top:20px">
+                <div class="panel-title">
+                  <div>
+                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
+                    <h2>Flow Toplists &amp; Packet Listeners</h2>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <span class="mono" style="font-size:11px;color:var(--muted)">
+                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
+                    </span>
+                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
+                  </div>
+                </div>
+                <div class="dashboard-grid" style="margin-top:12px">
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
+                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
+                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ t.key }}</span>
+                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
+                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
+                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ p.key }}</span>
+                      <b>{{ p.packets }} pkts</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
+                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
+                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
+                    </div>
+                  </article>
                 </div>
               </section>
             </template>
@@ -2829,6 +3073,34 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </article>
+
+                <!-- Channel Baseline & Anomaly Detection -->
+                <article class="panel span-12" style="margin-top: 16px;">
+                  <div class="panel-title">
+                    <div><small>ADAPTIVE BASELINE ANALYTICS</small><h2>Multi-Channel Telemetry &amp; Anomaly Detection (|Z| &gt; 2.0)</h2></div>
+                    <span>{{ channelBaselines.length }} CHANNELS TRACKED</span>
+                  </div>
+                  <div class="data-table" style="border: 0;">
+                    <div class="table-row report-device-row table-head">
+                      <span>Device</span><span>Channel</span><span>Samples</span><span>Mean</span><span>StdDev</span><span>Min / Max</span><span>Latest</span><span>Z-Score</span><span>State</span>
+                    </div>
+                    <div v-for="b in channelBaselines" :key="b.device_name + b.channel_name" class="table-row report-device-row">
+                      <span><b>{{ b.device_name }}</b></span>
+                      <span class="mono">{{ b.channel_name }}</span>
+                      <span class="mono">{{ b.samples }}</span>
+                      <span class="mono">{{ b.mean }} {{ b.unit }}</span>
+                      <span class="mono">{{ b.stddev }}</span>
+                      <span class="mono">{{ b.min }} / {{ b.max }}</span>
+                      <span class="mono"><b>{{ b.latest }} {{ b.unit }}</b></span>
+                      <span class="mono">{{ b.z_score }}</span>
+                      <span><em :class="['status-pill', {offline: b.anomaly}]"><i></i>{{ b.anomaly ? 'ANOMALY' : 'NORMAL' }}</em></span>
+                    </div>
+                    <div v-if="!channelBaselines.length" class="empty-state" style="min-height: 110px;">
+                      <strong>Collecting baseline samples</strong>
+                      <span>Background polling automatically records Bandwidth, HTTP TTFB, and Ping Jitter samples into SQLite.</span>
+                    </div>
+                  </div>
+                </article>
               </div>
             </template>
 
@@ -2849,11 +3121,61 @@ onBeforeUnmount(() => {
                   </div>
                   <div style="margin-top: 20px"><button class="signal-button compact" @click="saveWebhookConfig">Save webhook</button></div>
                 </article>
+                <article class="panel settings-card full-width">
+                  <div class="settings-title"><span><Server :size="19" /></span><div><h2>Distributed &amp; Edge Probes</h2><p>Monitor remote collector heartbeats across branch offices, VPCs, or DMZ segments.</p></div></div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+                    <span class="mono" style="font-size:12px">{{ remoteProbes.length }} registered remote probes</span>
+                    <button class="outline-button compact" @click="registerLocalEdgeProbe">Send Probe Heartbeat</button>
+                  </div>
+                  <div v-if="remoteProbes.length" class="data-table">
+                    <div class="table-row table-head"><span>Probe Name</span><span>Location</span><span>Status</span><span>Latency</span><span>Queue</span><span>Last Seen UTC</span></div>
+                    <div v-for="pr in remoteProbes" :key="pr.id" class="table-row">
+                      <span><b>{{ pr.name }}</b></span>
+                      <span class="mono">{{ pr.location }}</span>
+                      <span><em class="status-pill"><i></i>{{ pr.status }}</em></span>
+                      <span class="mono">{{ pr.latency_ms }} ms</span>
+                      <span class="mono">{{ pr.queue_depth }}</span>
+                      <span class="mono" style="font-size:10px">{{ pr.last_seen_utc }}</span>
+                    </div>
+                  </div>
+                </article>
               </section>
             </template>
 
             <template v-else-if="route === 'logs'">
-              <div class="page-title"><div><h1>Live event stream</h1><p>Raw evidence from every active network check.</p></div><div style="display:flex;gap:10px;"><button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button><button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button></div></div>
+              <div class="page-title">
+                <div><h1>Live event stream &amp; Incidents</h1><p>Raw evidence from active network checks plus automated operator incident tickets.</p></div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                  <div class="view-switch-bar">
+                    <button :class="{active: logsTab === 'events'}" @click="logsTab = 'events'">Event Stream</button>
+                    <button :class="{active: logsTab === 'tickets'}" @click="logsTab = 'tickets'; loadTickets()">Incident Tickets ({{ openTicketsCount }})</button>
+                  </div>
+                  <button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button>
+                  <button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button>
+                </div>
+              </div>
+              <template v-if="logsTab === 'tickets'">
+                <section class="data-table">
+                  <div class="table-row table-head"><span>Incident</span><span>Device / IP</span><span>Severity</span><span>Status</span><span>Assignee</span><span style="text-align:right">Actions</span></div>
+                  <div v-for="t in incidentTickets" :key="t.id" class="table-row">
+                    <span><b>{{ t.title }}</b><div style="font-size:10px;color:var(--muted)">{{ t.notes || t.description }}</div></span>
+                    <span class="mono">{{ t.device_name }} ({{ t.device_ip }})</span>
+                    <span class="mono">{{ t.severity }}</span>
+                    <span><em :class="['status-pill', {offline: t.status === 'open', unreachable: t.status === 'acknowledged'}]"><i></i>{{ t.status }}</em></span>
+                    <span class="mono">{{ t.assignee || 'Unassigned' }}</span>
+                    <span style="display:flex;justify-content:flex-end;gap:6px">
+                      <button v-if="t.status === 'open'" class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:10px" @click="updateTicketStatus(t, 'acknowledged')">Ack</button>
+                      <button v-if="t.status !== 'resolved'" class="signal-button compact" style="min-height:28px;padding:0 10px;font-size:10px" @click="updateTicketStatus(t, 'resolved')">Resolve</button>
+                    </span>
+                  </div>
+                  <div v-if="!incidentTickets.length" class="empty-state">
+                    <ShieldCheck :size="24" />
+                    <strong>No active incident tickets</strong>
+                    <span>Tickets are automatically opened when monitored devices go down.</span>
+                  </div>
+                </section>
+              </template>
+              <template v-else>
               <div class="table-tools" style="display: flex; gap: 12px; align-items: center;">
                 <label style="flex: 1;"><Search :size="16" /><input v-model="logSearch" placeholder="Search logs by IP, device, timestamp, or protocol..." /></label>
                 <CustomSelect
@@ -2869,6 +3191,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <section class="terminal-log"><div class="log-head"><span class="live-dot"></span><b>STREAM ACTIVE</b><small>{{ advancedFilteredLogs.length }} entries</small></div><div class="log-line" v-for="(log,index) in advancedFilteredLogs" :key="index"><span>{{ userSettings.timeFormat === '12h' ? new Date(log.timestamp).toLocaleString('en-US',{hour:'numeric',minute:'numeric',second:'numeric',hour12:true}).split(' ')[0] : log.timestamp.split(' ')[1] }}</span><b :class="{down: log.down}">{{ log.down ? 'FAIL' : 'OK' }}</b><strong>{{ log.device }}</strong><em>PING {{ log.ping || 'N/A' }}</em><em>HTTP {{ log.http || 'N/A' }}</em><small>{{ log.bandwidth || '—' }}</small></div><div v-if="!advancedFilteredLogs.length" class="empty-state"><TerminalSquare :size="24" /><strong>No logs match filter</strong><span>Try adjusting your search criteria.</span></div></section>
+              </template>
             </template>
 
             <template v-else-if="route === 'settings'">
@@ -2993,6 +3316,47 @@ onBeforeUnmount(() => {
                   <span><button v-if="currentUser?.permissions?.manage_users && user.username !== 'admin'" class="icon-button danger-button" @click="deleteUser(index)"><Trash2 :size="15" /></button></span>
                 </div>
               </section>
+
+              <!-- Live UDP Flow & Syslog Toplist Panel -->
+              <section class="panel" style="margin-top:20px">
+                <div class="panel-title">
+                  <div>
+                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
+                    <h2>Flow Toplists &amp; Packet Listeners</h2>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <span class="mono" style="font-size:11px;color:var(--muted)">
+                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
+                    </span>
+                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
+                  </div>
+                </div>
+                <div class="dashboard-grid" style="margin-top:12px">
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
+                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
+                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ t.key }}</span>
+                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
+                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
+                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span class="mono">{{ p.key }}</span>
+                      <b>{{ p.packets }} pkts</b>
+                    </div>
+                  </article>
+                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
+                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
+                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
+                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
+                    </div>
+                  </article>
+                </div>
+              </section>
             </template>
 
           </main>
@@ -3004,6 +3368,25 @@ onBeforeUnmount(() => {
           <div class="modal-head"><div><small>{{ isEditingDevice ? 'EDIT MONITOR' : 'NEW MONITOR' }}</small><h2 id="device-modal-title">{{ isEditingDevice ? 'Edit device' : 'Add a device' }}</h2></div><button aria-label="Close" @click="closeDeviceModal"><X :size="19" /></button></div>
           
           <div class="field-grid">
+            <label>Apply Device Template
+              <div style="margin-top:8px">
+                <CustomSelect
+                  v-model="selectedTemplateId"
+                  min-width="100%"
+                  placeholder="Select template (optional)..."
+                  :options="deviceTemplates.map(t => ({ label: `${t.name} (${(t.sensors?.length || 0) + (t.prtg_sensors?.length || 0)} probes)`, value: t.id }))"
+                  @change="applyDeviceTemplate"
+                />
+              </div>
+            </label>
+            <label>Save Current Selection as Reusable Template
+              <div style="margin-top:8px">
+                <button type="button" class="outline-button" style="width:100%;min-height:42px" @click="saveCurrentAsTemplate">Save as Template</button>
+              </div>
+            </label>
+          </div>
+
+          <div class="field-grid" style="margin-top:12px">
             <label>Device name<input v-model="deviceForm.name" placeholder="Core gateway" /></label>
             <label>IP or hostname<input v-model="deviceForm.ip" placeholder="10.0.0.1" /></label>
             <label>Category

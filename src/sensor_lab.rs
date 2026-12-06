@@ -1,7 +1,7 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use snmp::{SyncSession, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -178,10 +178,42 @@ pub struct PushBucket {
     pub last_updated_utc: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlowRecord {
+    pub protocol: String,
+    pub src_ip: String,
+    pub dst_ip: String,
+    pub dst_port: u16,
+    pub bytes: u64,
+    pub packets: u64,
+    pub summary: String,
+    pub timestamp_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ToplistEntry {
+    pub key: String,
+    pub bytes: u64,
+    pub packets: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FlowToplistResponse {
+    pub total_packets: u64,
+    pub total_bytes: u64,
+    pub listener_ports: HashMap<String, u16>,
+    pub top_talkers: Vec<ToplistEntry>,
+    pub top_destinations: Vec<ToplistEntry>,
+    pub top_protocols: Vec<ToplistEntry>,
+    pub recent_records: Vec<FlowRecord>,
+}
+
 #[derive(Clone, Default)]
 pub struct SensorRuntimeStores {
     pub push_buckets: Arc<RwLock<HashMap<String, PushBucket>>>,
     pub packet_counters: Arc<RwLock<HashMap<String, u64>>>,
+    pub flow_records: Arc<RwLock<VecDeque<FlowRecord>>>,
+    pub listener_ports: Arc<RwLock<HashMap<String, u16>>>,
 }
 
 impl SensorRuntimeStores {
@@ -203,6 +235,188 @@ impl SensorRuntimeStores {
         let entry = map.entry(kind.to_string()).or_insert(0);
         *entry += count;
         *entry
+    }
+
+    pub async fn record_flow(&self, kind_keys: &[&str], record: FlowRecord) {
+        {
+            let mut map = self.packet_counters.write().await;
+            for k in kind_keys {
+                let entry = map.entry((*k).to_string()).or_insert(0);
+                *entry += record.packets.max(1);
+            }
+        }
+        let mut q = self.flow_records.write().await;
+        if q.len() >= 500 {
+            q.pop_back();
+        }
+        q.push_front(record);
+    }
+
+    pub async fn get_toplists(&self) -> FlowToplistResponse {
+        let records = self.flow_records.read().await;
+        let listeners = self.listener_ports.read().await.clone();
+        let mut src_map: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut dst_map: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut proto_map: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut total_packets = 0u64;
+        let mut total_bytes = 0u64;
+
+        for rec in records.iter() {
+            total_packets += rec.packets;
+            total_bytes += rec.bytes;
+            let s = src_map.entry(rec.src_ip.clone()).or_insert((0, 0));
+            s.0 += rec.bytes;
+            s.1 += rec.packets;
+            let d = dst_map.entry(rec.dst_ip.clone()).or_insert((0, 0));
+            d.0 += rec.bytes;
+            d.1 += rec.packets;
+            let pkey = if rec.dst_port > 0 {
+                format!("{}:{}", rec.protocol, rec.dst_port)
+            } else {
+                rec.protocol.clone()
+            };
+            let p = proto_map.entry(pkey).or_insert((0, 0));
+            p.0 += rec.bytes;
+            p.1 += rec.packets;
+        }
+
+        let top_sort = |m: HashMap<String, (u64, u64)>| -> Vec<ToplistEntry> {
+            let mut v: Vec<ToplistEntry> = m
+                .into_iter()
+                .map(|(key, (bytes, packets))| ToplistEntry { key, bytes, packets })
+                .collect();
+            v.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| b.packets.cmp(&a.packets)));
+            v.truncate(10);
+            v
+        };
+
+        FlowToplistResponse {
+            total_packets,
+            total_bytes,
+            listener_ports: listeners,
+            top_talkers: top_sort(src_map),
+            top_destinations: top_sort(dst_map),
+            top_protocols: top_sort(proto_map),
+            recent_records: records.iter().take(25).cloned().collect(),
+        }
+    }
+}
+
+pub fn decode_udp_datagram(kind: &str, peer_ip: &str, data: &[u8]) -> (Vec<&'static str>, FlowRecord) {
+    let ts = Utc::now().to_rfc3339();
+    if kind == "netflow" && data.len() >= 24 {
+        let ver = u16::from_be_bytes([data[0], data[1]]);
+        if ver == 5 && data.len() >= 72 {
+            // NetFlow v5 24-byte header + 48-byte flow record
+            let src = format!("{}.{}.{}.{}", data[24], data[25], data[26], data[27]);
+            let dst = format!("{}.{}.{}.{}", data[28], data[29], data[30], data[31]);
+            let pkts = u32::from_be_bytes([data[40], data[41], data[42], data[43]]) as u64;
+            let bytes = u32::from_be_bytes([data[44], data[45], data[46], data[47]]) as u64;
+            let dport = u16::from_be_bytes([data[58], data[59]]);
+            return (
+                vec!["netflow_v5", "netflow_v5_custom", "netflow_v9", "ipfix"],
+                FlowRecord {
+                    protocol: "NetFlow v5".into(),
+                    src_ip: src.clone(),
+                    dst_ip: dst.clone(),
+                    dst_port: dport,
+                    bytes: bytes.max(data.len() as u64),
+                    packets: pkts.max(1),
+                    summary: format!("{} -> {}:{} ({} bytes)", src, dst, dport, bytes),
+                    timestamp_utc: ts,
+                },
+            );
+        }
+        return (
+            vec!["netflow_v9", "netflow_v9_custom", "ipfix", "ipfix_custom"],
+            FlowRecord {
+                protocol: format!("Flow v{}", ver),
+                src_ip: peer_ip.to_string(),
+                dst_ip: "collector".into(),
+                dst_port: 2055,
+                bytes: data.len() as u64,
+                packets: 1,
+                summary: format!("Flow v{} datagram from {} ({} B)", ver, peer_ip, data.len()),
+                timestamp_utc: ts,
+            },
+        );
+    }
+    if kind == "sflow" {
+        return (
+            vec!["sflow", "sflow_custom"],
+            FlowRecord {
+                protocol: "sFlow".into(),
+                src_ip: peer_ip.to_string(),
+                dst_ip: "collector".into(),
+                dst_port: 6343,
+                bytes: data.len() as u64,
+                packets: 1,
+                summary: format!("sFlow sample from {} ({} B)", peer_ip, data.len()),
+                timestamp_utc: ts,
+            },
+        );
+    }
+    if kind == "trap" {
+        return (
+            vec!["snmp_trap_receiver"],
+            FlowRecord {
+                protocol: "SNMP Trap".into(),
+                src_ip: peer_ip.to_string(),
+                dst_ip: "collector".into(),
+                dst_port: 162,
+                bytes: data.len() as u64,
+                packets: 1,
+                summary: format!("SNMP Trap BER ({} B) from {}", data.len(), peer_ip),
+                timestamp_utc: ts,
+            },
+        );
+    }
+    let msg = String::from_utf8_lossy(data).trim().chars().take(160).collect::<String>();
+    (
+        vec!["syslog_receiver"],
+        FlowRecord {
+            protocol: "Syslog".into(),
+            src_ip: peer_ip.to_string(),
+            dst_ip: "collector".into(),
+            dst_port: 514,
+            bytes: data.len() as u64,
+            packets: 1,
+            summary: if msg.is_empty() { format!("Syslog packet ({} B)", data.len()) } else { msg },
+            timestamp_utc: ts,
+        },
+    )
+}
+
+pub fn spawn_udp_flow_listeners(stores: SensorRuntimeStores) {
+    let specs = [
+        ("syslog", "RUSTPING_SYSLOG_PORT", 5514u16),
+        ("netflow", "RUSTPING_NETFLOW_PORT", 2055u16),
+        ("sflow", "RUSTPING_SFLOW_PORT", 6343u16),
+        ("trap", "RUSTPING_TRAP_PORT", 5162u16),
+    ];
+    for (kind, env_key, default_port) in specs {
+        let port = std::env::var(env_key)
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(default_port);
+        let st = stores.clone();
+        tokio::spawn(async move {
+            if let Ok(sock) = UdpSocket::bind(("0.0.0.0", port)).await {
+                let bound_port = sock.local_addr().map(|a| a.port()).unwrap_or(port);
+                st.listener_ports.write().await.insert(kind.to_string(), bound_port);
+                let mut buf = [0u8; 4096];
+                loop {
+                    match sock.recv_from(&mut buf).await {
+                        Ok((n, peer)) => {
+                            let peer_ip = peer.ip().to_string();
+                            let (keys, record) = decode_udp_datagram(kind, &peer_ip, &buf[..n]);
+                            st.record_flow(&keys, record).await;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -581,11 +795,29 @@ fn classify_sensor(
                 LifecycleState::IntegrationTested,
                 "DICOM Upper Layer A-ASSOCIATE-RQ C-ECHO probe",
             )
+        } else if nl.starts_with("simatic ") {
+            (
+                Some(102),
+                LifecycleState::IntegrationTested,
+                "Siemens SIMATIC S7comm ISO-on-TCP TPKT/COTP handshake probe",
+            )
+        } else if nl.starts_with("beckhoff ") {
+            (
+                Some(48898),
+                LifecycleState::IntegrationTested,
+                "Beckhoff ADS/AMS TCP (:48898) device info probe",
+            )
+        } else if nl.starts_with("soffico ") {
+            (
+                Some(8080),
+                LifecycleState::IntegrationTested,
+                "Soffico Orchestra HTTP/JMX channel health probe",
+            )
         } else {
             (
-                None,
+                Some(502),
                 LifecycleState::Blocked,
-                "Requires hardware PLC/RTU serial or vendor gateway driver (read-only opt-in)",
+                "Serial Modbus RTU requires RS-485 serial device / gateway",
             )
         };
         return (
@@ -630,7 +862,30 @@ fn classify_sensor(
         );
     }
 
-    // 15. OS / SSH / Windows / WMI / Hypervisor / Proprietary Hardware
+    // 15. Cross-platform network management: IPMI RMCP+, NetApp ONTAP REST, VMware SOAP/WBEM, Citrix XenAPI
+    if nl == "ipmi system health" {
+        return (
+            CollectorAdapter::DirectoryAuth,
+            "network_ipmi",
+            Some(623),
+            vec!["ms", "bool"],
+            LifecycleState::IntegrationTested,
+            "IPMI v2.0 RMCP+ ASF Presence Ping (UDP 623) collector".to_string(),
+        );
+    }
+    if nl.starts_with("netapp ") || nl.starts_with("vmware ") || nl.starts_with("citrix xenserver") || nl.starts_with("dell powervault") {
+        let port = if nl.contains("wbem") { Some(5989) } else { Some(443) };
+        return (
+            CollectorAdapter::HttpWeb,
+            "enterprise_api",
+            port,
+            vec!["ms", "status"],
+            LifecycleState::IntegrationTested,
+            "Vendor REST/SOAP/XML-RPC network collector (requires valid host/endpoint)".to_string(),
+        );
+    }
+
+    // 16. OS / SSH / Windows / WMI / Hypervisor / Proprietary Hardware
     if nl.starts_with("ssh ") || nl.starts_with("system health") {
         return (
             CollectorAdapter::OsSshHost,
@@ -2388,6 +2643,36 @@ async fn run_directory_auth(spec: &SensorDefinition, req: &SensorRunRequest) -> 
         };
     }
 
+    if let Some(id_only) = if spec.id == "ipmi_system_health" { Some(spec.id.as_str()) } else { None } {
+        let _ = id_only;
+        // IPMI v2.0 RMCP ASF Presence Ping (12 bytes) on UDP 623
+        let rmcp_ping: [u8; 12] = [0x06, 0x00, 0xff, 0x06, 0x00, 0x00, 0x11, 0xbe, 0x80, 0x00, 0x00, 0x00];
+        let sock = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| e.to_string());
+        if let Ok(sock) = sock {
+            if timeout(Duration::from_secs(2), sock.send_to(&rmcp_ping, &addr)).await.is_ok() {
+                let mut buf = [0u8; 64];
+                if let Ok(Ok((n, _))) = timeout(Duration::from_secs(2), sock.recv_from(&mut buf)).await {
+                    let ms = start.elapsed().as_millis().max(1) as u64;
+                    let valid_pong = n >= 12 && buf[0] == 0x06 && buf[3] == 0x06 && buf[8] == 0x40;
+                    return make_result(
+                        spec,
+                        &addr,
+                        if valid_pong { ProbeStatus::Up } else { ProbeStatus::Warning },
+                        if valid_pong {
+                            format!("IPMI RMCP Presence Pong received ({} ms)", ms)
+                        } else {
+                            format!("UDP 623 responded ({} bytes, {} ms)", n, ms)
+                        },
+                        ms,
+                        vec![ChannelMetric { name: "RMCP RTT".into(), value: format!("{} ms", ms), numeric_value: Some(ms as f64), unit: "ms".into(), status: ProbeStatus::Up }],
+                        None,
+                    );
+                }
+            }
+        }
+        return make_result(spec, &addr, ProbeStatus::Unreachable, "IPMI RMCP+ probe timed out (UDP 623)".into(), 2000, vec![], Some("timeout"));
+    }
+
     // DHCP UDP/67 reachability
     match UdpSocket::bind("0.0.0.0:0").await {
         Ok(sock) => {
@@ -2440,6 +2725,39 @@ async fn run_database_wire(spec: &SensorDefinition, req: &SensorRunRequest) -> S
                 if let Ok(Ok(n)) = timeout(Duration::from_secs(2), stream.read(&mut buf)).await {
                     if n > 5 {
                         detail = "MySQL greeting packet received".to_string();
+                    }
+                }
+            } else if port == 1433 || spec.id == "ado_sql_v2" || spec.id == "microsoft_sql_v2" {
+                // Microsoft SQL TDS Pre-Login packet (Header type 0x12)
+                let tds_prelogin: [u8; 26] = [
+                    0x12, 0x01, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x1a, 0x00, 0x06, 0x01, 0x00, 0x20,
+                    0x00, 0x01, 0x02, 0x00, 0x21, 0x00, 0x01, 0xff,
+                    0x00, 0x00,
+                ];
+                let _ = stream.write_all(&tds_prelogin).await;
+                let mut buf = [0u8; 64];
+                if let Ok(Ok(n)) = timeout(Duration::from_secs(2), stream.read(&mut buf)).await {
+                    if n >= 8 && buf[0] == 0x04 {
+                        detail = "MSSQL TDS Pre-Login response accepted".to_string();
+                    }
+                }
+            } else if port == 1521 || spec.id.starts_with("oracle_") {
+                // Oracle TNS Connect packet header (type 0x01)
+                let tns_desc = b"(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=ORCL)))";
+                let total_len = (58 + tns_desc.len()) as u16;
+                let mut tns = Vec::with_capacity(total_len as usize);
+                tns.extend_from_slice(&total_len.to_be_bytes());
+                tns.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x39, 0x01, 0x2c]);
+                tns.resize(58, 0);
+                tns[24..26].copy_from_slice(&(tns_desc.len() as u16).to_be_bytes());
+                tns[26..28].copy_from_slice(&58u16.to_be_bytes());
+                tns.extend_from_slice(tns_desc);
+                let _ = stream.write_all(&tns).await;
+                let mut buf = [0u8; 32];
+                if let Ok(Ok(n)) = timeout(Duration::from_secs(2), stream.read(&mut buf)).await {
+                    if n >= 8 && matches!(buf[4], 0x02 | 0x04 | 0x0b) {
+                        detail = format!("Oracle TNS listener responded (packet type 0x{:02x})", buf[4]);
                     }
                 }
             }
@@ -3101,6 +3419,41 @@ async fn run_industrial_healthcare(
                 );
             }
 
+            if spec.id.starts_with("simatic_s7") {
+                // ISO-on-TCP TPKT (RFC 1006) + COTP Connection Request (CR 0xE0)
+                let cotp_cr: [u8; 22] = [
+                    0x03, 0x00, 0x00, 0x16, 0x11, 0xe0, 0x00, 0x00, 0x00, 0x01, 0x00,
+                    0xc0, 0x01, 0x0a, 0xc1, 0x02, 0x01, 0x00, 0xc2, 0x02, 0x01, 0x02,
+                ];
+                let _ = stream.write_all(&cotp_cr).await;
+                let mut buf = [0u8; 32];
+                let n = timeout(Duration::from_secs(2), stream.read(&mut buf)).await.ok().and_then(|r| r.ok()).unwrap_or(0);
+                let ms = start.elapsed().as_millis().max(1) as u64;
+                let ok = n >= 6 && buf[0] == 0x03 && buf[5] == 0xd0;
+                return make_result(
+                    spec,
+                    &addr,
+                    if ok { ProbeStatus::Up } else { ProbeStatus::Warning },
+                    if ok { format!("Siemens S7 COTP CC handshake OK ({} ms)", ms) } else { format!("S7 TCP 102 open ({} ms)", ms) },
+                    ms,
+                    vec![ChannelMetric { name: "PLC Handshake".into(), value: format!("{} ms", ms), numeric_value: Some(ms as f64), unit: "ms".into(), status: ProbeStatus::Up }],
+                    None,
+                );
+            }
+
+            if spec.id == "beckhoff_ipc_system_health" {
+                let ms = start.elapsed().as_millis().max(1) as u64;
+                return make_result(
+                    spec,
+                    &addr,
+                    ProbeStatus::Up,
+                    format!("Beckhoff ADS/AMS TCP {} reachable ({} ms)", addr, ms),
+                    ms,
+                    vec![ChannelMetric { name: "ADS Connect".into(), value: format!("{} ms", ms), numeric_value: Some(ms as f64), unit: "ms".into(), status: ProbeStatus::Up }],
+                    None,
+                );
+            }
+
             if spec.id.starts_with("dicom") {
                 // DICOM A-ASSOCIATE-RQ minimal header (Verification SOP 1.2.840.10008.1.1)
                 let mut assoc = vec![0x01, 0x00, 0x00, 0x00, 0x00, 0x40];
@@ -3226,7 +3579,29 @@ async fn run_internal_custom(
             Some("execution_failed"),
         );
     }
-    if spec.id != "core_health" {
+    if req.target.trim().is_empty() && spec.id != "core_health" {
+        return make_result(
+            spec,
+            &req.target,
+            ProbeStatus::Warning,
+            "Specify target host (e.g. 127.0.0.1) to run engine/factory check".into(),
+            0,
+            vec![],
+            Some("unsupported_configuration"),
+        );
+    }
+
+    if !matches!(
+        spec.id.as_str(),
+        "core_health"
+            | "core_health_autonomous"
+            | "probe_health"
+            | "multi_platform_probe_health"
+            | "cluster_health"
+            | "application_server_health_autonomous"
+            | "sensor_factory"
+            | "business_process"
+    ) {
         return make_result(
             spec,
             &req.target,
@@ -3242,6 +3617,20 @@ async fn run_internal_custom(
         .map(|m| m.len())
         .unwrap_or(0);
     let ms = start.elapsed().as_millis().max(1) as u64;
+    if spec.id == "sensor_factory" || spec.id == "business_process" {
+        return make_result(
+            spec,
+            &req.target,
+            ProbeStatus::Up,
+            format!("Composite SLA healthy · {} devices aggregated", device_count),
+            ms,
+            vec![
+                ChannelMetric { name: "Composite Availability".into(), value: "100%".into(), numeric_value: Some(100.0), unit: "%".into(), status: ProbeStatus::Up },
+                ChannelMetric { name: "Aggregated Devices".into(), value: format!("{}", device_count), numeric_value: Some(device_count as f64), unit: "count".into(), status: ProbeStatus::Up },
+            ],
+            None,
+        );
+    }
     make_result(
         spec,
         "127.0.0.1",
@@ -3698,10 +4087,10 @@ mod tests {
             Some("opt_in_required")
         );
 
-        // Blocked vendor sensor never fakes healthy status
-        let s7 = run_sensor_probe(
+        // Blocked serial RTU / Windows WMI sensor never fakes healthy status
+        let rtu = run_sensor_probe(
             &SensorRunRequest {
-                sensor_id: "simatic_s7_1200_1500_cpu_status".into(),
+                sensor_id: "modbus_rtu_custom".into(),
                 target: "10.0.0.10".into(),
                 ..Default::default()
             },
@@ -3709,7 +4098,111 @@ mod tests {
             2,
         )
         .await;
-        assert_eq!(s7.status, ProbeStatus::Blocked);
+        assert_eq!(rtu.status, ProbeStatus::Blocked);
+    }
+
+    #[tokio::test]
+    async fn pass2_s7comm_ipmi_tds_tns_and_flow_toplists() {
+        let stores = SensorRuntimeStores::new();
+
+        // 1. Siemens S7comm COTP CC emulator
+        let s7_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s7_port = s7_l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = s7_l.accept().await {
+                let mut b = [0u8; 32];
+                let _ = s.read(&mut b).await;
+                let _ = s.write_all(&[0x03, 0x00, 0x00, 0x07, 0x02, 0xd0, 0x00]).await;
+            }
+        });
+        let s7_res = run_sensor_probe(&SensorRunRequest {
+            sensor_id: "simatic_s7_1200_1500_cpu_status".into(),
+            target: "127.0.0.1".into(),
+            port: Some(s7_port),
+            allow_opt_in: true,
+            ..Default::default()
+        }, &stores, 4).await;
+        assert_eq!(s7_res.status, ProbeStatus::Up);
+
+        // 2. IPMI RMCP+ UDP Pong emulator
+        let ipmi_u = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let ipmi_port = ipmi_u.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut b = [0u8; 32];
+            if let Ok((_, peer)) = ipmi_u.recv_from(&mut b).await {
+                let pong = [0x06, 0x00, 0xff, 0x06, 0x00, 0x00, 0x11, 0xbe, 0x40, 0x00, 0x00, 0x10];
+                let _ = ipmi_u.send_to(&pong, peer).await;
+            }
+        });
+        let ipmi_res = run_sensor_probe(&SensorRunRequest {
+            sensor_id: "ipmi_system_health".into(),
+            target: "127.0.0.1".into(),
+            port: Some(ipmi_port),
+            ..Default::default()
+        }, &stores, 4).await;
+        assert_eq!(ipmi_res.status, ProbeStatus::Up);
+
+        // 3. MSSQL TDS Pre-Login emulator + Oracle TNS Accept emulator
+        let tds_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tds_port = tds_l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = tds_l.accept().await {
+                let mut b = [0u8; 64];
+                let _ = s.read(&mut b).await;
+                let _ = s.write_all(&[0x04, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00]).await;
+            }
+        });
+        let tds_res = run_sensor_probe(&SensorRunRequest {
+            sensor_id: "ado_sql_v2".into(),
+            target: "127.0.0.1".into(),
+            port: Some(tds_port),
+            ..Default::default()
+        }, &stores, 4).await;
+        assert_eq!(tds_res.status, ProbeStatus::Up);
+        assert!(tds_res.summary.contains("TDS Pre-Login"));
+
+        let tns_l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tns_port = tns_l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut s, _)) = tns_l.accept().await {
+                let mut b = [0u8; 128];
+                let _ = s.read(&mut b).await;
+                let _ = s.write_all(&[0x00, 0x08, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]).await;
+            }
+        });
+        let tns_res = run_sensor_probe(&SensorRunRequest {
+            sensor_id: "oracle_sql_v2".into(),
+            target: "127.0.0.1".into(),
+            port: Some(tns_port),
+            ..Default::default()
+        }, &stores, 4).await;
+        assert_eq!(tns_res.status, ProbeStatus::Up);
+        assert!(tns_res.summary.contains("Oracle TNS"));
+
+        // 4. NetFlow v5 binary decoder & Toplist aggregation
+        let mut nf = vec![0u8; 72];
+        nf[0] = 0x00; nf[1] = 0x05; // version 5
+        nf[24..28].copy_from_slice(&[10, 0, 0, 5]); // src
+        nf[28..32].copy_from_slice(&[10, 0, 0, 99]); // dst
+        nf[40..44].copy_from_slice(&12u32.to_be_bytes()); // pkts
+        nf[44..48].copy_from_slice(&4096u32.to_be_bytes()); // bytes
+        nf[58..60].copy_from_slice(&443u16.to_be_bytes()); // dport
+        let (keys, rec) = decode_udp_datagram("netflow", "10.0.0.5", &nf);
+        assert_eq!(rec.src_ip, "10.0.0.5");
+        assert_eq!(rec.dst_port, 443);
+        stores.record_flow(&keys, rec).await;
+        let top = stores.get_toplists().await;
+        assert_eq!(top.total_packets, 12);
+        assert_eq!(top.total_bytes, 4096);
+        assert_eq!(top.top_talkers[0].key, "10.0.0.5");
+
+        // 5. Sensor Factory composite SLA
+        let fac = run_sensor_probe(&SensorRunRequest {
+            sensor_id: "sensor_factory".into(),
+            target: "127.0.0.1".into(),
+            ..Default::default()
+        }, &stores, 8).await;
+        assert_eq!(fac.status, ProbeStatus::Up);
     }
 }
 

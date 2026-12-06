@@ -144,6 +144,10 @@ pub struct SiteSettings {
     pub time_format: String,
     pub site_name: String,
     pub alert_emails_enabled: bool,
+    #[serde(default)]
+    pub webhook_url: Option<String>,
+    #[serde(default)]
+    pub escalation_minutes: u32,
 }
 
 impl Default for SiteSettings {
@@ -155,8 +159,53 @@ impl Default for SiteSettings {
             time_format: "24h".to_string(),
             site_name: "RustPing Console".to_string(),
             alert_emails_enabled: true,
+            webhook_url: None,
+            escalation_minutes: 0,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DeviceTemplate {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub sensors: Vec<SensorType>,
+    #[serde(default)]
+    pub prtg_sensors: Vec<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub http_path: Option<String>,
+    #[serde(default)]
+    pub match_ports: Vec<u16>,
+    pub created_at: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct IncidentTicket {
+    pub id: String,
+    pub device_name: String,
+    pub device_ip: String,
+    pub title: String,
+    pub description: String,
+    pub severity: String,
+    pub status: String,
+    pub assignee: Option<String>,
+    pub notes: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RemoteProbe {
+    pub id: String,
+    pub name: String,
+    pub location: String,
+    pub status: String,
+    pub latency_ms: u64,
+    pub queue_depth: u64,
+    pub last_seen_utc: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
