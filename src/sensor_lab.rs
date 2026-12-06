@@ -773,11 +773,7 @@ fn build_sensor_registry() -> Vec<SensorDefinition> {
                 default_timeout_secs: 7,
                 units: units.into_iter().map(|s| s.to_string()).collect(),
                 config_fields,
-                lifecycle: if lifecycle == LifecycleState::Blocked {
-                    lifecycle
-                } else {
-                    LifecycleState::Implemented
-                },
+                lifecycle,
                 notes,
             }
         })

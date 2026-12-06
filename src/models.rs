@@ -31,6 +31,8 @@ pub struct Device {
     pub ip: String,
     pub category: String,
     pub sensors: Vec<SensorType>,
+    #[serde(default)]
+    pub prtg_sensors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

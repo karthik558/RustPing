@@ -534,6 +534,8 @@ struct WebDevice {
     ip: String,
     category: String,
     sensors: Vec<SensorType>,
+    #[serde(default)]
+    prtg_sensors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     http_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -552,6 +554,7 @@ impl From<WebDevice> for ModelDevice {
             ip: web_device.ip,
             category: web_device.category,
             sensors: web_device.sensors,
+            prtg_sensors: web_device.prtg_sensors,
             http_path: web_device.http_path,
             port: web_device.port,
             snmp_community: web_device.snmp_community,
@@ -592,7 +595,7 @@ async fn add_web_device(
     };
     if new_web_device.name.trim().is_empty()
         || new_web_device.ip.trim().is_empty()
-        || new_web_device.sensors.is_empty()
+        || (new_web_device.sensors.is_empty() && new_web_device.prtg_sensors.is_empty())
         || new_web_device.port == Some(0)
     {
         return Status::BadRequest;
@@ -666,7 +669,7 @@ async fn update_device(
     };
     if updated_web_device.name.trim().is_empty()
         || updated_web_device.ip.trim().is_empty()
-        || updated_web_device.sensors.is_empty()
+        || (updated_web_device.sensors.is_empty() && updated_web_device.prtg_sensors.is_empty())
         || updated_web_device.port == Some(0)
     {
         return Status::BadRequest;
@@ -2876,6 +2879,7 @@ mod audit_tests {
             Status::BadRequest
         );
         device["sensors"] = json!(["Http"]);
+        device["prtg_sensors"] = json!(["ping_jitter_v2", "ssl_tls_certificate", "rest_json_data"]);
         device["name"] = json!("renamed");
         device["snmp_community"] = json!(null);
         assert_eq!(
@@ -2896,6 +2900,10 @@ mod audit_tests {
             .unwrap();
         let updated = devices.iter().find(|d| d["name"] == "renamed").unwrap();
         assert!(updated.get("snmp_community").is_none());
+        assert_eq!(
+            updated["prtg_sensors"],
+            json!(["ping_jitter_v2", "ssl_tls_certificate", "rest_json_data"])
+        );
         let db = client.rocket().state::<Database>().unwrap();
         assert_eq!(
             db.get_devices()

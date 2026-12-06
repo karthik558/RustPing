@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
 import CustomSelect from './CustomSelect.vue'
+import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
   Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
@@ -262,7 +263,158 @@ const appUsers = ref([])
 localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
-const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], http_path: '', port: null, snmp_community: 'public', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
+const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
+const deviceSensorSearch = ref('')
+const deviceSensorCategoryFilter = ref([])
+
+const coreSensorSpecs = [
+  { key: 'Ping', name: 'ICMP Ping (Continuous)', group: 'Core · Network', kind: 'core', adapter: 'icmp' },
+  { key: 'Jitter', name: 'Ping Jitter (Continuous)', group: 'Core · Network', kind: 'core', adapter: 'icmp' },
+  { key: 'PacketLoss', name: 'Packet Loss % (Continuous)', group: 'Core · Network', kind: 'core', adapter: 'icmp' },
+  { key: 'Dns', name: 'DNS Resolution (Continuous)', group: 'Core · Network', kind: 'core', adapter: 'dns' },
+  { key: 'Http', name: 'HTTP Check (Continuous)', group: 'Core · Web & SSL', kind: 'core', adapter: 'http' },
+  { key: 'Https', name: 'HTTPS Check (Continuous)', group: 'Core · Web & SSL', kind: 'core', adapter: 'http' },
+  { key: 'HttpLatency', name: 'HTTP TTFB Latency (Continuous)', group: 'Core · Web & SSL', kind: 'core', adapter: 'http' },
+  { key: 'SslCert', name: 'SSL Certificate Expiry (Continuous)', group: 'Core · Web & SSL', kind: 'core', adapter: 'tls' },
+  { key: 'WebSocket', name: 'WebSocket Handshake (Continuous)', group: 'Core · Web & SSL', kind: 'core', adapter: 'ws' },
+  { key: 'Database', name: 'Database Port Check (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'tcp' },
+  { key: 'Port', name: 'Custom TCP Port (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'tcp' },
+  { key: 'Ssh', name: 'SSH Port 22 (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'tcp' },
+  { key: 'Smtp', name: 'SMTP Port 25/587 (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'tcp' },
+  { key: 'Ftp', name: 'FTP Port 21 (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'tcp' },
+  { key: 'Ntp', name: 'NTP UDP 123 (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'udp' },
+  { key: 'Snmp', name: 'SNMP Availability (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'snmp' },
+  { key: 'CpuLoad', name: 'CPU Load % (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'os/snmp' },
+  { key: 'DiskSpace', name: 'Disk Space % (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'os/snmp' },
+  { key: 'Bandwidth', name: 'SNMP Bandwidth Mbps (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'snmp' },
+]
+
+const deviceSensorCategoryOptions = computed(() => {
+  const counts = Object.create(null)
+  coreSensorSpecs.forEach(s => { counts[s.group] = (counts[s.group] || 0) + 1 })
+  sensorCatalog.value.forEach(s => {
+    (s.categories || ['Uncategorized']).forEach(c => {
+      counts[c] = (counts[c] || 0) + 1
+    })
+  })
+  return Object.entries(counts)
+    .sort((a, b) => {
+      const aCore = a[0].startsWith('Core · ')
+      const bCore = b[0].startsWith('Core · ')
+      if (aCore !== bCore) return aCore ? -1 : 1
+      return a[0].localeCompare(b[0])
+    })
+    .map(([value, count]) => ({ label: value, value, count }))
+})
+
+const unifiedDeviceSensors = computed(() => {
+  const coreItems = coreSensorSpecs.map(c => ({
+    uid: `core:${c.key}`,
+    key: c.key,
+    name: c.name,
+    categories: [c.group],
+    adapter: c.adapter,
+    kind: 'core',
+  }))
+  const prtgItems = sensorCatalog.value.map(s => ({
+    uid: `prtg:${s.id}`,
+    key: s.id,
+    name: s.name,
+    categories: s.categories && s.categories.length ? s.categories : ['PRTG Sensor'],
+    adapter: s.adapter || 'collector',
+    kind: 'prtg',
+  }))
+  return [...coreItems, ...prtgItems]
+})
+
+const visibleDeviceModalSensors = computed(() => {
+  const q = deviceSensorSearch.value.trim().toLowerCase()
+  const selectedCats = deviceSensorCategoryFilter.value || []
+  return unifiedDeviceSensors.value.filter(item => {
+    if (selectedCats.length > 0 && !item.categories.some(c => selectedCats.includes(c))) {
+      return false
+    }
+    if (!q) return true
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.key.toLowerCase().includes(q) ||
+      item.adapter.toLowerCase().includes(q) ||
+      item.categories.some(c => c.toLowerCase().includes(q))
+    )
+  })
+})
+
+function isUnifiedSensorSelected(item) {
+  return item.kind === 'core'
+    ? deviceForm.sensors.includes(item.key)
+    : deviceForm.prtg_sensors.includes(item.key)
+}
+
+function toggleUnifiedSensor(item) {
+  if (item.kind === 'core') {
+    toggleSensor(item.key)
+  } else {
+    deviceForm.prtg_sensors = deviceForm.prtg_sensors.includes(item.key)
+      ? deviceForm.prtg_sensors.filter(k => k !== item.key)
+      : [...deviceForm.prtg_sensors, item.key]
+  }
+}
+
+function selectVisibleModalSensors() {
+  const coreSet = new Set(deviceForm.sensors)
+  const prtgSet = new Set(deviceForm.prtg_sensors)
+  visibleDeviceModalSensors.value.forEach(item => {
+    if (item.kind === 'core') coreSet.add(item.key)
+    else prtgSet.add(item.key)
+  })
+  deviceForm.sensors = [...coreSet]
+  deviceForm.prtg_sensors = [...prtgSet]
+}
+
+function clearVisibleModalSensors() {
+  const visibleCore = new Set(visibleDeviceModalSensors.value.filter(i => i.kind === 'core').map(i => i.key))
+  const visiblePrtg = new Set(visibleDeviceModalSensors.value.filter(i => i.kind === 'prtg').map(i => i.key))
+  deviceForm.sensors = deviceForm.sensors.filter(k => !visibleCore.has(k))
+  deviceForm.prtg_sensors = deviceForm.prtg_sensors.filter(k => !visiblePrtg.has(k))
+}
+
+function clearAllModalSensors() {
+  deviceForm.sensors = []
+  deviceForm.prtg_sensors = []
+}
+
+function applySensorPack(pack) {
+  if (pack === 'web') {
+    deviceForm.sensors = Array.from(new Set([...deviceForm.sensors, 'Ping', 'Http', 'Https', 'HttpLatency', 'SslCert']))
+    deviceForm.prtg_sensors = Array.from(new Set([...deviceForm.prtg_sensors, 'http_content', 'ssl_tls_certificate', 'rest_json_data']))
+  } else if (pack === 'network') {
+    deviceForm.sensors = Array.from(new Set([...deviceForm.sensors, 'Ping', 'Jitter', 'PacketLoss', 'Dns', 'Snmp']))
+    deviceForm.prtg_sensors = Array.from(new Set([...deviceForm.prtg_sensors, 'ping_jitter_v2', 'dns_v2', 'sntp_v2']))
+  } else if (pack === 'infra') {
+    deviceForm.sensors = Array.from(new Set([...deviceForm.sensors, 'Ping', 'Database', 'Port', 'Ssh', 'CpuLoad', 'DiskSpace']))
+    deviceForm.prtg_sensors = Array.from(new Set([...deviceForm.prtg_sensors, 'ssh_load_average_v2', 'ssh_disk_free_v2']))
+  }
+}
+
+function catalogNameLookup() {
+  const byId = Object.create(null)
+  sensorCatalog.value.forEach(s => { byId[s.id] = s.name })
+  return byId
+}
+
+const selectedModalSensorBadges = computed(() => {
+  const byId = catalogNameLookup()
+  const core = deviceForm.sensors.map(k => ({ kind: 'core', key: k, label: k }))
+  const prtg = deviceForm.prtg_sensors.map(id => ({ kind: 'prtg', key: id, label: byId[id] || id }))
+  return [...core, ...prtg]
+})
+
+function deviceSensorSummaryBadges(device) {
+  const byId = catalogNameLookup()
+  const core = (device.sensors || []).map(s => s)
+  const prtg = (device.prtg_sensors || []).map(id => byId[id] || id)
+  return [...core, ...prtg]
+}
 const isEditingDevice = ref(false)
 const editingDeviceIndex = ref(-1)
 
@@ -1392,7 +1544,7 @@ async function addDevice() {
   if (!deviceForm.category) {
     deviceForm.category = 'Network'
   }
-  if (!deviceForm.sensors || !deviceForm.sensors.length) {
+  if ((!deviceForm.sensors || !deviceForm.sensors.length) && (!deviceForm.prtg_sensors || !deviceForm.prtg_sensors.length)) {
     deviceForm.sensors = deviceForm.http_path ? ['Http', 'Https'] : ['Ping']
   }
 
@@ -1403,6 +1555,7 @@ async function addDevice() {
   const payload = { 
     ...deviceForm, 
     sensors: [...deviceForm.sensors],
+    prtg_sensors: [...(deviceForm.prtg_sensors || [])],
     port: deviceForm.port ? Number(deviceForm.port) : null,
     snmp_community: deviceForm.snmp_community || null,
     parent_device: deviceForm.parent_device || null,
@@ -1431,32 +1584,41 @@ async function addDevice() {
   closeDeviceModal()
 }
 
-function openAddDeviceModal() {
+async function openAddDeviceModal() {
   isEditingDevice.value = false
   editingDeviceIndex.value = -1
-  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], http_path: '', port: null, snmp_community: '', parent_device: '' })
+  deviceSensorSearch.value = ''
+  deviceSensorCategoryFilter.value = []
+  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
   showDeviceModal.value = true
+  if (!sensorCatalog.value.length) await loadSensorLab()
 }
 
-function editDevice(device) {
+async function editDevice(device) {
   isEditingDevice.value = true
   editingDeviceIndex.value = devices.value.indexOf(device)
+  deviceSensorSearch.value = ''
+  deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
     name: device.name,
     ip: device.ip,
     category: device.category,
-    sensors: [...device.sensors],
+    sensors: [...(device.sensors || [])],
+    prtg_sensors: [...(device.prtg_sensors || [])],
     http_path: device.http_path || '',
     port: device.port || null,
     snmp_community: device.snmp_community || '',
     parent_device: device.parent_device || ''
   })
   showDeviceModal.value = true
+  if (!sensorCatalog.value.length) await loadSensorLab()
 }
 
 function closeDeviceModal() {
   showDeviceModal.value = false
-  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], http_path: '', port: null, snmp_community: '', parent_device: '' })
+  deviceSensorSearch.value = ''
+  deviceSensorCategoryFilter.value = []
+  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
 }
 
 async function deleteDevice(device) {
@@ -1620,7 +1782,7 @@ async function refreshData() {
   if (route.value === 'logs' || route.value === 'dashboard') await loadLogs()
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') await loadReportData()
-  if (route.value === 'sensors') await loadSensorLab()
+  if (route.value === 'sensors' || route.value === 'devices') await loadSensorLab()
 }
 
 watch(route, async next => {
@@ -1630,7 +1792,7 @@ watch(route, async next => {
   if (next === 'logs' || next === 'dashboard') await loadLogs()
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') await loadReportData()
-  if (next === 'sensors') await loadSensorLab()
+  if (next === 'sensors' || next === 'devices') await loadSensorLab()
   if (next === 'statuspages') {
     try {
       const res = await fetch('/api/status-pages')
@@ -2128,7 +2290,7 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="table-tools"><label><Search :size="16" /><input v-model="search" placeholder="Search name, IP, or category" /></label><div><button :class="{active: statusFilter === 'all'}" @click="statusFilter = 'all'">All Status</button><button :class="{active: statusFilter === 'online'}" @click="statusFilter = 'online'">Online</button><button :class="{active: statusFilter === 'offline'}" @click="statusFilter = 'offline'">Offline</button></div></div>
-              <section class="data-table"><div class="table-row table-head"><span>Device</span><span>Address</span><span>Category</span><span>Sensors</span><span>Status</span><span style="display:flex;justify-content:flex-end;"></span></div><div v-for="device in filteredDevices" :key="device.ip" class="table-row"><span class="device-cell"><i :class="{offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}"></i><b>{{ device.name }}</b></span><span class="mono">{{ device.ip }}</span><span>{{ device.category }}</span><span class="sensor-list"><b v-for="sensor in device.sensors" :key="sensor">{{ sensor }}</b></span><span><em :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</em></span><span style="display:flex;justify-content:flex-end;gap:5px;"><button v-if="currentUser?.permissions?.manage_devices" class="icon-button" :aria-label="`Edit ${device.name}`" @click="editDevice(device)"><Pencil :size="15" /></button><button v-if="currentUser?.permissions?.manage_devices" class="icon-button danger-button" :aria-label="`Delete ${device.name}`" @click="deleteDevice(device)"><Trash2 :size="15" /></button></span></div><div v-if="!filteredDevices.length" class="empty-state"><Search :size="24" /><strong>No devices found</strong><span>Try another search or filter.</span></div></section>
+              <section class="data-table"><div class="table-row table-head"><span>Device</span><span>Address</span><span>Category</span><span>Sensors</span><span>Status</span><span style="display:flex;justify-content:flex-end;"></span></div><div v-for="device in filteredDevices" :key="device.ip" class="table-row"><span class="device-cell"><i :class="{offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}"></i><b>{{ device.name }}</b></span><span class="mono">{{ device.ip }}</span><span>{{ device.category }}</span><span class="sensor-list" :title="deviceSensorSummaryBadges(device).join(', ')"><b v-for="sensor in deviceSensorSummaryBadges(device).slice(0, 4)" :key="sensor">{{ sensor }}</b><b v-if="deviceSensorSummaryBadges(device).length > 4">+{{ deviceSensorSummaryBadges(device).length - 4 }} more</b></span><span><em :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</em></span><span style="display:flex;justify-content:flex-end;gap:5px;"><button v-if="currentUser?.permissions?.manage_devices" class="icon-button" :aria-label="`Edit ${device.name}`" @click="editDevice(device)"><Pencil :size="15" /></button><button v-if="currentUser?.permissions?.manage_devices" class="icon-button danger-button" :aria-label="`Delete ${device.name}`" @click="deleteDevice(device)"><Trash2 :size="15" /></button></span></div><div v-if="!filteredDevices.length" class="empty-state"><Search :size="24" /><strong>No devices found</strong><span>Try another search or filter.</span></div></section>
             </template>
 
             <template v-else-if="route === 'sensors'">
@@ -2838,7 +3000,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="showDeviceModal" class="modal-backdrop" @click.self="closeDeviceModal">
-        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
+        <section class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
           <div class="modal-head"><div><small>{{ isEditingDevice ? 'EDIT MONITOR' : 'NEW MONITOR' }}</small><h2 id="device-modal-title">{{ isEditingDevice ? 'Edit device' : 'Add a device' }}</h2></div><button aria-label="Close" @click="closeDeviceModal"><X :size="19" /></button></div>
           
           <div class="field-grid">
@@ -2860,32 +3022,73 @@ onBeforeUnmount(() => {
             <label>Parent Device (IP)<input v-model="deviceForm.parent_device" placeholder="Dependency IP (optional)" /></label>
           </div>
 
-          <div class="sensor-pick">
-            <small>SELECT SENSORS (19 PROBES AVAILABLE)</small>
-            <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+          <div class="device-sensor-picker">
+            <div class="dsp-header">
               <div>
-                <small style="color:var(--lime);display:block;margin-bottom:6px">NETWORK PROBES</small>
-                <div style="display:flex;flex-wrap:wrap;gap:6px">
-                  <button v-for="sensor in ['Ping','Jitter','PacketLoss','Dns']" :key="sensor" :class="{active: deviceForm.sensors.includes(sensor)}" @click="toggleSensor(sensor)"><Check v-if="deviceForm.sensors.includes(sensor)" :size="13" />{{ sensor }}</button>
-                </div>
+                <small>ATTACHED SENSORS ({{ selectedModalSensorBadges.length }} SELECTED · {{ unifiedDeviceSensors.length }} AVAILABLE)</small>
               </div>
-              <div>
-                <small style="color:var(--lime);display:block;margin-bottom:6px">WEB & SSL</small>
-                <div style="display:flex;flex-wrap:wrap;gap:6px">
-                  <button v-for="sensor in ['Http','Https','HttpLatency','SslCert','WebSocket']" :key="sensor" :class="{active: deviceForm.sensors.includes(sensor)}" @click="toggleSensor(sensor)"><Check v-if="deviceForm.sensors.includes(sensor)" :size="13" />{{ sensor }}</button>
-                </div>
+              <div class="dsp-quick-packs">
+                <span>Quick Packs:</span>
+                <button type="button" @click="applySensorPack('network')">+ Network</button>
+                <button type="button" @click="applySensorPack('web')">+ Web &amp; SSL</button>
+                <button type="button" @click="applySensorPack('infra')">+ Infra &amp; DB</button>
+                <button v-if="selectedModalSensorBadges.length" type="button" class="danger-link" @click="clearAllModalSensors">Clear All</button>
               </div>
-              <div>
-                <small style="color:var(--lime);display:block;margin-bottom:6px">INFRASTRUCTURE & PORTS</small>
-                <div style="display:flex;flex-wrap:wrap;gap:6px">
-                  <button v-for="sensor in ['Database','Port','Ssh','Smtp','Ftp','Ntp','Snmp']" :key="sensor" :class="{active: deviceForm.sensors.includes(sensor)}" @click="toggleSensor(sensor)"><Check v-if="deviceForm.sensors.includes(sensor)" :size="13" />{{ sensor }}</button>
-                </div>
+            </div>
+
+            <div v-if="selectedModalSensorBadges.length" class="dsp-selected-strip">
+              <button
+                v-for="badge in selectedModalSensorBadges"
+                :key="badge.kind + ':' + badge.key"
+                type="button"
+                class="dsp-selected-chip"
+                @click="toggleUnifiedSensor(badge)"
+              >
+                <span>{{ badge.label }}</span>
+                <X :size="11" />
+              </button>
+            </div>
+
+            <div class="dsp-toolbar">
+              <div class="dsp-search">
+                <Search :size="15" />
+                <input v-model="deviceSensorSearch" placeholder="Search all sensors (e.g. Ping, SSL, SNMP, Modbus, PostgreSQL, HTTP)..." />
               </div>
-              <div>
-                <small style="color:var(--lime);display:block;margin-bottom:6px">HOST TELEMETRY</small>
-                <div style="display:flex;flex-wrap:wrap;gap:6px">
-                  <button v-for="sensor in ['CpuLoad','DiskSpace','Bandwidth']" :key="sensor" :class="{active: deviceForm.sensors.includes(sensor)}" @click="toggleSensor(sensor)"><Check v-if="deviceForm.sensors.includes(sensor)" :size="13" />{{ sensor }}</button>
-                </div>
+              <CustomMultiSelect
+                v-model="deviceSensorCategoryFilter"
+                :options="deviceSensorCategoryOptions"
+                placeholder="Filter Categories (Multi-select)"
+                min-width="240px"
+              />
+              <button type="button" class="outline-button compact" style="min-height:38px;padding:0 12px;font-size:11px" @click="selectVisibleModalSensors">
+                Select Visible ({{ visibleDeviceModalSensors.length }})
+              </button>
+              <button type="button" class="outline-button compact" style="min-height:38px;padding:0 12px;font-size:11px" @click="clearVisibleModalSensors">
+                Deselect Visible
+              </button>
+            </div>
+
+            <div class="dsp-grid">
+              <button
+                v-for="item in visibleDeviceModalSensors"
+                :key="item.uid"
+                type="button"
+                class="dsp-item"
+                :class="{ active: isUnifiedSensorSelected(item) }"
+                @click="toggleUnifiedSensor(item)"
+              >
+                <span class="dsp-check">
+                  <Check v-if="isUnifiedSensorSelected(item)" :size="12" />
+                </span>
+                <span class="dsp-item-body">
+                  <strong>{{ item.name }}</strong>
+                  <small>{{ item.categories[0] }} · {{ item.adapter }}</small>
+                </span>
+                <span class="dsp-badge" :class="item.kind">{{ item.kind === 'core' ? 'CORE' : 'PRTG' }}</span>
+              </button>
+              <div v-if="!visibleDeviceModalSensors.length" class="empty-state" style="grid-column:1/-1;min-height:110px">
+                <strong>No sensors match your filter</strong>
+                <span>Clear search or category filters above to view all sensors.</span>
               </div>
             </div>
 

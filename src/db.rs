@@ -101,6 +101,7 @@ impl Database {
                 cpu_load TEXT,
                 disk_space TEXT,
                 ws_status TEXT,
+                prtg_sensors TEXT DEFAULT '[]',
                 FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
             );
 
@@ -171,6 +172,7 @@ impl Database {
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN cpu_load TEXT", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN disk_space TEXT", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN ws_status TEXT", []);
+        let _ = conn.execute("ALTER TABLE devices ADD COLUMN prtg_sensors TEXT DEFAULT '[]'", []);
 
         info!("Database schema initialized successfully.");
         Ok(())
@@ -331,7 +333,7 @@ impl Database {
 
     pub fn get_devices(&self) -> Result<Vec<Device>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status FROM devices")?;
+        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]') FROM devices")?;
 
         let device_rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
@@ -359,9 +361,12 @@ impl Database {
             let cpu_load: Option<String> = row.get(22)?;
             let disk_space: Option<String> = row.get(23)?;
             let ws_status: Option<String> = row.get(24)?;
+            let prtg_raw: String = row.get(25)?;
 
             let sensors: Vec<SensorType> =
                 serde_json::from_str(&sensors_raw).unwrap_or_else(|_| vec![SensorType::Ping]);
+            let prtg_sensors: Vec<String> =
+                serde_json::from_str(&prtg_raw).unwrap_or_default();
 
             Ok(Device {
                 id: Some(id),
@@ -369,6 +374,7 @@ impl Database {
                 ip,
                 category,
                 sensors,
+                prtg_sensors,
                 http_path,
                 port,
                 snmp_community,
@@ -409,10 +415,11 @@ impl Database {
         let ws_id: String =
             conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
         let sensors_json = serde_json::to_string(&device.sensors).unwrap_or_default();
+        let prtg_json = serde_json::to_string(&device.prtg_sensors).unwrap_or_else(|_| "[]".to_string());
 
         conn.execute(
-            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,
                 ip=excluded.ip,
@@ -421,8 +428,9 @@ impl Database {
                 http_path=excluded.http_path,
                 port=excluded.port,
                 snmp_community=excluded.snmp_community,
-                parent_device=excluded.parent_device",
-            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device],
+                parent_device=excluded.parent_device,
+                prtg_sensors=excluded.prtg_sensors",
+            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device, prtg_json],
         )?;
 
         Ok(id)
