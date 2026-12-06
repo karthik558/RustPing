@@ -259,6 +259,8 @@ function executeCmdItem(item) {
 const showDeviceModal = ref(false)
 const showUserModal = ref(false)
 const statusPages = ref([])
+const showStatusPageForm = ref(false)
+const statusPageForm = reactive({ title: '', slug: '', description: '', is_public: true })
 const appUsers = ref([])
 localStorage.removeItem('users')
 
@@ -458,10 +460,46 @@ async function loadDeviceGroups() {
     if (res.ok) {
       deviceGroups.value = await res.json()
       deviceGroups.value.forEach(g => {
-        if (expandedGroups.value[g.name] === undefined) expandedGroups.value[g.name] = true
+        if (expandedGroups.value[g.name] === undefined) expandedGroups.value[g.name] = (g.name === 'Network')
       })
+      if (expandedGroups.value['Network'] === undefined) expandedGroups.value['Network'] = true
     }
   } catch { /* ignore */ }
+}
+
+async function createStatusPage() {
+  const title = statusPageForm.title.trim()
+  const rawSlug = statusPageForm.slug.trim() || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  if (!title || !rawSlug) {
+    flash('Title and URL slug are required.')
+    return
+  }
+  try {
+    const res = await fetch('/api/status-pages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        slug: rawSlug,
+        description: statusPageForm.description.trim() || 'Live operational availability summary.',
+        is_public: Boolean(statusPageForm.is_public)
+      })
+    })
+    if (!res.ok) throw new Error()
+    const created = await res.json()
+    statusPages.value = [created, ...statusPages.value]
+    Object.assign(statusPageForm, { title: '', slug: '', description: '', is_public: true })
+    showStatusPageForm.value = false
+    flash(`Status page "${created.title}" published.`)
+  } catch {
+    flash('Could not create status page (ensure slug uses letters, numbers, - or _).')
+  }
+}
+
+function copyStatusPageUrl(slug) {
+  const url = `${window.location.origin}/status/${encodeURIComponent(slug)}`
+  navigator.clipboard?.writeText(url)
+  flash(`Copied link: ${url}`)
 }
 
 async function createDeviceGroup() {
@@ -1452,9 +1490,6 @@ const groupedDeviceTree = computed(() => {
   const groupRecords = Object.create(null)
   deviceGroups.value.forEach(g => {
     groupRecords[g.name] = g
-    if (selectedCategoryFilter.value === 'all' || selectedCategoryFilter.value === g.name) {
-      groupMap[g.name] = { name: g.name, record: g, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
-    }
   })
   matched.forEach(d => {
     const gName = d.category || 'Network'
@@ -1477,8 +1512,21 @@ const groupedDeviceTree = computed(() => {
       paused: sensors.filter(x => x.state === 'paused').length
     })
   })
+  // Also include empty user-created groups only when not filtering status away, excluding stale unpopulated defaults unless matching category filter
+  deviceGroups.value.forEach(g => {
+    if (!groupMap[g.name] && !s && statusFilter.value === 'all' && (selectedCategoryFilter.value === 'all' || selectedCategoryFilter.value === g.name)) {
+      if (g.name === 'Network' || g.description !== 'Device Group') {
+        groupMap[g.name] = { name: g.name, record: g, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
+      }
+    }
+  })
 
-  return Object.values(groupMap).sort((a, b) => b.devices.length - a.devices.length || a.name.localeCompare(b.name))
+  return Object.values(groupMap).sort((a, b) => {
+    if (a.name === 'Network') return -1
+    if (b.name === 'Network') return 1
+    if ((b.devices.length > 0) !== (a.devices.length > 0)) return b.devices.length - a.devices.length
+    return a.name.localeCompare(b.name)
+  })
 })
 
 const selectedDevice = computed(() => {
@@ -1619,7 +1667,7 @@ function selectTreeDevice(device, sensorUid = null) {
   selectedDeviceIp.value = device.ip
   selectedSensorKey.value = sensorUid
   expandedGroups.value[device.category || 'Network'] = true
-  expandedDevices.value[device.ip] = true
+  if (sensorUid) expandedDevices.value[device.ip] = true
 }
 
 function toggleGroupExpand(name) {
@@ -1627,7 +1675,8 @@ function toggleGroupExpand(name) {
 }
 
 function isGroupExpanded(name) {
-  return expandedGroups.value[name] !== false
+  if (expandedGroups.value[name] !== undefined) return expandedGroups.value[name] === true
+  return name === 'Network'
 }
 
 function toggleDeviceExpand(ip) {
@@ -1635,7 +1684,7 @@ function toggleDeviceExpand(ip) {
 }
 
 function isDeviceExpanded(ip) {
-  return expandedDevices.value[ip] !== false
+  return expandedDevices.value[ip] === true
 }
 
 watch(selectedDevice, (dev) => {
@@ -3388,26 +3437,36 @@ onBeforeUnmount(() => {
                           <Sliders :size="14" /> Configure Attached Sensors ({{ selectedDeviceSensors.length }})
                         </button>
                       </div>
-                      <div class="field-grid">
-                        <label>Device Name<input v-model="inlineSettingsForm.name" /></label>
-                        <label>IP Address / Hostname<input v-model="inlineSettingsForm.ip" /></label>
-                        <label>Assigned Group / Category
-                          <div style="margin-top:6px">
-                            <CustomSelect
-                              v-model="inlineSettingsForm.category"
-                              min-width="100%"
-                              :options="availableCategories.map(c => ({ label: c, value: c }))"
-                            />
-                          </div>
+                      <div class="prtg-settings-form">
+                        <label>Device Name
+                          <input v-model="inlineSettingsForm.name" placeholder="e.g. Core Router" />
                         </label>
-                        <label>Parent Dependency IP<input v-model="inlineSettingsForm.parent_device" placeholder="Optional gateway IP" /></label>
-                        <label>Target Port<input v-model.number="inlineSettingsForm.port" type="number" placeholder="Optional custom port" /></label>
-                        <label>HTTP/HTTPS Probe URL<input v-model="inlineSettingsForm.http_path" placeholder="https://host/health" /></label>
-                        <label>SNMP Community String<input v-model="inlineSettingsForm.snmp_community" placeholder="public" /></label>
+                        <label>IP Address or Hostname
+                          <input v-model="inlineSettingsForm.ip" placeholder="e.g. 192.168.1.1" />
+                        </label>
+                        <label>Assigned Group
+                          <CustomSelect
+                            v-model="inlineSettingsForm.category"
+                            min-width="100%"
+                            :options="availableCategories.map(c => ({ label: c, value: c }))"
+                          />
+                        </label>
+                        <label>Parent Dependency IP
+                          <input v-model="inlineSettingsForm.parent_device" placeholder="Upstream gateway IP" />
+                        </label>
+                        <label>Target Port
+                          <input v-model.number="inlineSettingsForm.port" type="number" placeholder="Default (auto)" />
+                        </label>
+                        <label>HTTP/HTTPS Monitor URL
+                          <input v-model="inlineSettingsForm.http_path" placeholder="https://host/health" />
+                        </label>
+                        <label>SNMP Community
+                          <input v-model="inlineSettingsForm.snmp_community" placeholder="public" />
+                        </label>
                         <label>Monitoring State
-                          <div style="margin-top:10px;display:flex;align-items:center;gap:10px">
+                          <div class="prtg-toggle-box">
                             <input type="checkbox" v-model="inlineSettingsForm.paused" />
-                            <span>Pause monitoring probes for this device</span>
+                            <span>Pause probes for this device</span>
                           </div>
                         </label>
                       </div>
@@ -4273,12 +4332,76 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'statuspages'">
-              <div class="page-title"><h1>Status pages</h1></div>
-              <p v-if="!statusPages.length">No status pages available.</p>
-              <article v-for="page in statusPages" :key="page.id" class="panel">
-                <h2><a :href="'/status/' + encodeURIComponent(page.slug)">{{ page.title }}</a></h2>
-                <p>{{ page.description }}</p><small>{{ page.is_public ? 'Public' : 'Private' }}</small>
-              </article>
+              <div class="page-title">
+                <div>
+                  <h1>Status pages</h1>
+                  <p>Publish live availability pages for your monitored devices and share public read-only links.</p>
+                </div>
+                <button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="showStatusPageForm = !showStatusPageForm">
+                  <Plus :size="15" /> New Status Page
+                </button>
+              </div>
+
+              <section v-if="showStatusPageForm" class="panel" style="margin-bottom:16px">
+                <div class="panel-title">
+                  <div><small>PUBLISH NEW PAGE</small><h2>Create Status Page</h2></div>
+                  <button @click="showStatusPageForm = false"><X :size="16" /></button>
+                </div>
+                <div class="prtg-settings-form">
+                  <label>Page Title
+                    <input v-model="statusPageForm.title" placeholder="e.g. Core Production Infrastructure" />
+                  </label>
+                  <label>URL Slug
+                    <input v-model="statusPageForm.slug" placeholder="e.g. prod-core" />
+                  </label>
+                  <label>Description
+                    <input v-model="statusPageForm.description" placeholder="Live availability for edge services and routers" />
+                  </label>
+                  <label>Visibility
+                    <div class="prtg-toggle-box">
+                      <input type="checkbox" v-model="statusPageForm.is_public" />
+                      <span>Publicly accessible at /status/&lt;slug&gt;</span>
+                    </div>
+                  </label>
+                </div>
+                <div style="margin-top:16px;display:flex;gap:10px">
+                  <button class="signal-button compact" @click="createStatusPage">Publish Status Page</button>
+                  <button class="outline-button compact" @click="showStatusPageForm = false">Cancel</button>
+                </div>
+              </section>
+
+              <section class="metric-grid" style="margin-bottom:16px">
+                <article><div><small>GLOBAL SUMMARY</small><strong>{{ offlineCount === 0 ? 'Operational' : 'Degraded' }}</strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ onlineCount }}</b> of {{ devices.length }} targets online</p></article>
+                <article><div><small>PUBLISHED PAGES</small><strong>{{ statusPages.length }}</strong></div><span><Radio :size="18" /></span><p>{{ statusPages.filter(p => p.is_public).length }} public · {{ statusPages.filter(p => !p.is_public).length }} private</p></article>
+                <article><div><small>OFFLINE TARGETS</small><strong>{{ offlineCount }}</strong></div><span class="warn"><Bell :size="18" /></span><p>Reflected automatically on public pages</p></article>
+                <article><div><small>OVERALL SLA</small><strong>{{ health ?? '—' }}<sup>%</sup></strong></div><span><Activity :size="18" /></span><p>Computed from live monitored devices</p></article>
+              </section>
+
+              <div v-if="!statusPages.length" class="panel empty-state">
+                <Radio :size="24" />
+                <strong>No status pages configured yet</strong>
+                <span>Click "New Status Page" to publish a shareable infrastructure status page.</span>
+              </div>
+
+              <div class="dashboard-grid">
+                <article v-for="sp in statusPages" :key="sp.id" class="panel span-6">
+                  <div class="panel-title">
+                    <div>
+                      <small>{{ sp.is_public ? 'PUBLIC ENDPOINT' : 'PRIVATE ENDPOINT' }}</small>
+                      <h2>{{ sp.title }}</h2>
+                    </div>
+                    <span :class="['status-pill', {offline: !sp.is_public}]"><i></i>{{ sp.is_public ? 'Public' : 'Private' }}</span>
+                  </div>
+                  <p style="font-size:12px;color:var(--muted);margin:0 0 14px">{{ sp.description }}</p>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);margin-bottom:14px">
+                    <span class="mono" style="font-size:11px">/status/{{ sp.slug }}</span>
+                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="copyStatusPageUrl(sp.slug)">Copy Link</button>
+                  </div>
+                  <div style="display:flex;gap:8px;margin-top:auto">
+                    <a class="signal-button compact" :href="'/status/' + encodeURIComponent(sp.slug)" target="_blank" rel="noopener">Open Public Page <ArrowRight :size="13" /></a>
+                  </div>
+                </article>
+              </div>
             </template>
             <template v-else-if="route === 'users'">
               <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>

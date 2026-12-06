@@ -1330,7 +1330,8 @@ impl Database {
             let now = Utc::now().to_rfc3339();
             let mut cat_stmt = conn.prepare("SELECT DISTINCT category FROM devices WHERE category IS NOT NULL AND category != ''")?;
             let cats: Vec<String> = cat_stmt.query_map([], |r| r.get(0))?.filter_map(|x| x.ok()).collect();
-            for cat in cats.into_iter().chain(["Network".to_string(), "Services".to_string(), "Database".to_string()]) {
+            let seed_cats: Vec<String> = if cats.is_empty() { vec!["Network".to_string()] } else { cats };
+            for cat in seed_cats {
                 let id = Uuid::new_v4().to_string();
                 let _ = conn.execute(
                     "INSERT OR IGNORE INTO device_groups (id, name, description, parent_group, created_at) VALUES (?1,?2,'Device Group',NULL,?3)",
