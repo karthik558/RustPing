@@ -2755,35 +2755,40 @@ onBeforeUnmount(() => {
           <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
         </span>
         <div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div>
-        <small>© 2026 RustPing. Open source under MIT.</small>
+        <small>© 2026 RustPing. All rights reserved.</small>
       </footer>
     </template>
 
     <template v-else-if="route === 'login'">
       <main class="auth-page">
-        <section class="login-card">
-          <div class="login-card-brand">
-            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
-            <span class="brand-wordmark login-wordmark"><b>RUST</b><em>PING</em></span>
-          </div>
-          <h2>Sign in</h2>
-          <form @submit.prevent="login">
-            <label>Username
-              <input v-model="loginForm.username" autocomplete="username" placeholder="Username" />
-            </label>
-            <label>Password
-              <div class="password-input-wrap">
-                <input v-model="loginForm.password" :type="showLoginPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••" />
-                <button type="button" class="password-eye-btn" :aria-label="showLoginPassword ? 'Hide password' : 'Show password'" @click="showLoginPassword = !showLoginPassword">
-                  <EyeOff v-if="showLoginPassword" :size="16" />
-                  <Eye v-else :size="16" />
-                </button>
-              </div>
-            </label>
-            <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
-            <button class="signal-button" type="submit">Sign in</button>
-          </form>
-        </section>
+        <div class="auth-center">
+          <section class="login-card">
+            <div class="login-card-brand">
+              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <span class="brand-wordmark login-wordmark"><b>RUST</b><em>PING</em></span>
+            </div>
+            <h2>Sign in</h2>
+            <form @submit.prevent="login">
+              <label>Username
+                <input v-model="loginForm.username" autocomplete="username" placeholder="Username" />
+              </label>
+              <label>Password
+                <div class="password-input-wrap">
+                  <input v-model="loginForm.password" :type="showLoginPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••" />
+                  <button type="button" class="password-eye-btn" :aria-label="showLoginPassword ? 'Hide password' : 'Show password'" @click="showLoginPassword = !showLoginPassword">
+                    <EyeOff v-if="showLoginPassword" :size="16" />
+                    <Eye v-else :size="16" />
+                  </button>
+                </div>
+              </label>
+              <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
+              <button class="signal-button" type="submit">Sign in</button>
+            </form>
+          </section>
+        </div>
+        <footer class="login-footer">
+          <span>© 2026 RustPing. All rights reserved.</span>
+        </footer>
       </main>
     </template>
 
@@ -4483,6 +4488,17 @@ onBeforeUnmount(() => {
             </template>
 
           </main>
+          <footer class="app-footer">
+            <div class="app-footer-left">
+              <svg class="brand-mark" style="width:18px;height:18px" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <span>© 2026 RustPing. All rights reserved.</span>
+            </div>
+            <div class="app-footer-right">
+              <span>Self-Hosted Network Observability</span>
+              <span class="app-footer-dot">·</span>
+              <span class="mono">Refresh {{ Math.round(userSettings.refreshRate / 1000) }}s</span>
+            </div>
+          </footer>
         </div>
       </div>
 
