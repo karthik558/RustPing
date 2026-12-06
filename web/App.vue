@@ -1557,7 +1557,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[`theme-${theme.toLowerCase()}`, `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
+  <div class="site" :class="[isApp ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>

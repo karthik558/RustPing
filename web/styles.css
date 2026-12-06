@@ -1020,6 +1020,16 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 .login-panel input::placeholder {
   color: #889088 !important;
 }
+.login-panel .signal-button {
+  background: #cfff33 !important;
+  color: #0a0c0a !important;
+  border: 0 !important;
+}
+.login-panel .signal-button:hover {
+  background: #dcff6e !important;
+  color: #0a0c0a !important;
+  box-shadow: 0 8px 20px rgba(207, 255, 51, 0.25) !important;
+}
 
 /* View Switch Bar (Topology & Settings controls) - Box Design */
 .view-switch-bar {
