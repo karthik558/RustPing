@@ -1960,9 +1960,14 @@ onBeforeUnmount(() => {
                       <small>SYSTEM ALERTS · {{ notifications.length }}</small>
                       <h2>Notifications</h2>
                     </div>
-                    <button v-if="notifications.length > 0" type="button" class="notif-clear-btn" @click="clearAllNotifications">
-                      <Eraser :size="13" /> Clear all
-                    </button>
+                    <div style="display:flex;align-items:center;gap:6px">
+                      <button v-if="notifications.length > 0" type="button" class="notif-clear-btn" @click="clearAllNotifications">
+                        <Eraser :size="13" /> Clear all
+                      </button>
+                      <button type="button" class="notif-dismiss-btn" aria-label="Close notifications" title="Close" @click="showNotificationWindow = false">
+                        <X :size="14" />
+                      </button>
+                    </div>
                   </div>
                   
                   <div class="notification-body">
@@ -1989,10 +1994,7 @@ onBeforeUnmount(() => {
                     <button class="signal-button compact" @click="showNotificationWindow = false; go('logs')">
                       <Activity :size="13" /> Event Logs
                     </button>
-                    <button v-if="notifications.length > 0" class="outline-button compact" @click="clearAllNotifications">
-                      <Eraser :size="13" /> Clear All
-                    </button>
-                    <button v-else class="outline-button compact" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'">
+                    <button class="outline-button compact" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'">
                       <Server :size="13" /> Offline Devices
                     </button>
                   </div>
@@ -2641,7 +2643,7 @@ onBeforeUnmount(() => {
 
                 <!-- Report KPI Summary Cards -->
                 <section class="metric-grid" style="margin-bottom: 16px;">
-                  <article><div><small>REPORT PERIOD</small><strong style="font-size:18px;letter-spacing:-0.02em">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
+                  <article><div><small>REPORT PERIOD</small><strong class="report-period-val">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
                   <article><div><small>OVERALL SLA UPTIME</small><strong>{{ reportData.summary.uptime_pct }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
                   <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
                   <article><div><small>AVG THROUGHPUT</small><strong>{{ reportData.summary.avg_bandwidth_mbps }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
@@ -2791,7 +2793,6 @@ onBeforeUnmount(() => {
             <template v-else-if="route === 'settings'">
               <div class="page-title">
                 <div><h1>Settings &amp; SMTP</h1><p>Configure interface options, SMTP email alerts, and operator security.</p></div>
-                <button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP configuration <Check :size="15" /></button>
               </div>
               <div class="view-switch-bar" style="margin-bottom: 18px;">
                 <button :class="{active: settingsSection === 'all'}" @click="settingsSection = 'all'">All Settings</button>

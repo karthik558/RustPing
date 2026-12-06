@@ -583,7 +583,7 @@ impl From<WebDevice> for ModelDevice {
 }
 
 #[post("/devices", data = "<device>")]
-async fn add_web_device(device: &str, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
+async fn add_web_device(_auth: Auth, device: &str, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
     let new_web_device: WebDevice = match serde_json::from_str(device) {
         Ok(dev) => dev,
         Err(e) => {
@@ -610,7 +610,7 @@ async fn add_web_device(device: &str, db: &State<Database>, devices: &State<Shar
 }
 
 #[delete("/devices/<index>")]
-async fn delete_web_device(index: usize, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
+async fn delete_web_device(_auth: Auth, index: usize, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
     let mut devices_locked = devices.lock().await;
     if index >= devices_locked.len() {
         return Status::NotFound;
@@ -622,7 +622,7 @@ async fn delete_web_device(index: usize, db: &State<Database>, devices: &State<S
 }
 
 #[put("/devices/<id>", data = "<device>")]
-async fn update_device(id: usize, device: &str, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
+async fn update_device(_auth: Auth, id: usize, device: &str, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
     let updated_web_device: WebDevice = match serde_json::from_str(device) {
         Ok(dev) => dev,
         Err(e) => {
