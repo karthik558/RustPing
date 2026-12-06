@@ -936,16 +936,11 @@ async fn clear_notifications(_auth: ManageSettings, db: &State<Database>) -> Sta
     }
 }
 
-// Public & Private Status Page Endpoints (Feature 4)
+// Authenticated Status Page Endpoints (no public/unauthenticated exposure)
 #[get("/api/status-pages")]
-async fn get_status_pages(auth: Option<Auth>, db: &State<Database>) -> Json<Vec<StatusPage>> {
+async fn get_status_pages(_auth: Auth, db: &State<Database>) -> Json<Vec<StatusPage>> {
     match db.get_status_pages() {
-        Ok(pages) => Json(
-            pages
-                .into_iter()
-                .filter(|p| p.is_public || auth.is_some())
-                .collect(),
-        ),
+        Ok(pages) => Json(pages),
         Err(_) => Json(vec![]),
     }
 }
@@ -994,18 +989,18 @@ async fn create_status_page(
     }
 }
 
-// Public Status View Route
+// Authenticated Status View Route (requires session)
 #[get("/status/<slug>")]
 async fn render_public_status(
     slug: &str,
-    auth: Option<Auth>,
+    _auth: Auth,
     db: &State<Database>,
 ) -> Result<rocket::response::content::RawHtml<String>, Status> {
     let page = db
         .get_status_pages()
         .map_err(|_| Status::InternalServerError)?
         .into_iter()
-        .find(|p| p.slug == slug && (p.is_public || auth.is_some()))
+        .find(|p| p.slug == slug)
         .ok_or(Status::NotFound)?;
     let title = email::html_escape(&page.title);
     let description = email::html_escape(&page.description);
@@ -3288,9 +3283,14 @@ mod audit_tests {
     #[rocket::async_test]
     async fn status_pages_and_public_visibility() {
         let client = client().await;
+        // Unauthenticated requests to status routes must be rejected
         assert_eq!(
-            client.get("/status/missing").dispatch().await.status(),
-            Status::NotFound
+            client.get("/status/global-status").dispatch().await.status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            client.get("/api/status-pages").dispatch().await.status(),
+            Status::Unauthorized
         );
         client
             .post("/api/login")
@@ -3312,11 +3312,6 @@ mod audit_tests {
             email_config.get("smtp_password").is_none()
                 && email_config.get("sender_password").is_none()
         );
-        client.post("/api/logout").dispatch().await;
-        assert_eq!(
-            client.get("/status/draft").dispatch().await.status(),
-            Status::NotFound
-        );
         assert!(client
             .get("/status/published")
             .dispatch()
@@ -3325,14 +3320,19 @@ mod audit_tests {
             .await
             .unwrap()
             .contains("Team &amp; services"));
-        let pages: Vec<StatusPage> = client
-            .get("/api/status-pages")
-            .dispatch()
-            .await
-            .into_json()
-            .await
-            .unwrap();
-        assert!(pages.iter().all(|p| p.is_public));
+        client.post("/api/logout").dispatch().await;
+        assert_eq!(
+            client.get("/status/draft").dispatch().await.status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            client.get("/status/published").dispatch().await.status(),
+            Status::Unauthorized
+        );
+        assert_eq!(
+            client.get("/api/status-pages").dispatch().await.status(),
+            Status::Unauthorized
+        );
     }
 
     #[rocket::async_test]

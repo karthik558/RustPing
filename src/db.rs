@@ -294,18 +294,6 @@ impl Database {
             );
         }
 
-        // Seed Default Public Status Page if empty
-        let sp_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM status_pages", [], |r| r.get(0))?;
-        if sp_count == 0 {
-            let id = Uuid::new_v4().to_string();
-            let now = Utc::now().to_rfc3339();
-            conn.execute(
-                "INSERT INTO status_pages (id, workspace_id, slug, title, description, is_public, custom_domain, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 1, NULL, ?6)",
-                params![id, ws_id, "global-status", "RustPing Global System Status", "Live real-time operational status across all core services", now],
-            )?;
-        }
-
         // Seed Default Site Settings if empty
         let settings_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM site_settings", [], |r| r.get(0))?;

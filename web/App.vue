@@ -12,7 +12,7 @@ import {
   ZoomIn, ZoomOut, Maximize2, Calendar
 } from 'lucide-vue-next'
 
-const appRoutes = ['dashboard', 'devices', 'sensors', 'map', 'reports', 'integrations', 'logs', 'statuspages', 'settings', 'users', 'discovery', 'system_health']
+const appRoutes = ['dashboard', 'devices', 'sensors', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.png'
 const route = ref(window.location.hash.replace('#/', '') || 'login')
@@ -258,9 +258,6 @@ function executeCmdItem(item) {
 
 const showDeviceModal = ref(false)
 const showUserModal = ref(false)
-const statusPages = ref([])
-const showStatusPageForm = ref(false)
-const statusPageForm = reactive({ title: '', slug: '', description: '', is_public: true })
 const appUsers = ref([])
 localStorage.removeItem('users')
 
@@ -465,41 +462,6 @@ async function loadDeviceGroups() {
       if (expandedGroups.value['Network'] === undefined) expandedGroups.value['Network'] = true
     }
   } catch { /* ignore */ }
-}
-
-async function createStatusPage() {
-  const title = statusPageForm.title.trim()
-  const rawSlug = statusPageForm.slug.trim() || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  if (!title || !rawSlug) {
-    flash('Title and URL slug are required.')
-    return
-  }
-  try {
-    const res = await fetch('/api/status-pages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title,
-        slug: rawSlug,
-        description: statusPageForm.description.trim() || 'Live operational availability summary.',
-        is_public: Boolean(statusPageForm.is_public)
-      })
-    })
-    if (!res.ok) throw new Error()
-    const created = await res.json()
-    statusPages.value = [created, ...statusPages.value]
-    Object.assign(statusPageForm, { title: '', slug: '', description: '', is_public: true })
-    showStatusPageForm.value = false
-    flash(`Status page "${created.title}" published.`)
-  } catch {
-    flash('Could not create status page (ensure slug uses letters, numbers, - or _).')
-  }
-}
-
-function copyStatusPageUrl(slug) {
-  const url = `${window.location.origin}/status/${encodeURIComponent(slug)}`
-  navigator.clipboard?.writeText(url)
-  flash(`Copied link: ${url}`)
 }
 
 async function createDeviceGroup() {
@@ -2501,13 +2463,6 @@ watch(route, async next => {
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
   if (next === 'devices') { await loadDeviceGroups(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await loadRemoteProbes()
-  if (next === 'statuspages') {
-    try {
-      const res = await fetch('/api/status-pages')
-      if (!res.ok) throw new Error()
-      statusPages.value = await res.json()
-    } catch { statusPages.value = []; flash('Status pages are unavailable.') }
-  }
   if (next === 'settings') await loadEmailConfig()
   if (next === 'discovery') await detectLocalSubnet()
 })
@@ -2689,58 +2644,28 @@ onBeforeUnmount(() => {
 
     <template v-else-if="route === 'login'">
       <main class="auth-page">
-        <button class="auth-brand brand-lockup" @click="go('home')">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
-          <span class="brand-wordmark auth-wordmark"><b>RUST</b><em>PING</em></span>
-        </button>
-        <section class="auth-copy">
-          <h1>Infrastructure Monitoring</h1>
-          <p>Centralized telemetry, multi-protocol probes, and real-time availability control across your network.</p>
-          <div class="auth-specs">
-            <div class="auth-spec-item">
-              <span><Activity :size="16" /></span>
-              <div><strong>Multi-Protocol Polling</strong><small>ICMP, HTTP/HTTPS, TLS, DNS, SNMP &amp; custom TCP/UDP</small></div>
-            </div>
-            <div class="auth-spec-item">
-              <span><Server :size="16" /></span>
-              <div><strong>Group &amp; Channel Tree</strong><small>Hierarchical device monitoring with granular channel graphs</small></div>
-            </div>
-            <div class="auth-spec-item">
-              <span><Database :size="16" /></span>
-              <div><strong>Self-Hosted Persistence</strong><small>Local SQLite telemetry, incident ticketing &amp; SLA reports</small></div>
-            </div>
+        <section class="login-card">
+          <div class="login-card-brand">
+            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+            <span class="brand-wordmark login-wordmark"><b>RUST</b><em>PING</em></span>
           </div>
-        </section>
-        <section class="login-panel">
-          <div class="login-card">
-            <div class="login-card-head">
-              <span class="login-lock-badge"><Lock :size="15" /></span>
-              <div>
-                <h2>Operator Sign In</h2>
-                <p>Enter your credentials to access the monitoring console.</p>
+          <h2>Sign in</h2>
+          <form @submit.prevent="login">
+            <label>Username
+              <input v-model="loginForm.username" autocomplete="username" placeholder="Username" />
+            </label>
+            <label>Password
+              <div class="password-input-wrap">
+                <input v-model="loginForm.password" :type="showLoginPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••" />
+                <button type="button" class="password-eye-btn" :aria-label="showLoginPassword ? 'Hide password' : 'Show password'" @click="showLoginPassword = !showLoginPassword">
+                  <EyeOff v-if="showLoginPassword" :size="16" />
+                  <Eye v-else :size="16" />
+                </button>
               </div>
-            </div>
-            <form @submit.prevent="login">
-              <label>Username
-                <input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" />
-              </label>
-              <label>Password
-                <div class="password-input-wrap">
-                  <input v-model="loginForm.password" :type="showLoginPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••" />
-                  <button type="button" class="password-eye-btn" :aria-label="showLoginPassword ? 'Hide password' : 'Show password'" @click="showLoginPassword = !showLoginPassword">
-                    <EyeOff v-if="showLoginPassword" :size="16" />
-                    <Eye v-else :size="16" />
-                  </button>
-                </div>
-              </label>
-              <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
-              <button class="signal-button" type="submit">Sign in <ArrowRight :size="16" /></button>
-            </form>
-            <div class="login-card-foot">
-              <span>RustPing Enterprise Console</span>
-              <span class="mono">v2.0</span>
-            </div>
-          </div>
+            </label>
+            <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
+            <button class="signal-button" type="submit">Sign in</button>
+          </form>
         </section>
       </main>
     </template>
@@ -2768,7 +2693,6 @@ onBeforeUnmount(() => {
             <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
             <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
             <button :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
-            <button :class="{active: route === 'statuspages'}" title="Status pages" @click="go('statuspages')"><Radio :size="18" /><span v-if="!sidebarCollapsed">Status pages</span></button>
             <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event stream</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
@@ -4331,78 +4255,6 @@ onBeforeUnmount(() => {
               </section>
             </template>
 
-            <template v-else-if="route === 'statuspages'">
-              <div class="page-title">
-                <div>
-                  <h1>Status pages</h1>
-                  <p>Publish live availability pages for your monitored devices and share public read-only links.</p>
-                </div>
-                <button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="showStatusPageForm = !showStatusPageForm">
-                  <Plus :size="15" /> New Status Page
-                </button>
-              </div>
-
-              <section v-if="showStatusPageForm" class="panel" style="margin-bottom:16px">
-                <div class="panel-title">
-                  <div><small>PUBLISH NEW PAGE</small><h2>Create Status Page</h2></div>
-                  <button @click="showStatusPageForm = false"><X :size="16" /></button>
-                </div>
-                <div class="prtg-settings-form">
-                  <label>Page Title
-                    <input v-model="statusPageForm.title" placeholder="e.g. Core Production Infrastructure" />
-                  </label>
-                  <label>URL Slug
-                    <input v-model="statusPageForm.slug" placeholder="e.g. prod-core" />
-                  </label>
-                  <label>Description
-                    <input v-model="statusPageForm.description" placeholder="Live availability for edge services and routers" />
-                  </label>
-                  <label>Visibility
-                    <div class="prtg-toggle-box">
-                      <input type="checkbox" v-model="statusPageForm.is_public" />
-                      <span>Publicly accessible at /status/&lt;slug&gt;</span>
-                    </div>
-                  </label>
-                </div>
-                <div style="margin-top:16px;display:flex;gap:10px">
-                  <button class="signal-button compact" @click="createStatusPage">Publish Status Page</button>
-                  <button class="outline-button compact" @click="showStatusPageForm = false">Cancel</button>
-                </div>
-              </section>
-
-              <section class="metric-grid" style="margin-bottom:16px">
-                <article><div><small>GLOBAL SUMMARY</small><strong>{{ offlineCount === 0 ? 'Operational' : 'Degraded' }}</strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ onlineCount }}</b> of {{ devices.length }} targets online</p></article>
-                <article><div><small>PUBLISHED PAGES</small><strong>{{ statusPages.length }}</strong></div><span><Radio :size="18" /></span><p>{{ statusPages.filter(p => p.is_public).length }} public · {{ statusPages.filter(p => !p.is_public).length }} private</p></article>
-                <article><div><small>OFFLINE TARGETS</small><strong>{{ offlineCount }}</strong></div><span class="warn"><Bell :size="18" /></span><p>Reflected automatically on public pages</p></article>
-                <article><div><small>OVERALL SLA</small><strong>{{ health ?? '—' }}<sup>%</sup></strong></div><span><Activity :size="18" /></span><p>Computed from live monitored devices</p></article>
-              </section>
-
-              <div v-if="!statusPages.length" class="panel empty-state">
-                <Radio :size="24" />
-                <strong>No status pages configured yet</strong>
-                <span>Click "New Status Page" to publish a shareable infrastructure status page.</span>
-              </div>
-
-              <div class="dashboard-grid">
-                <article v-for="sp in statusPages" :key="sp.id" class="panel span-6">
-                  <div class="panel-title">
-                    <div>
-                      <small>{{ sp.is_public ? 'PUBLIC ENDPOINT' : 'PRIVATE ENDPOINT' }}</small>
-                      <h2>{{ sp.title }}</h2>
-                    </div>
-                    <span :class="['status-pill', {offline: !sp.is_public}]"><i></i>{{ sp.is_public ? 'Public' : 'Private' }}</span>
-                  </div>
-                  <p style="font-size:12px;color:var(--muted);margin:0 0 14px">{{ sp.description }}</p>
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);margin-bottom:14px">
-                    <span class="mono" style="font-size:11px">/status/{{ sp.slug }}</span>
-                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="copyStatusPageUrl(sp.slug)">Copy Link</button>
-                  </div>
-                  <div style="display:flex;gap:8px;margin-top:auto">
-                    <a class="signal-button compact" :href="'/status/' + encodeURIComponent(sp.slug)" target="_blank" rel="noopener">Open Public Page <ArrowRight :size="13" /></a>
-                  </div>
-                </article>
-              </div>
-            </template>
             <template v-else-if="route === 'users'">
               <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>
               <section class="data-table">
