@@ -304,6 +304,185 @@ async fn delete_logs(_auth: Auth, db: &State<Database>) -> Result<String, Status
     Ok("Logs cleared".to_string())
 }
 
+/// GET /api/report?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&category=...&device=...
+#[get("/api/report?<start_date>&<end_date>&<category>&<device>")]
+async fn get_report(
+    _auth: Auth,
+    start_date: Option<&str>,
+    end_date: Option<&str>,
+    category: Option<&str>,
+    device: Option<&str>,
+    db: &State<Database>,
+) -> Json<serde_json::Value> {
+    let start_clean = start_date.map(|s| s.trim()).filter(|s| !s.is_empty());
+    let end_clean = end_date.map(|s| s.trim()).filter(|s| !s.is_empty());
+    let cat_clean = category.map(|s| s.trim()).filter(|s| !s.is_empty() && *s != "all");
+    let dev_clean = device.map(|s| s.trim()).filter(|s| !s.is_empty() && *s != "all");
+
+    let all_devices = db.get_devices().unwrap_or_default();
+    let filtered_devices: Vec<ModelDevice> = all_devices
+        .into_iter()
+        .filter(|d| {
+            let cat_ok = cat_clean.map_or(true, |c| d.category.eq_ignore_ascii_case(c));
+            let dev_ok = dev_clean.map_or(true, |n| d.name.eq_ignore_ascii_case(n) || d.ip == n);
+            cat_ok && dev_ok
+        })
+        .collect();
+
+    let allowed_names: std::collections::HashSet<String> = filtered_devices
+        .iter()
+        .map(|d| d.name.to_lowercase())
+        .collect();
+
+    let raw_logs = db
+        .get_sensor_logs_by_date_range(start_clean, end_clean, 5000)
+        .unwrap_or_default();
+
+    let filtered_logs: Vec<serde_json::Value> = raw_logs
+        .into_iter()
+        .filter(|entry| {
+            let dname = entry["device_name"].as_str().unwrap_or("").to_lowercase();
+            if let Some(target_dev) = dev_clean {
+                dname == target_dev.to_lowercase() || entry["device_ip"].as_str() == Some(target_dev)
+            } else if cat_clean.is_some() {
+                allowed_names.contains(&dname)
+            } else {
+                true
+            }
+        })
+        .collect();
+
+    #[derive(Default)]
+    struct Agg {
+        total: usize,
+        passed: usize,
+        failed: usize,
+        bw_sum: f64,
+        bw_count: usize,
+        last_checked: String,
+    }
+
+    let mut per_device: HashMap<String, Agg> = HashMap::new();
+    let mut total_checks = 0usize;
+    let mut passed_checks = 0usize;
+    let mut failed_checks = 0usize;
+    let mut global_bw_sum = 0.0f64;
+    let mut global_bw_count = 0usize;
+
+    for log in &filtered_logs {
+        let name = log["device_name"].as_str().unwrap_or("").to_string();
+        let down = log["down"].as_bool().unwrap_or(false);
+        let ts = log["timestamp"].as_str().unwrap_or("").to_string();
+        let bw_str = log["bandwidth"].as_str().unwrap_or("N/A");
+        let bw_val = bw_str
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| *v > 0.0);
+
+        total_checks += 1;
+        if down {
+            failed_checks += 1;
+        } else {
+            passed_checks += 1;
+        }
+
+        if let Some(b) = bw_val {
+            global_bw_sum += b;
+            global_bw_count += 1;
+        }
+
+        let agg = per_device.entry(name).or_default();
+        agg.total += 1;
+        if down {
+            agg.failed += 1;
+        } else {
+            agg.passed += 1;
+        }
+        if let Some(b) = bw_val {
+            agg.bw_sum += b;
+            agg.bw_count += 1;
+        }
+        if agg.last_checked.is_empty() {
+            agg.last_checked = ts;
+        }
+    }
+
+    let device_rows: Vec<serde_json::Value> = filtered_devices
+        .iter()
+        .map(|d| {
+            let agg = per_device.get(&d.name);
+            let total = agg.map_or(0, |a| a.total);
+            let passed = agg.map_or(0, |a| a.passed);
+            let failed = agg.map_or(0, |a| a.failed);
+            let uptime_pct = if total > 0 {
+                ((passed as f64 / total as f64) * 1000.0).round() / 10.0
+            } else if d.ping_status.as_deref() == Some("Up") {
+                100.0
+            } else if d.ping_status.as_deref() == Some("Down") {
+                0.0
+            } else {
+                100.0
+            };
+            let avg_bw = agg
+                .filter(|a| a.bw_count > 0)
+                .map(|a| ((a.bw_sum / a.bw_count as f64) * 100.0).round() / 100.0)
+                .or(d.bandwidth_usage.map(|b| (b * 100.0).round() / 100.0));
+
+            json!({
+                "name": d.name,
+                "ip": d.ip,
+                "category": d.category,
+                "sensors": d.sensors,
+                "current_status": d.ping_status.clone().unwrap_or_else(|| "Checking".to_string()),
+                "http_status": d.http_status.clone().unwrap_or_else(|| "N/A".to_string()),
+                "total_checks": total,
+                "passed_checks": passed,
+                "failed_checks": failed,
+                "uptime_pct": uptime_pct,
+                "avg_bandwidth_mbps": avg_bw,
+                "last_checked": agg.map(|a| a.last_checked.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "—".to_string())
+            })
+        })
+        .collect();
+
+    let overall_uptime = if total_checks > 0 {
+        ((passed_checks as f64 / total_checks as f64) * 1000.0).round() / 10.0
+    } else if !filtered_devices.is_empty() {
+        let up = filtered_devices.iter().filter(|d| d.ping_status.as_deref() == Some("Up")).count();
+        ((up as f64 / filtered_devices.len() as f64) * 1000.0).round() / 10.0
+    } else {
+        100.0
+    };
+
+    let online_count = filtered_devices.iter().filter(|d| d.ping_status.as_deref() == Some("Up")).count();
+    let offline_count = filtered_devices.len().saturating_sub(online_count);
+    let avg_bw = if global_bw_count > 0 {
+        ((global_bw_sum / global_bw_count as f64) * 100.0).round() / 100.0
+    } else {
+        0.0
+    };
+
+    let recent_logs: Vec<serde_json::Value> = filtered_logs.into_iter().take(200).collect();
+
+    Json(json!({
+        "summary": {
+            "start_date": start_clean.unwrap_or("All"),
+            "end_date": end_clean.unwrap_or("All"),
+            "device_count": filtered_devices.len(),
+            "online_count": online_count,
+            "offline_count": offline_count,
+            "total_checks": total_checks,
+            "passed_checks": passed_checks,
+            "failed_checks": failed_checks,
+            "uptime_pct": overall_uptime,
+            "avg_bandwidth_mbps": avg_bw
+        },
+        "devices": device_rows,
+        "logs": recent_logs
+    }))
+}
+
 struct Auth;
 
 #[allow(dead_code)]
@@ -597,6 +776,30 @@ async fn get_audit_logs(_auth: Auth, db: &State<Database>) -> Json<Vec<AuditLog>
     match db.get_audit_logs() {
         Ok(logs) => Json(logs),
         Err(_) => Json(vec![]),
+    }
+}
+
+#[get("/api/notifications")]
+async fn get_notifications(_auth: Auth, db: &State<Database>) -> Json<Vec<serde_json::Value>> {
+    match db.get_notifications(100) {
+        Ok(items) => Json(items),
+        Err(_) => Json(vec![]),
+    }
+}
+
+#[delete("/api/notifications/<id>")]
+async fn delete_notification(_auth: Auth, id: &str, db: &State<Database>) -> Status {
+    match db.delete_notification(id) {
+        Ok(_) => Status::Ok,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[delete("/api/notifications")]
+async fn clear_notifications(_auth: Auth, db: &State<Database>) -> Status {
+    match db.clear_notifications() {
+        Ok(_) => Status::Ok,
+        Err(_) => Status::InternalServerError,
     }
 }
 
@@ -1304,6 +1507,7 @@ async fn main() {
             export_log,
             logs_json,
             delete_logs,
+            get_report,
             add_web_device,
             delete_web_device,
             update_device,
@@ -1319,6 +1523,9 @@ async fn main() {
             get_settings,
             save_settings,
             get_audit_logs,
+            get_notifications,
+            delete_notification,
+            clear_notifications,
             get_status_pages,
             create_status_page,
             render_public_status,
@@ -1539,6 +1746,15 @@ async fn main() {
                     let _ = db_clone.add_sensor_log(&dev.name, &dev.ip, ping_status_str, http_status, &bandwidth, &ts_str);
 
                     if alerted_transitions.get(&dev.ip).copied().unwrap_or(false) {
+                        let _ = db_clone.add_notification(
+                            &dev.name,
+                            &dev.ip,
+                            &format!("{} ({}) is {}", dev.name, dev.ip, ping_status_str),
+                            &format!("PING: {} · HTTP: {}", ping_status_str, http_status),
+                            "critical",
+                            &ts_str,
+                        );
+
                         let log_data = email::LogData {
                             device_ip: dev.ip.clone(),
                             category: dev.category.clone(),

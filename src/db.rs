@@ -129,6 +129,17 @@ impl Database {
                 bandwidth TEXT NOT NULL,
                 timestamp TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS notifications (
+                id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                device_ip TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             "
         )?;
 
@@ -671,6 +682,120 @@ impl Database {
     pub fn clear_sensor_logs(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM sensor_logs", [])?;
+        Ok(())
+    }
+
+    pub fn get_sensor_logs_by_date_range(
+        &self,
+        start_date: Option<&str>,
+        end_date: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp
+             FROM sensor_logs
+             WHERE (?1 IS NULL OR substr(timestamp, 1, 10) >= ?1)
+               AND (?2 IS NULL OR substr(timestamp, 1, 10) <= ?2)
+             ORDER BY rowid DESC
+             LIMIT ?3",
+        )?;
+
+        let rows = stmt.query_map(params![start_date, end_date, limit as i64], |row| {
+            let name: String = row.get(0)?;
+            let ip: String = row.get(1)?;
+            let ping: String = row.get(2)?;
+            let http: String = row.get(3)?;
+            let bw: String = row.get(4)?;
+            let ts: String = row.get(5)?;
+
+            let down = ping.eq_ignore_ascii_case("fail")
+                || ping.eq_ignore_ascii_case("down")
+                || ping.eq_ignore_ascii_case("unreachable")
+                || http.eq_ignore_ascii_case("fail")
+                || http.eq_ignore_ascii_case("down");
+
+            let ts_parts: Vec<&str> = ts.split(' ').collect();
+            let date = ts_parts.first().copied().unwrap_or("").to_string();
+            let time = ts_parts.get(1).copied().unwrap_or("").to_string();
+
+            Ok(serde_json::json!({
+                "device_name": name,
+                "device_ip": ip,
+                "device": format!("{} ({})", name, ip),
+                "ping": ping,
+                "http": http,
+                "bandwidth": bw,
+                "timestamp": ts,
+                "date": date,
+                "time": time,
+                "down": down
+            }))
+        })?;
+
+        let mut logs = Vec::new();
+        for r in rows {
+            logs.push(r?);
+        }
+        Ok(logs)
+    }
+
+    pub fn add_notification(
+        &self,
+        device_name: &str,
+        device_ip: &str,
+        title: &str,
+        message: &str,
+        severity: &str,
+        created_at: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO notifications (id, device_name, device_ip, title, message, severity, is_read, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+            params![id, device_name, device_ip, title, message, severity, created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_notifications(&self, limit: usize) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, device_name, device_ip, title, message, severity, is_read, created_at
+             FROM notifications
+             ORDER BY rowid DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(serde_json::json!({
+                "id": row.get::<_, String>(0)?,
+                "device_name": row.get::<_, String>(1)?,
+                "device_ip": row.get::<_, String>(2)?,
+                "title": row.get::<_, String>(3)?,
+                "message": row.get::<_, String>(4)?,
+                "severity": row.get::<_, String>(5)?,
+                "is_read": row.get::<_, i32>(6)? == 1,
+                "created_at": row.get::<_, String>(7)?
+            }))
+        })?;
+
+        let mut items = Vec::new();
+        for r in rows {
+            items.push(r?);
+        }
+        Ok(items)
+    }
+
+    pub fn delete_notification(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM notifications WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn clear_notifications(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM notifications", [])?;
         Ok(())
     }
 }

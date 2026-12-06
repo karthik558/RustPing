@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
+import CustomSelect from './CustomSelect.vue'
+import CustomDatePicker from './CustomDatePicker.vue'
 import {
   Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
   CloudCog, Database, Download, FileClock, Gauge, LayoutDashboard, LogOut,
   Menu, Mail, Moon, Network, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
-  PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder
+  PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
+  ZoomIn, ZoomOut, Maximize2, Calendar
 } from 'lucide-vue-next'
 
 const appRoutes = ['dashboard', 'devices', 'map', 'reports', 'integrations', 'logs', 'statuspages', 'settings', 'users', 'discovery', 'system_health']
@@ -29,10 +32,59 @@ const search = ref('')
 const statusFilter = ref('all')
 const selectedCategoryFilter = ref('all')
 
-// SLA & Reports Filter State
-const reportTimeframe = ref('30d')
+// SLA & Reports Filter State (Real Data + Custom Date Range)
+function isoDateOffset(daysAgo) {
+  const d = new Date(Date.now() - daysAgo * 86400000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const reportPreset = ref('7d')
+const reportStartDate = ref(isoDateOffset(7))
+const reportEndDate = ref(isoDateOffset(0))
 const selectedReportCategory = ref('all')
 const selectedReportDevice = ref('all')
+const reportLogFilter = ref('all')
+const reportLoading = ref(false)
+const reportData = reactive({
+  summary: {
+    start_date: '',
+    end_date: '',
+    device_count: 0,
+    online_count: 0,
+    offline_count: 0,
+    total_checks: 0,
+    passed_checks: 0,
+    failed_checks: 0,
+    uptime_pct: 100,
+    avg_bandwidth_mbps: 0
+  },
+  devices: [],
+  logs: []
+})
+
+function applyReportPreset(preset) {
+  reportPreset.value = preset
+  const today = isoDateOffset(0)
+  if (preset === 'today') {
+    reportStartDate.value = today
+    reportEndDate.value = today
+  } else if (preset === '7d') {
+    reportStartDate.value = isoDateOffset(7)
+    reportEndDate.value = today
+  } else if (preset === '30d') {
+    reportStartDate.value = isoDateOffset(30)
+    reportEndDate.value = today
+  } else if (preset === 'all') {
+    reportStartDate.value = ''
+    reportEndDate.value = ''
+  }
+  loadReportData()
+}
+
+function onCustomDateChange() {
+  reportPreset.value = 'custom'
+  loadReportData()
+}
 
 const reportFilteredDevices = computed(() => {
   return devices.value.filter(d => {
@@ -42,9 +94,103 @@ const reportFilteredDevices = computed(() => {
   })
 })
 
+async function loadReportData() {
+  reportLoading.value = true
+  try {
+    const params = new URLSearchParams()
+    if (reportStartDate.value) params.set('start_date', reportStartDate.value)
+    if (reportEndDate.value) params.set('end_date', reportEndDate.value)
+    if (selectedReportCategory.value && selectedReportCategory.value !== 'all') params.set('category', selectedReportCategory.value)
+    if (selectedReportDevice.value && selectedReportDevice.value !== 'all') params.set('device', selectedReportDevice.value)
+
+    const res = await fetch(`/api/report?${params.toString()}`, { headers: { Accept: 'application/json' } })
+    if (!res.ok) throw new Error('Report request failed')
+    const data = await res.json()
+    Object.assign(reportData.summary, data.summary || {})
+    reportData.devices = data.devices || []
+    reportData.logs = data.logs || []
+  } catch {
+    const devs = reportFilteredDevices.value
+    const filteredLogs = logs.value.filter(l => {
+      const d = l.date || (l.timestamp || '').slice(0, 10)
+      if (reportStartDate.value && d && d < reportStartDate.value) return false
+      if (reportEndDate.value && d && d > reportEndDate.value) return false
+      if (selectedReportDevice.value !== 'all' && !(l.device || '').toLowerCase().includes(selectedReportDevice.value.toLowerCase())) return false
+      return true
+    })
+    const passed = filteredLogs.filter(l => !l.down).length
+    const failed = filteredLogs.length - passed
+    reportData.summary = {
+      start_date: reportStartDate.value || 'All',
+      end_date: reportEndDate.value || 'All',
+      device_count: devs.length,
+      online_count: devs.filter(d => d.ping_status === 'Up').length,
+      offline_count: devs.filter(d => d.ping_status !== 'Up').length,
+      total_checks: filteredLogs.length,
+      passed_checks: passed,
+      failed_checks: failed,
+      uptime_pct: filteredLogs.length ? Math.round((passed / filteredLogs.length) * 1000) / 10 : 100,
+      avg_bandwidth_mbps: 0
+    }
+    reportData.devices = devs.map(d => ({
+      name: d.name,
+      ip: d.ip,
+      category: d.category,
+      sensors: d.sensors || [],
+      current_status: d.ping_status || 'Checking',
+      http_status: d.http_status || 'N/A',
+      total_checks: 0,
+      passed_checks: 0,
+      failed_checks: 0,
+      uptime_pct: d.ping_status === 'Up' ? 100 : 0,
+      avg_bandwidth_mbps: d.bandwidth_usage || null,
+      last_checked: '—'
+    }))
+    reportData.logs = filteredLogs.slice(0, 200)
+  } finally {
+    reportLoading.value = false
+  }
+}
+
+const reportDisplayedLogs = computed(() => {
+  if (reportLogFilter.value === 'fail') {
+    return reportData.logs.filter(l => l.down)
+  }
+  return reportData.logs
+})
+
+function exportReportCsv() {
+  const rows = [
+    ['Device Name', 'IP Address', 'Category', 'Current Status', 'Total Checks', 'Passed', 'Failed', 'Uptime SLA %', 'Avg Bandwidth (Mbps)', 'Last Checked']
+  ]
+  reportData.devices.forEach(d => {
+    rows.push([
+      `"${(d.name || '').replace(/"/g, '""')}"`,
+      d.ip,
+      `"${(d.category || '').replace(/"/g, '""')}"`,
+      d.current_status,
+      d.total_checks,
+      d.passed_checks,
+      d.failed_checks,
+      `${d.uptime_pct}%`,
+      d.avg_bandwidth_mbps != null ? d.avg_bandwidth_mbps : 'N/A',
+      d.last_checked || '—'
+    ])
+  })
+  const csv = rows.map(r => r.join(',')).join('\n')
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `rustping-sla-report-${reportStartDate.value || 'all'}-to-${reportEndDate.value || 'now'}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+  flash('SLA data report exported as CSV.')
+}
+
 function generateCustomReport() {
-  flash(`Generating Custom Report (${reportTimeframe.value.toUpperCase()}) for ${reportFilteredDevices.value.length} devices...`)
-  printReport()
+  loadReportData()
+  flash(`Report refreshed for ${reportStartDate.value || 'all dates'} to ${reportEndDate.value || 'today'}.`)
 }
 
 
@@ -174,7 +320,42 @@ function onCategorySelectChange(e) {
 }
 const userForm = reactive({ username: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
 const showNotificationWindow = ref(false)
+const notifications = ref([])
+const notifArea = ref(null)
 const hoverTooltip = reactive({ visible: false, x: 0, y: 0, title: '', val: '', sub: '' })
+
+async function loadNotifications() {
+  if (!isAuthenticated.value) return
+  try {
+    const res = await fetch('/api/notifications', { headers: { Accept: 'application/json' } })
+    if (res.ok) {
+      notifications.value = await res.json()
+    }
+  } catch { /* ignore when disconnected */ }
+}
+
+async function dismissNotification(id) {
+  notifications.value = notifications.value.filter(n => n.id !== id)
+  try {
+    await fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  } catch { /* ignore */ }
+}
+
+async function clearAllNotifications() {
+  notifications.value = []
+  try {
+    const res = await fetch('/api/notifications', { method: 'DELETE' })
+    if (res.ok) flash('All notifications cleared from database.')
+  } catch {
+    flash('Notifications cleared.')
+  }
+}
+
+function handleNotifOutsideClick(e) {
+  if (showNotificationWindow.value && notifArea.value && !notifArea.value.contains(e.target)) {
+    showNotificationWindow.value = false
+  }
+}
 
 // Auto Network Discovery State
 const scanningNetwork = ref(false)
@@ -348,7 +529,7 @@ function showNodeTooltip(e, node) {
   const statusStr = formatStatus(node)
   const sensorsStr = Array.isArray(node.sensors) ? node.sensors.join(', ') : 'Ping'
   const latStr = node.response_time || node.last_ping_ms ? `${node.response_time || node.last_ping_ms} ms` : 'N/A'
-  const bwStr = node.bandwidth_usage ? `${node.bandwidth_usage} Mbps` : 'N/A'
+  const bwStr = node.bandwidth_usage != null ? `${Number(node.bandwidth_usage).toFixed(1)} Mbps` : 'N/A'
   
   hoverTooltip.x = rect.left + rect.width / 2
   hoverTooltip.y = rect.top - 12
@@ -659,123 +840,213 @@ const deviceTree = computed(() => {
   return roots;
 });
 
-const mapView = ref('ring')
+const mapView = ref('star')
+const topoZoom = ref(1)
+const selectedTopoNode = ref(null)
+const topoSearch = ref('')
+
+function topoNodeIcon(cat) {
+  if (cat === 'Storage') return HardDrive
+  if (cat === 'Services' || cat === 'External') return CloudCog
+  if (cat === 'Database') return Database
+  if (cat === 'Network' || cat === 'DNS Server') return Router
+  return Server
+}
+
+function makeCurvedPath(x1, y1, x2, y2, curveOffset = 0) {
+  const mx = (x1 + x2) / 2
+  const my = (y1 + y2) / 2
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len
+  const ny = dx / len
+  const cx = mx + nx * curveOffset
+  const cy = my + ny * curveOffset
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`
+}
 
 const mappedTopologyNodes = computed(() => {
   const list = devices.value
   const total = list.length
   if (!total) return { nodes: [], links: [], center: null }
 
-  const width = 1000
-  const height = 580
+  const width = 1200
+  const height = 640
   const cx = width / 2
   const cy = height / 2
+  const q = topoSearch.value.trim().toLowerCase()
+
+  const decorate = (d, x, y, extra = {}) => ({
+    ...d,
+    x,
+    y,
+    icon: topoNodeIcon(d.category),
+    highlighted: !q || d.name.toLowerCase().includes(q) || d.ip.toLowerCase().includes(q) || (d.category || '').toLowerCase().includes(q),
+    ...extra
+  })
 
   if (mapView.value === 'ring') {
-    const radius = 210
+    const rx = total > 8 ? 440 : 390
+    const ry = total > 8 ? 235 : 215
     const nodes = list.map((d, i) => {
       const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-      return { 
-        ...d, 
-        x: cx + radius * Math.cos(angle), 
-        y: cy + radius * Math.sin(angle),
-        icon: d.category === 'Storage' ? HardDrive : (d.category === 'Services' ? CloudCog : Server)
-      }
+      return decorate(d, cx + rx * Math.cos(angle), cy + ry * Math.sin(angle))
     })
     const links = nodes.map((n, i) => {
       const next = nodes[(i + 1) % total]
+      const isUp = n.ping_status === 'Up' && next.ping_status === 'Up'
       return {
-        x1: n.x, y1: n.y,
-        x2: next.x, y2: next.y,
-        active: n.ping_status === 'Up' && next.ping_status === 'Up'
+        id: `ring-${i}`,
+        fromIp: n.ip,
+        toIp: next.ip,
+        d: makeCurvedPath(n.x, n.y, next.x, next.y, 18),
+        active: isUp,
+        down: n.ping_status === 'Down' || next.ping_status === 'Down'
       }
     })
-    return { nodes, links, center: { x: cx, y: cy, label: 'CORE BACKBONE RING', sub: `${total} Nodes Active` } }
+    return {
+      nodes,
+      links,
+      center: { x: cx, y: cy, label: 'CORE BACKBONE RING', sub: `${onlineCount.value}/${total} Operational` }
+    }
   } else if (mapView.value === 'star') {
-    const radius = 220
+    const rx = total > 8 ? 445 : 405
+    const ry = total > 8 ? 235 : 215
     const nodes = list.map((d, i) => {
       const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-      return { 
-        ...d, 
-        x: cx + radius * Math.cos(angle), 
-        y: cy + radius * Math.sin(angle),
-        icon: d.category === 'Storage' ? HardDrive : (d.category === 'Services' ? CloudCog : Server)
-      }
+      return decorate(d, cx + rx * Math.cos(angle), cy + ry * Math.sin(angle))
     })
-    const links = nodes.map(n => ({
-      x1: cx, y1: cy,
-      x2: n.x, y2: n.y,
-      active: n.ping_status === 'Up'
+    const links = nodes.map((n, i) => ({
+      id: `star-${i}`,
+      fromIp: 'HUB',
+      toIp: n.ip,
+      d: makeCurvedPath(cx, cy, n.x, n.y, (i % 2 === 0 ? 1 : -1) * 16),
+      active: n.ping_status === 'Up',
+      down: n.ping_status === 'Down'
     }))
-    return { nodes, links, center: { x: cx, y: cy, label: 'CENTRAL GATEWAY HUB', sub: 'High Availability' } }
+    return {
+      nodes,
+      links,
+      center: { x: cx, y: cy, label: 'CENTRAL GATEWAY HUB', sub: `${onlineCount.value} Online · ${offlineCount.value} Incidents` }
+    }
   } else if (mapView.value === 'grid') {
     const cols = Math.min(total, 4)
     const rows = Math.ceil(total / cols)
-    const paddingX = 220
-    const paddingY = 140
+    const paddingX = 270
+    const paddingY = rows > 2 ? 155 : 195
     const startX = cx - ((cols - 1) * paddingX) / 2
     const startY = cy - ((rows - 1) * paddingY) / 2
 
     const nodes = list.map((d, i) => {
       const col = i % cols
       const row = Math.floor(i / cols)
-      return { 
-        ...d, 
-        x: startX + col * paddingX, 
-        y: startY + row * paddingY,
-        icon: d.category === 'Storage' ? HardDrive : (d.category === 'Services' ? CloudCog : Server)
-      }
+      return decorate(d, startX + col * paddingX, startY + row * paddingY)
     })
     const links = []
     nodes.forEach((n, i) => {
       if ((i + 1) % cols !== 0 && i + 1 < total) {
-        links.push({ x1: n.x, y1: n.y, x2: nodes[i + 1].x, y2: nodes[i + 1].y, active: n.ping_status === 'Up' })
+        const next = nodes[i + 1]
+        links.push({
+          id: `gh-${i}`,
+          fromIp: n.ip,
+          toIp: next.ip,
+          d: makeCurvedPath(n.x, n.y, next.x, next.y, 0),
+          active: n.ping_status === 'Up' && next.ping_status === 'Up',
+          down: n.ping_status === 'Down' || next.ping_status === 'Down'
+        })
       }
       if (i + cols < total) {
-        links.push({ x1: n.x, y1: n.y, x2: nodes[i + cols].x, y2: nodes[i + cols].y, active: n.ping_status === 'Up' })
+        const below = nodes[i + cols]
+        links.push({
+          id: `gv-${i}`,
+          fromIp: n.ip,
+          toIp: below.ip,
+          d: makeCurvedPath(n.x, n.y, below.x, below.y, 0),
+          active: n.ping_status === 'Up' && below.ping_status === 'Up',
+          down: n.ping_status === 'Down' || below.ping_status === 'Down'
+        })
       }
     })
     return { nodes, links, center: null }
   } else {
-    // Tree view (Hierarchy layout with tiered levels)
+    // Hierarchy Tree: Group by explicit parent_device or by Category Tier under Root Hub
     const nodes = []
     const links = []
-    const rootCount = Math.min(total, 2)
-    const level1 = list.slice(0, rootCount)
-    const level2 = list.slice(rootCount)
+    const hub = { x: cx, y: 84, label: 'ROOT INFRASTRUCTURE', sub: `${total} Monitored Endpoints` }
+    const categories = Array.from(new Set(list.map(d => d.category || 'Network')))
 
-    const startX = cx - ((rootCount - 1) * 320) / 2
-    level1.forEach((d, i) => {
-      const rx = startX + i * 320
-      const ry = 110
-      nodes.push({ 
-        ...d, 
-        x: rx, 
-        y: ry,
-        isRoot: true,
-        icon: Router
-      })
-    })
-
-    if (level2.length) {
-      const childSpacing = Math.min(240, (width - 140) / Math.max(level2.length, 1))
-      const childStartX = cx - ((level2.length - 1) * childSpacing) / 2
-      level2.forEach((child, j) => {
-        const cxPos = childStartX + j * childSpacing
-        const cyPos = 360
-        const parentRoot = nodes[j % rootCount]
-        nodes.push({ 
-          ...child, 
-          x: cxPos, 
-          y: cyPos,
-          icon: child.category === 'Storage' ? HardDrive : (child.category === 'Services' ? CloudCog : Server)
+    // Place devices in balanced rows under category headers or parent devices
+    const hasParents = list.some(d => d.parent_device && list.some(p => p.name === d.parent_device || p.ip === d.parent_device))
+    if (hasParents) {
+      const roots = list.filter(d => !d.parent_device || !list.some(p => p.name === d.parent_device || p.ip === d.parent_device))
+      const children = list.filter(d => !roots.includes(d))
+      const rStep = Math.min(280, (width - 180) / Math.max(roots.length, 1))
+      const rStart = cx - ((roots.length - 1) * rStep) / 2
+      roots.forEach((d, i) => {
+        const rx = rStart + i * rStep
+        const ry = 235
+        nodes.push(decorate(d, rx, ry, { isRoot: true }))
+        links.push({
+          id: `th-${i}`,
+          fromIp: 'HUB',
+          toIp: d.ip,
+          d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 160, ${rx} 150, ${rx} ${ry - 24}`,
+          active: d.ping_status === 'Up',
+          down: d.ping_status === 'Down'
         })
-        if (parentRoot) {
-          links.push({ x1: parentRoot.x, y1: parentRoot.y, x2: cxPos, y2: cyPos, active: child.ping_status === 'Up' })
+      })
+      const cStep = Math.min(240, (width - 140) / Math.max(children.length, 1))
+      const cStart = cx - ((children.length - 1) * cStep) / 2
+      children.forEach((child, j) => {
+        const x = cStart + j * cStep
+        const y = 475
+        const parentNode = nodes.find(p => p.name === child.parent_device || p.ip === child.parent_device) || nodes[0]
+        nodes.push(decorate(child, x, y))
+        if (parentNode) {
+          links.push({
+            id: `tc-${j}`,
+            fromIp: parentNode.ip,
+            toIp: child.ip,
+            d: `M ${parentNode.x} ${parentNode.y + 28} C ${parentNode.x} 355, ${x} 355, ${x} ${y - 28}`,
+            active: child.ping_status === 'Up' && parentNode.ping_status === 'Up',
+            down: child.ping_status === 'Down'
+          })
         }
       })
+    } else {
+      const catStep = Math.min(310, (width - 160) / Math.max(categories.length, 1))
+      const catStart = cx - ((categories.length - 1) * catStep) / 2
+      categories.forEach((cat, ci) => {
+        const catX = catStart + ci * catStep
+        const catY = 230
+        const groupDevs = list.filter(d => (d.category || 'Network') === cat)
+        // Virtual category gateway pill
+        links.push({
+          id: `tcat-${ci}`,
+          fromIp: 'HUB',
+          toIp: `CAT-${cat}`,
+          d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 155, ${catX} 145, ${catX} ${catY}`,
+          active: groupDevs.some(d => d.ping_status === 'Up'),
+          down: groupDevs.every(d => d.ping_status === 'Down')
+        })
+        groupDevs.forEach((dev, di) => {
+          const offsetX = groupDevs.length === 1 ? 0 : (di - (groupDevs.length - 1) / 2) * Math.min(200, catStep / Math.max(groupDevs.length * 0.85, 1))
+          const dx = Math.max(120, Math.min(width - 120, catX + offsetX))
+          const dy = 415 + (di % 2) * 95
+          nodes.push(decorate(dev, dx, dy))
+          links.push({
+            id: `tdev-${ci}-${di}`,
+            fromIp: `CAT-${cat}`,
+            toIp: dev.ip,
+            d: `M ${catX} ${catY + 14} C ${catX} 310, ${dx} 310, ${dx} ${dy - 26}`,
+            active: dev.ping_status === 'Up',
+            down: dev.ping_status === 'Down'
+          })
+        })
+      })
     }
-    return { nodes, links, center: null }
+    return { nodes, links, center: hub }
   }
 })
 
@@ -1212,15 +1483,19 @@ function handleHash() {
 
 async function refreshData() {
   await loadDevices()
+  await loadNotifications()
   if (route.value === 'logs' || route.value === 'dashboard') await loadLogs()
   if (route.value === 'system_health') await loadSystemInfo()
+  if (route.value === 'reports') await loadReportData()
 }
 
 watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
+  await loadNotifications()
   if (next === 'logs' || next === 'dashboard') await loadLogs()
   if (next === 'system_health') await loadSystemInfo()
+  if (next === 'reports') await loadReportData()
   if (next === 'settings') await loadEmailConfig()
   if (next === 'discovery') await detectLocalSubnet()
 })
@@ -1251,11 +1526,13 @@ function handleActivity() {
 
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
+  document.addEventListener('click', handleNotifOutsideClick)
 
   window.addEventListener('hashchange', handleHash)
   handleHash()
   if (isAuthenticated.value) {
     loadDevices()
+    loadNotifications()
     loadSystemInfo()
     resetInactivityTimer()
   }
@@ -1268,6 +1545,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', handleHash)
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  document.removeEventListener('click', handleNotifOutsideClick)
   window.clearInterval(refreshTimer)
   
   window.removeEventListener('mousemove', handleActivity)
@@ -1442,45 +1721,54 @@ onBeforeUnmount(() => {
           <header class="app-topbar">
             <button class="mobile-toggle" aria-label="Toggle navigation" @click="mobileMenu = !mobileMenu"><Menu :size="20" /></button>
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ route }}</b></div>
-            <div class="top-actions">
+            <div ref="notifArea" class="top-actions">
               <button aria-label="Refresh data" @click="refreshData"><RefreshCw :class="{spin: loading}" :size="17" /></button>
-              <button aria-label="Notifications" @click="showNotificationWindow = !showNotificationWindow">
-                <Bell :size="17" /><i v-if="offlineCount"></i>
+              <button aria-label="Notifications" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
+                <Bell :size="17" /><i v-if="notifications.length > 0"></i>
               </button>
 
-              <!-- Notification Window Dropdown -->
-              <div v-if="showNotificationWindow" class="notification-popover" @click.self="showNotificationWindow = false">
+              <!-- Notification Window Dropdown (Synced with SQLite) -->
+              <div v-if="showNotificationWindow" class="notification-popover">
                 <div class="notification-card">
                   <div class="notification-head">
                     <div>
-                      <small>SYSTEM ALERTS</small>
-                      <h2>Notifications & Incidents</h2>
+                      <small>SYSTEM ALERTS · {{ notifications.length }}</small>
+                      <h2>Notifications</h2>
                     </div>
-                    <button class="close-btn" aria-label="Close" @click="showNotificationWindow = false"><X :size="16" /></button>
+                    <button v-if="notifications.length > 0" type="button" class="notif-clear-btn" @click="clearAllNotifications">
+                      <Eraser :size="13" /> Clear all
+                    </button>
                   </div>
                   
                   <div class="notification-body">
-                    <div v-if="offlineCount > 0" class="notification-list">
-                      <div v-for="dev in devices.filter(d => d.ping_status === 'Down' || d.http_status === 'FAIL')" :key="dev.name" class="notification-item" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'">
+                    <div v-if="notifications.length > 0" class="notification-list">
+                      <div v-for="n in notifications" :key="n.id" class="notification-item" @click="showNotificationWindow = false; go('logs'); logSelectedDevice = n.device_name">
                         <span class="alert-icon"><Bell :size="14" /></span>
-                        <div>
-                          <strong>{{ dev.name }} ({{ dev.ip }})</strong>
-                          <p>PING: {{ dev.ping_status || 'Down' }} · HTTP: {{ dev.http_status || 'FAIL' }}</p>
+                        <div class="notif-content">
+                          <strong>{{ n.title }}</strong>
+                          <p>{{ n.message }}</p>
+                          <span class="notif-time">{{ n.created_at }}</span>
                         </div>
+                        <button type="button" class="notif-dismiss-btn" title="Dismiss" @click.stop="dismissNotification(n.id)">
+                          <X :size="13" />
+                        </button>
                       </div>
                     </div>
                     <div v-else class="notification-empty">
                       <Check :size="24" style="color:var(--lime)" />
-                      <p>All monitored targets are operational.</p>
+                      <p>No unread alerts. All notifications cleared.</p>
                     </div>
                   </div>
 
                   <div class="notification-footer">
                     <button class="signal-button compact" @click="showNotificationWindow = false; go('logs')">
-                      <Activity :size="13" /> View Event Logs
+                      <Activity :size="13" /> Event Logs
                     </button>
-                    <button class="outline-button compact" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'">
-                      <Server :size="13" /> View Offline Devices
+                    <button v-if="notifications.length > 0" class="outline-button compact" @click="clearAllNotifications">
+                      <Eraser :size="13" /> Clear All
+                    </button>
+                    <button v-else class="outline-button compact" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'">
+                      <Server :size="13" /> Offline Devices
                     </button>
                   </div>
                 </div>
@@ -1789,72 +2077,143 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'map'">
               <div class="page-title">
-                <div><h1>Network Map</h1><p>Visual relationship of monitored infrastructure.</p></div>
-                <div class="view-switch-bar">
-                  <button :class="{active: mapView === 'ring'}" @click="mapView = 'ring'">Ring</button>
-                  <button :class="{active: mapView === 'star'}" @click="mapView = 'star'">Star Hub</button>
-                  <button :class="{active: mapView === 'grid'}" @click="mapView = 'grid'">Grid Mesh</button>
-                  <button :class="{active: mapView === 'tree'}" @click="mapView = 'tree'">Tree</button>
+                <div><h1>Network Map</h1><p>Interactive live topology, link health, and dependency mapping.</p></div>
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                  <div class="topo-search-box">
+                    <Search :size="14" />
+                    <input v-model="topoSearch" placeholder="Highlight host or IP..." />
+                  </div>
+                  <div class="view-switch-bar">
+                    <button :class="{active: mapView === 'star'}" @click="mapView = 'star'">Star Hub</button>
+                    <button :class="{active: mapView === 'ring'}" @click="mapView = 'ring'">Ring</button>
+                    <button :class="{active: mapView === 'tree'}" @click="mapView = 'tree'">Hierarchy</button>
+                    <button :class="{active: mapView === 'grid'}" @click="mapView = 'grid'">Grid Mesh</button>
+                  </div>
                 </div>
               </div>
-              <section class="dashboard-grid" style="margin-top: 16px">
-                <article class="panel span-12 report-panel topology-canvas-panel" style="height: 580px; position: relative; overflow: hidden; padding: 0;">
-                  <!-- Interactive Grid Background -->
+              <section class="topo-workspace">
+                <article class="panel topology-canvas-panel" style="height: 640px; position: relative; overflow: hidden; padding: 0;">
                   <div class="topo-grid-overlay"></div>
 
-                  <!-- SVG Link Edges with Animated Traffic Particles -->
-                  <svg viewBox="0 0 1000 580" style="position: absolute; width: 100%; height: 100%; top: 0; left: 0; pointer-events: none; z-index: 1;">
-                    <g v-for="(link, i) in mappedTopologyNodes.links" :key="i">
-                      <!-- Base Line -->
-                      <line 
-                        :x1="link.x1" 
-                        :y1="link.y1" 
-                        :x2="link.x2" 
-                        :y2="link.y2" 
-                        class="topo-edge-base"
-                      />
-                      <!-- Animated Glowing Pulse Line -->
-                      <line 
-                        :x1="link.x1" 
-                        :y1="link.y1" 
-                        :x2="link.x2" 
-                        :y2="link.y2" 
-                        class="topo-edge-pulse"
-                      />
-                    </g>
-                  </svg>
+                  <!-- Scaled Interactive Canvas -->
+                  <div class="topo-stage" :style="{ transform: `scale(${topoZoom})` }">
+                    <svg viewBox="0 0 1200 640" class="topo-svg-layer">
+                      <!-- Radar Rings for Star / Ring Views -->
+                      <g v-if="mapView === 'star' || mapView === 'ring'">
+                        <circle cx="600" cy="320" r="145" class="topo-radar-ring" />
+                        <circle cx="600" cy="320" r="265" class="topo-radar-ring" />
+                      </g>
 
-                  <!-- Center Hub Node (Ring / Star Hub) -->
-                  <div 
-                    v-if="mappedTopologyNodes.center" 
-                    class="topo-center-node"
-                    :style="{ position: 'absolute', left: (mappedTopologyNodes.center.x / 10) + '%', top: (mappedTopologyNodes.center.y / 5.8) + '%', transform: 'translate(-50%, -50%)', zIndex: 4 }"
-                  >
-                    <div class="topo-hub-card">
-                      <div class="hub-icon-wrap"><Network :size="20" /></div>
-                      <div>
-                        <strong>{{ mappedTopologyNodes.center.label }}</strong>
-                        <small>{{ mappedTopologyNodes.center.sub }}</small>
+                      <!-- Curved Status-Aware Links -->
+                      <g v-for="link in mappedTopologyNodes.links" :key="link.id">
+                        <path
+                          :d="link.d"
+                          fill="none"
+                          :class="[
+                            'topo-edge-base',
+                            { 'edge-selected': selectedTopoNode && (link.fromIp === selectedTopoNode.ip || link.toIp === selectedTopoNode.ip) }
+                          ]"
+                        />
+                        <path
+                          :d="link.d"
+                          fill="none"
+                          :class="[
+                            link.down ? 'topo-edge-down' : 'topo-edge-pulse',
+                            { 'edge-selected': selectedTopoNode && (link.fromIp === selectedTopoNode.ip || link.toIp === selectedTopoNode.ip) }
+                          ]"
+                        />
+                      </g>
+                    </svg>
+
+                    <!-- Center Hub Node -->
+                    <div
+                      v-if="mappedTopologyNodes.center"
+                      class="topo-center-node"
+                      :style="{ left: (mappedTopologyNodes.center.x / 12) + '%', top: (mappedTopologyNodes.center.y / 6.4) + '%' }"
+                    >
+                      <div class="topo-hub-card">
+                        <div class="hub-icon-wrap"><Network :size="20" /></div>
+                        <div>
+                          <strong>{{ mappedTopologyNodes.center.label }}</strong>
+                          <small>{{ mappedTopologyNodes.center.sub }}</small>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Rich Device Nodes -->
+                    <div
+                      v-for="node in mappedTopologyNodes.nodes"
+                      :key="node.ip"
+                      class="topo-node-wrap"
+                      :style="{ left: (node.x / 12) + '%', top: (node.y / 6.4) + '%' }"
+                      @mouseenter="showNodeTooltip($event, node)"
+                      @mouseleave="hideTooltip"
+                      @click="hideTooltip(); selectedTopoNode = selectedTopoNode?.ip === node.ip ? null : node"
+                    >
+                      <div
+                        :class="[
+                          'topo-rich-card',
+                          {
+                            down: node.ping_status === 'Down' || node.ping_status === false,
+                            selected: selectedTopoNode?.ip === node.ip,
+                            dimmed: !node.highlighted
+                          }
+                        ]"
+                      >
+                        <div class="topo-rich-head">
+                          <span class="topo-rich-icon"><component :is="node.icon || Server" :size="14" /></span>
+                          <div class="topo-rich-title">
+                            <strong>{{ node.name }}</strong>
+                            <small>{{ node.ip }}</small>
+                          </div>
+                          <span :class="['topo-dot', { down: node.ping_status === 'Down', unreachable: node.ping_status === 'Unreachable' }]"></span>
+                        </div>
+                        <div class="topo-rich-meta">
+                          <span>{{ node.category }}</span>
+                          <b>{{ Array.isArray(node.sensors) ? node.sensors.length : 1 }} {{ (Array.isArray(node.sensors) ? node.sensors.length : 1) === 1 ? 'probe' : 'probes' }}</b>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Topology Nodes -->
-                  <div 
-                    v-for="node in mappedTopologyNodes.nodes" 
-                    :key="node.ip" 
-                    class="topo-node-wrap"
-                    :style="{ position: 'absolute', left: (node.x / 10) + '%', top: (node.y / 5.8) + '%', transform: 'translate(-50%, -50%)', zIndex: 3 }"
-                    @mouseenter="showNodeTooltip($event, node)"
-                    @mouseleave="hideTooltip"
-                    @click="openDeviceDetails(node)"
-                  >
-                    <div :class="['topo-device-card', { down: node.ping_status === 'Down' || node.ping_status === false }]">
-                      <component :is="node.icon || Server" :size="15" class="node-type-icon" />
-                      <span class="node-name">{{ node.name }}</span>
-                      <em :class="['status-pill', {offline: node.ping_status === 'Down', unreachable: node.ping_status === 'Unreachable'}]">
-                        <i></i>{{ formatStatus(node) }}
-                      </em>
+                  <!-- Bottom Left Legend -->
+                  <div class="topo-legend">
+                    <span><i class="dot-ok"></i>Operational</span>
+                    <span><i class="dot-down"></i>Offline</span>
+                    <span><i class="line-ok"></i>Active Flow</span>
+                    <span><i class="line-down"></i>Fault Link</span>
+                  </div>
+
+                  <!-- Bottom Right Zoom Controls -->
+                  <div class="topo-zoom-controls">
+                    <button type="button" title="Zoom out" @click="topoZoom = Math.max(0.6, +(topoZoom - 0.1).toFixed(1))"><ZoomOut :size="14" /></button>
+                    <span>{{ Math.round(topoZoom * 100) }}%</span>
+                    <button type="button" title="Zoom in" @click="topoZoom = Math.min(1.4, +(topoZoom + 0.1).toFixed(1))"><ZoomIn :size="14" /></button>
+                    <button type="button" title="Reset view" @click="topoZoom = 1; selectedTopoNode = null"><Maximize2 :size="14" /></button>
+                  </div>
+
+                  <!-- Node Inspector Overlay -->
+                  <div v-if="selectedTopoNode" class="topo-inspector">
+                    <div class="topo-inspector-head">
+                      <div>
+                        <small>{{ selectedTopoNode.category }}</small>
+                        <h3>{{ selectedTopoNode.name }}</h3>
+                      </div>
+                      <button type="button" @click="selectedTopoNode = null"><X :size="14" /></button>
+                    </div>
+                    <div class="topo-inspector-rows">
+                      <div><span>IP / Host</span><b class="mono">{{ selectedTopoNode.ip }}</b></div>
+                      <div><span>Ping Status</span><b :class="{ danger: selectedTopoNode.ping_status === 'Down' }">{{ formatStatus(selectedTopoNode) }}</b></div>
+                      <div v-if="selectedTopoNode.http_status"><span>HTTP Probe</span><b>{{ selectedTopoNode.http_status }}</b></div>
+                      <div v-if="selectedTopoNode.bandwidth_usage"><span>Bandwidth</span><b>{{ Number(selectedTopoNode.bandwidth_usage).toFixed(1) }} Mbps</b></div>
+                      <div v-if="selectedTopoNode.ssl_status"><span>SSL Cert</span><b>{{ selectedTopoNode.ssl_status }}</b></div>
+                      <div v-if="selectedTopoNode.dns_status"><span>DNS</span><b>{{ selectedTopoNode.dns_status }}</b></div>
+                      <div v-if="selectedTopoNode.db_status"><span>Database</span><b>{{ selectedTopoNode.db_status }}</b></div>
+                      <div><span>Sensors</span><b>{{ (selectedTopoNode.sensors || []).join(', ') }}</b></div>
+                    </div>
+                    <div class="topo-inspector-actions">
+                      <button type="button" class="signal-button compact" @click="openDeviceDetails(selectedTopoNode)"><Pencil :size="13" /> Edit Device</button>
+                      <button type="button" class="outline-button compact" @click="logSelectedDevice = selectedTopoNode.name; go('logs')"><TerminalSquare :size="13" /> Logs</button>
                     </div>
                   </div>
 
@@ -1868,57 +2227,105 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'reports'">
-              <div class="page-title"><div><h1>SLA & Reports</h1><p>Performance tracking and historical uptime metrics.</p></div>
-                <div style="display: flex; gap: 10px; align-items: center;">
-                  <button class="signal-button compact" @click="generateCustomReport"><FileClock :size="14" /> Generate Report</button>
-                  <button class="outline-button" @click="printReport"><Download :size="15" /> Export PDF</button>
+              <div class="page-title">
+                <div><h1>SLA &amp; Data Reports</h1><p>Query historical uptime, check logs, and per-device availability by custom date range.</p></div>
+                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                  <button class="outline-button compact" @click="exportReportCsv"><Download :size="14" /> Export CSV</button>
+                  <button class="outline-button compact" @click="printReport"><Download :size="14" /> Export PDF</button>
+                  <button class="signal-button compact" :disabled="reportLoading" @click="generateCustomReport">
+                    <RefreshCw :class="{spin: reportLoading}" :size="14" /> {{ reportLoading ? 'Loading...' : 'Run Report' }}
+                  </button>
                 </div>
               </div>
 
-              <!-- Reports Filter Bar -->
-              <div class="table-tools" style="margin-bottom: 20px;">
-                <div style="display: flex; gap: 12px; align-items: center; width: 100%;">
-                  <label style="min-width: auto; height: 34px;">
-                    <Clock :size="14" style="color: var(--lime);" />
-                    <select v-model="reportTimeframe" style="background: transparent; border: none; color: inherit; font-size: 11px; outline: none; cursor: pointer;">
-                      <option value="24h">Last 24 Hours</option>
-                      <option value="7d">Last 7 Days</option>
-                      <option value="30d">Last 30 Days (SLA)</option>
-                      <option value="90d">Last 90 Days</option>
-                    </select>
-                  </label>
+              <!-- Reports Filter Bar with Custom Date Picker & Website Dropdowns -->
+              <div class="report-filter-bar">
+                <div class="view-switch-bar">
+                  <button :class="{active: reportPreset === 'today'}" @click="applyReportPreset('today')">Today</button>
+                  <button :class="{active: reportPreset === '7d'}" @click="applyReportPreset('7d')">7 Days</button>
+                  <button :class="{active: reportPreset === '30d'}" @click="applyReportPreset('30d')">30 Days</button>
+                  <button :class="{active: reportPreset === 'all'}" @click="applyReportPreset('all')">All Time</button>
+                </div>
 
-                  <label style="min-width: auto; height: 34px;">
-                    <Folder :size="14" style="color: var(--lime);" />
-                    <select v-model="selectedReportCategory" style="background: transparent; border: none; color: inherit; font-size: 11px; outline: none; cursor: pointer;">
-                      <option value="all">All Categories</option>
-                      <option v-for="cat in availableCategories" :key="cat" :value="cat">{{ cat }}</option>
-                    </select>
-                  </label>
-
-                  <label style="min-width: auto; height: 34px;">
-                    <Server :size="14" style="color: var(--lime);" />
-                    <select v-model="selectedReportDevice" style="background: transparent; border: none; color: inherit; font-size: 11px; outline: none; cursor: pointer;">
-                      <option value="all">All Devices ({{ devices.length }})</option>
-                      <option v-for="d in devices" :key="d.name" :value="d.name">{{ d.name }}</option>
-                    </select>
-                  </label>
+                <div class="report-filter-controls">
+                  <div class="filter-field">
+                    <span>From</span>
+                    <CustomDatePicker v-model="reportStartDate" placeholder="Start date" @change="onCustomDateChange" />
+                  </div>
+                  <div class="filter-field">
+                    <span>To</span>
+                    <CustomDatePicker v-model="reportEndDate" placeholder="End date" @change="onCustomDateChange" />
+                  </div>
+                  <div class="filter-field">
+                    <span>Category</span>
+                    <CustomSelect
+                      v-model="selectedReportCategory"
+                      compact
+                      min-width="155px"
+                      :options="[{ label: 'All Categories', value: 'all' }, ...availableCategories.map(c => ({ label: c, value: c }))]"
+                      @change="loadReportData"
+                    />
+                  </div>
+                  <div class="filter-field">
+                    <span>Device</span>
+                    <CustomSelect
+                      v-model="selectedReportDevice"
+                      compact
+                      min-width="175px"
+                      :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.name }))]"
+                      @change="loadReportData"
+                    />
+                  </div>
                 </div>
               </div>
 
               <div id="print-area">
                 <div class="print-header" style="display: none; padding: 20px; align-items: center; gap: 15px; border-bottom: 1px solid var(--line); margin-bottom: 20px;">
                    <img :src="brandIcon" style="height: 34px" />
-                   <div><h2 style="margin: 0; font-size: 24px; color: #0f172a">RustPing Network Report</h2><p style="margin: 0; color: var(--muted); font-size: 12px;">Generated: {{ new Date().toLocaleString() }}</p></div>
+                   <div><h2 style="margin: 0; font-size: 24px; color: #0f172a">RustPing SLA &amp; Data Report</h2><p style="margin: 0; color: var(--muted); font-size: 12px;">Period: {{ reportData.summary.start_date }} to {{ reportData.summary.end_date }} · Generated: {{ new Date().toLocaleString() }}</p></div>
                 </div>
-                <section class="dashboard-grid" style="margin-top: 20px">
-                  <article class="panel span-12 report-panel">
-                    <div class="panel-title"><div><small>RELIABILITY</small><h2>Service Level Agreement ({{ reportTimeframe.toUpperCase() }})</h2></div><span>{{ uptimePercent }}%</span></div>
-                    <div class="uptime-heatmap">
-                      <div v-for="(up, index) in uptimeHistory" :key="index" :class="['uptime-block', { down: !up }]"></div>
+
+                <!-- Report KPI Summary Cards -->
+                <section class="metric-grid" style="margin-bottom: 16px;">
+                  <article><div><small>REPORT PERIOD</small><strong style="font-size:18px;letter-spacing:-0.02em">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
+                  <article><div><small>OVERALL SLA UPTIME</small><strong>{{ reportData.summary.uptime_pct }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
+                  <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
+                  <article><div><small>AVG THROUGHPUT</small><strong>{{ reportData.summary.avg_bandwidth_mbps }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
+                </section>
+
+                <!-- Per-Device SLA Data Report Table -->
+                <article class="panel span-12" style="margin-bottom: 16px;">
+                  <div class="panel-title">
+                    <div><small>DEVICE AVAILABILITY BREAKDOWN</small><h2>Per-Device SLA Report</h2></div>
+                    <span>{{ reportData.devices.length }} HOSTS</span>
+                  </div>
+                  <div class="data-table" style="border: 0;">
+                    <div class="table-row report-device-row table-head">
+                      <span>Device</span><span>IP Address</span><span>Category</span><span>Status</span><span>Checks</span><span>Passed / Failed</span><span>SLA Uptime</span><span>Avg BW</span><span>Last Checked</span>
                     </div>
-                    <div class="axis"><span>Period start</span><span>Today</span></div>
-                  </article>
+                    <div v-for="dev in reportData.devices" :key="dev.name + dev.ip" class="table-row report-device-row">
+                      <span class="device-cell"><i :class="{offline: dev.current_status === 'Down' || dev.current_status === 'Unreachable'}"></i><b>{{ dev.name }}</b></span>
+                      <span class="mono">{{ dev.ip }}</span>
+                      <span>{{ dev.category }}</span>
+                      <span><em :class="['status-pill', {offline: dev.current_status === 'Down', unreachable: dev.current_status === 'Unreachable'}]"><i></i>{{ dev.current_status }}</em></span>
+                      <span class="mono">{{ dev.total_checks }}</span>
+                      <span class="mono"><b style="color:var(--lime)">{{ dev.passed_checks }}</b> / <b :style="{color: dev.failed_checks > 0 ? 'var(--danger)' : 'var(--muted)'}">{{ dev.failed_checks }}</b></span>
+                      <span style="display:flex;align-items:center;gap:8px;">
+                        <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct}%`, background: dev.uptime_pct >= 99 ? 'var(--lime)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
+                        <b class="mono">{{ dev.uptime_pct }}%</b>
+                      </span>
+                      <span class="mono">{{ dev.avg_bandwidth_mbps != null ? `${dev.avg_bandwidth_mbps} Mbps` : '—' }}</span>
+                      <span class="mono">{{ dev.last_checked }}</span>
+                    </div>
+                    <div v-if="!reportData.devices.length" class="empty-state" style="min-height: 140px;">
+                      <strong>No devices match the selected filters</strong>
+                      <span>Adjust Category or Device filter above.</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Visual Summary Charts -->
+                <section class="dashboard-grid" style="margin-bottom: 16px;">
                   <article class="panel span-4 report-panel">
                     <div class="panel-title"><div><small>NETWORK LATENCY</small><h2>Global Ping Response</h2></div><span>{{ latestLatency }} ms</span></div>
                     <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
@@ -1960,6 +2367,31 @@ onBeforeUnmount(() => {
                     </div>
                   </article>
                 </section>
+
+                <!-- Historical Check & Incident Data Log -->
+                <article class="panel span-12">
+                  <div class="panel-title">
+                    <div><small>HISTORICAL AUDIT TRAIL</small><h2>Check &amp; Incident Records</h2></div>
+                    <div class="view-switch-bar">
+                      <button :class="{active: reportLogFilter === 'all'}" @click="reportLogFilter = 'all'">All Checks ({{ reportData.logs.length }})</button>
+                      <button :class="{active: reportLogFilter === 'fail'}" @click="reportLogFilter = 'fail'">Failures Only ({{ reportData.logs.filter(l => l.down).length }})</button>
+                    </div>
+                  </div>
+                  <div class="terminal-log" style="border: 0; max-height: 360px; overflow-y: auto;">
+                    <div class="log-line" v-for="(log, index) in reportDisplayedLogs" :key="index">
+                      <span>{{ log.timestamp }}</span>
+                      <b :class="{down: log.down}">{{ log.down ? 'FAIL' : 'OK' }}</b>
+                      <strong>{{ log.device }}</strong>
+                      <em>PING {{ log.ping || 'N/A' }}</em>
+                      <em>HTTP {{ log.http || 'N/A' }}</em>
+                      <small>{{ log.bandwidth || '—' }}</small>
+                    </div>
+                    <div v-if="!reportDisplayedLogs.length" class="empty-state" style="min-height: 150px;">
+                      <strong>No check records in selected date range</strong>
+                      <span>Try expanding your date range or selecting "All Time".</span>
+                    </div>
+                  </div>
+                </article>
               </div>
             </template>
 
@@ -1987,13 +2419,12 @@ onBeforeUnmount(() => {
               <div class="page-title"><div><h1>Live event stream</h1><p>Raw evidence from every active network check.</p></div><div style="display:flex;gap:10px;"><button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button><button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button></div></div>
               <div class="table-tools" style="display: flex; gap: 12px; align-items: center;">
                 <label style="flex: 1;"><Search :size="16" /><input v-model="logSearch" placeholder="Search logs by IP, device, timestamp, or protocol..." /></label>
-                <label style="min-width: 180px; height: 36px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); padding: 0 10px;">
-                  <Server :size="14" style="color: var(--lime);" />
-                  <select v-model="logSelectedDevice" style="background: transparent; border: none; color: inherit; font-size: 11px; outline: none; cursor: pointer; width: 100%;">
-                    <option value="all">All Devices ({{ devices.length }})</option>
-                    <option v-for="d in devices" :key="d.name" :value="d.name">{{ d.name }}</option>
-                  </select>
-                </label>
+                <CustomSelect
+                  v-model="logSelectedDevice"
+                  compact
+                  min-width="190px"
+                  :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.name }))]"
+                />
                 <div style="display: flex;">
                   <button :class="{active: logStatusFilter === 'all'}" @click="logStatusFilter = 'all'">All Logs</button>
                   <button :class="{active: logStatusFilter === 'success'}" @click="logStatusFilter = 'success'">Success (OK)</button>
@@ -2132,12 +2563,15 @@ onBeforeUnmount(() => {
             <label>Device name<input v-model="deviceForm.name" placeholder="Core gateway" /></label>
             <label>IP or hostname<input v-model="deviceForm.ip" placeholder="10.0.0.1" /></label>
             <label>Category
-              <div style="display:flex;gap:6px;align-items:center;margin-top:6px">
-                <select v-if="!deviceForm.custom_category_active" v-model="deviceForm.category" style="flex:1;height:42px;background:var(--paper);border:1px solid var(--line);color:inherit;padding:0 12px" @change="onCategorySelectChange">
-                  <option v-for="cat in availableCategories" :key="cat" :value="cat">{{ cat }}</option>
-                  <option value="__NEW__">+ Add New Category...</option>
-                </select>
-                <input v-else v-model="deviceForm.category" placeholder="Enter custom category..." style="flex:1;height:42px" />
+              <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+                <CustomSelect
+                  v-if="!deviceForm.custom_category_active"
+                  v-model="deviceForm.category"
+                  min-width="100%"
+                  :options="[...availableCategories.map(c => ({ label: c, value: c })), { label: '+ Add New Category...', value: '__NEW__' }]"
+                  @change="val => val === '__NEW__' && (deviceForm.custom_category_active = true, deviceForm.category = '')"
+                />
+                <input v-else v-model="deviceForm.category" placeholder="Enter custom category..." style="flex:1;height:42px;margin-top:0" />
                 <button v-if="deviceForm.custom_category_active" type="button" class="outline-button" style="min-height:42px;padding:0 10px;font-size:10px" @click="deviceForm.custom_category_active = false">Existing List</button>
               </div>
             </label>
@@ -2178,12 +2612,18 @@ onBeforeUnmount(() => {
               <small style="color:var(--lime);display:block;margin-bottom:12px">SPECIFIC SENSOR CONFIGURATION</small>
               <div class="field-grid">
                 <label v-if="deviceForm.sensors.includes('Database')">Database Engine
-                  <select v-model="deviceForm.db_type" style="width:100%;height:44px;background:transparent;border:1px solid var(--line);color:inherit;padding:0 12px">
-                    <option value="PostgreSQL">PostgreSQL (Default Port: 5432)</option>
-                    <option value="MySQL">MySQL / MariaDB (Default Port: 3306)</option>
-                    <option value="Redis">Redis (Default Port: 6379)</option>
-                    <option value="MongoDB">MongoDB (Default Port: 27017)</option>
-                  </select>
+                  <div style="margin-top:8px">
+                    <CustomSelect
+                      v-model="deviceForm.db_type"
+                      min-width="100%"
+                      :options="[
+                        { label: 'PostgreSQL (Default Port: 5432)', value: 'PostgreSQL' },
+                        { label: 'MySQL / MariaDB (Default Port: 3306)', value: 'MySQL' },
+                        { label: 'Redis (Default Port: 6379)', value: 'Redis' },
+                        { label: 'MongoDB (Default Port: 27017)', value: 'MongoDB' }
+                      ]"
+                    />
+                  </div>
                 </label>
                 <label v-if="deviceForm.sensors.includes('WebSocket')">WebSocket Endpoint URL
                   <input v-model="deviceForm.ws_url" placeholder="wss://stream.example.com/socket" />
@@ -2207,7 +2647,7 @@ onBeforeUnmount(() => {
           <button class="signal-button modal-action" @click="addDevice">{{ isEditingDevice ? 'Save changes' : 'Begin monitoring' }} <ArrowRight :size="15" /></button>
         </section>
       </div>
-      <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<select v-model="userForm.role" @change="applyUserTemplate"><option value="Admin">Admin (Full Access)</option><option value="Operator">Operator (Standard)</option><option value="Read-Only">Read-Only</option></select></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
+      <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<div style="margin-top:8px"><CustomSelect v-model="userForm.role" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" /></div></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
     </template>
   
       <!-- Global Command Palette Modal (Cmd + K) -->
