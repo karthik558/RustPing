@@ -5,7 +5,7 @@ import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
   Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
-  CloudCog, Database, Download, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, LogOut,
+  CloudCog, Database, Download, Eye, EyeOff, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, Lock, LogOut,
   Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
   PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
@@ -263,6 +263,7 @@ const appUsers = ref([])
 localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
+const showLoginPassword = ref(false)
 const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
 const deviceSensorSearch = ref('')
 const deviceSensorCategoryFilter = ref([])
@@ -2436,8 +2437,8 @@ async function refreshData() {
   if (route.value === 'logs' || route.value === 'dashboard') { await loadLogs(); await loadTickets() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
-  if (route.value === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
-  if (route.value === 'devices') { await loadSensorLab(); await loadDeviceTemplates() }
+  if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
+  if (route.value === 'devices') { await loadDeviceGroups(); if (!sensorCatalog.value.length) await loadSensorLab(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
   if (route.value === 'integrations') await loadRemoteProbes()
 }
 
@@ -2645,19 +2646,52 @@ onBeforeUnmount(() => {
         </button>
         <section class="auth-copy">
           <h1>Infrastructure Monitoring</h1>
-          <p>Unified network telemetry, multi-protocol probes, and alert management.</p>
+          <p>Centralized telemetry, multi-protocol probes, and real-time availability control across your network.</p>
+          <div class="auth-specs">
+            <div class="auth-spec-item">
+              <span><Activity :size="16" /></span>
+              <div><strong>Multi-Protocol Polling</strong><small>ICMP, HTTP/HTTPS, TLS, DNS, SNMP &amp; custom TCP/UDP</small></div>
+            </div>
+            <div class="auth-spec-item">
+              <span><Server :size="16" /></span>
+              <div><strong>Group &amp; Channel Tree</strong><small>Hierarchical device monitoring with granular channel graphs</small></div>
+            </div>
+            <div class="auth-spec-item">
+              <span><Database :size="16" /></span>
+              <div><strong>Self-Hosted Persistence</strong><small>Local SQLite telemetry, incident ticketing &amp; SLA reports</small></div>
+            </div>
+          </div>
         </section>
         <section class="login-panel">
-          <div>
-            <h2>Operator Sign In</h2>
-            <p>Enter your credentials to access the monitoring console.</p>
+          <div class="login-card">
+            <div class="login-card-head">
+              <span class="login-lock-badge"><Lock :size="15" /></span>
+              <div>
+                <h2>Operator Sign In</h2>
+                <p>Enter your credentials to access the monitoring console.</p>
+              </div>
+            </div>
+            <form @submit.prevent="login">
+              <label>Username
+                <input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" />
+              </label>
+              <label>Password
+                <div class="password-input-wrap">
+                  <input v-model="loginForm.password" :type="showLoginPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="••••••••" />
+                  <button type="button" class="password-eye-btn" :aria-label="showLoginPassword ? 'Hide password' : 'Show password'" @click="showLoginPassword = !showLoginPassword">
+                    <EyeOff v-if="showLoginPassword" :size="16" />
+                    <Eye v-else :size="16" />
+                  </button>
+                </div>
+              </label>
+              <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
+              <button class="signal-button" type="submit">Sign in <ArrowRight :size="16" /></button>
+            </form>
+            <div class="login-card-foot">
+              <span>RustPing Enterprise Console</span>
+              <span class="mono">v2.0</span>
+            </div>
           </div>
-          <form @submit.prevent="login">
-            <label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label>
-            <label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label>
-            <p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p>
-            <button class="signal-button" type="submit">Sign in <ArrowRight :size="16" /></button>
-          </form>
         </section>
       </main>
     </template>
@@ -4094,6 +4128,12 @@ onBeforeUnmount(() => {
                   <button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button>
                 </div>
               </div>
+              <section class="metric-grid" style="margin-bottom:16px">
+                <article><div><small>TOTAL LOGGED EVENTS</small><strong>{{ logs.length }}</strong></div><span><TerminalSquare :size="18" /></span><p>Matching current filter: <b>{{ advancedFilteredLogs.length }}</b></p></article>
+                <article><div><small>HEALTHY CHECKS</small><strong>{{ logs.filter(l => !l.down).length }}</strong></div><span><Check :size="18" /></span><p>Probes passed cleanly</p></article>
+                <article><div><small>FAILED CHECKS</small><strong>{{ logs.filter(l => l.down).length }}</strong></div><span class="warn"><Bell :size="18" /></span><p>Incidents or host timeouts</p></article>
+                <article><div><small>OPEN TICKETS</small><strong>{{ openTicketsCount }}</strong></div><span><ShieldCheck :size="18" /></span><p>Automated incident queue</p></article>
+              </section>
               <template v-if="logsTab === 'tickets'">
                 <section class="data-table">
                   <div class="table-row table-head"><span>Incident</span><span>Device / IP</span><span>Severity</span><span>Status</span><span>Assignee</span><span style="text-align:right">Actions</span></div>
