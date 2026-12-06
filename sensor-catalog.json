@@ -1,0 +1,6852 @@
+{
+  "source": "https://manuals.paessler.com/list_of_available_sensor_types.htm",
+  "retrieved_utc": "2026-12-06T10:06:26.447797+00:00",
+  "count": 364,
+  "sensors": [
+    {
+      "id": "active_directory_replication_errors",
+      "name": "Active Directory Replication Errors",
+      "categories": [
+        "Backup and replication monitoring",
+        "EXE",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/active_directory_replication_errors_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ado_sql_v2",
+      "name": "ADO SQL v2",
+      "categories": [
+        "Database server",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/ado_sql_v2_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "application_server_health_autonomous",
+      "name": "Application Server Health (Autonomous)",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/application_server_health_autonomous_sensor.htm",
+      "versions": [
+        "21.x.73"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_alarm_v2",
+      "name": "AWS Alarm v2",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_alarm_v2_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_cost",
+      "name": "AWS Cost",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_cost_sensor.htm",
+      "versions": [
+        "20.1.56"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_ebs_v2",
+      "name": "AWS EBS v2",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_ebs_v2_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_ec2_v2",
+      "name": "AWS EC2 v2",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_ec2_v2_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_elb_v2",
+      "name": "AWS ELB v2",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_elb_v2_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "aws_rds_v2",
+      "name": "AWS RDS v2",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/aws_rds_v2_sensor.htm",
+      "versions": [
+        "22.x.77"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "beckhoff_ipc_system_health",
+      "name": "Beckhoff IPC System Health",
+      "categories": [
+        "Popular / Overview",
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/beckhoff_ipc_system_health_sensor.htm",
+      "versions": [
+        "21.3.71",
+        "21.x.71"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "business_process",
+      "name": "Business Process",
+      "categories": [
+        "Custom"
+      ],
+      "documentation": "https://manuals.paessler.com/business_process_sensor.htm",
+      "versions": [
+        "15.x.20"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cisco_ip_sla",
+      "name": "Cisco IP SLA",
+      "categories": [
+        "SNMP",
+        "VoIP and QoS"
+      ],
+      "documentation": "https://manuals.paessler.com/cisco_ip_sla_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cisco_meraki_license",
+      "name": "Cisco Meraki License",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/cisco_meraki_license_sensor.htm",
+      "versions": [
+        "22.1.75"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cisco_meraki_network_health",
+      "name": "Cisco Meraki Network Health",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/cisco_meraki_network_health_sensor.htm",
+      "versions": [
+        "22.1.75"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cisco_wlc_access_point_overview",
+      "name": "Cisco WLC Access Point Overview",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/cisco_wlc_access_point_overview_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "citrix_xenserver_host",
+      "name": "Citrix XenServer Host",
+      "categories": [
+        "EXE",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/citrix_xenserver_host_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "citrix_xenserver_virtual_machine",
+      "name": "Citrix XenServer Virtual Machine",
+      "categories": [
+        "EXE",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/citrix_xenserver_virtual_machine_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cloud_http_v2",
+      "name": "Cloud HTTP v2",
+      "categories": [
+        "Popular / Overview",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/cloud_http_v2_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cloud_ping_v2",
+      "name": "Cloud Ping v2",
+      "categories": [
+        "Popular / Overview"
+      ],
+      "documentation": "https://manuals.paessler.com/cloud_ping_v2_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "cluster_health",
+      "name": "Cluster Health",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/cluster_probe_health_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "core_health",
+      "name": "Core Health",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/core_health_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "core_health_autonomous",
+      "name": "Core Health (Autonomous)",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/core_health_autonomous_sensor.htm",
+      "versions": [
+        "21.2.67"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_enclosure_health_v2",
+      "name": "Dell EMC Unity Enclosure Health v2",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_enclosure_health_v2_sensor.htm",
+      "versions": [
+        "20.4.64"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_file_system_v2",
+      "name": "Dell EMC Unity File System v2",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_file_system_v2_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_storage_capacity_v2",
+      "name": "Dell EMC Unity Storage Capacity v2",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_capacity_v2_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_storage_lun_v2",
+      "name": "Dell EMC Unity Storage LUN v2",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_lun_v2_sensor.htm",
+      "versions": [
+        "20.3.61"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_storage_pool_v2",
+      "name": "Dell EMC Unity Storage Pool v2",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_pool_v2_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_emc_unity_vmware_datastore_v2",
+      "name": "Dell EMC Unity VMware Datastore v2",
+      "categories": [
+        "Storage and file server",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_emc_unity_vmware_datastore_v2_sensor.htm",
+      "versions": [
+        "20.4.63"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_powervault_mdi_logical_disk",
+      "name": "Dell PowerVault MDi Logical Disk",
+      "categories": [
+        "EXE",
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_powervault_mdi_logical_disk_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dell_powervault_mdi_physical_disk",
+      "name": "Dell PowerVault MDi Physical Disk",
+      "categories": [
+        "EXE",
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/dell_powervault_mdi_physical_disk_sensor.htm",
+      "versions": [
+        "14.x.13"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dhcp",
+      "name": "DHCP",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/dhcp_sensor.htm",
+      "versions": [
+        "8.2.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dicom_bandwidth",
+      "name": "DICOM Bandwidth",
+      "categories": [
+        "eHealth",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/dicom_bandwidth_sensor.htm",
+      "versions": [
+        "18.1.38"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dicom_c_echo",
+      "name": "DICOM C-ECHO",
+      "categories": [
+        "eHealth",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/dicom_c-echo_sensor.htm",
+      "versions": [
+        "18.1.38"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dicom_query_retrieve",
+      "name": "DICOM Query/Retrieve",
+      "categories": [
+        "eHealth",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/dicom_query_retrieve_sensor.htm",
+      "versions": [
+        "18.1.38"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "dns_v2",
+      "name": "DNS v2",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/dns_v2_sensor.htm",
+      "versions": [
+        "20.2.59"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "docker_container_status",
+      "name": "Docker Container Status",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/docker_container_status_sensor.htm",
+      "versions": [
+        "16.x.22"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "event_log_windows_api",
+      "name": "Event Log (Windows API)",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/event_log_windows_api_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_backup_powershell",
+      "name": "Exchange Backup (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_backup_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_database_powershell",
+      "name": "Exchange Database (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_database_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_database_dag_powershell",
+      "name": "Exchange Database DAG (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_database_dag_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_mail_queue_powershell",
+      "name": "Exchange Mail Queue (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_mail_queue_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_mailbox_powershell",
+      "name": "Exchange Mailbox (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_mailbox_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exchange_public_folder_powershell",
+      "name": "Exchange Public Folder (PowerShell)",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/exchange_public_folder_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exe_script",
+      "name": "EXE/Script",
+      "categories": [
+        "Custom",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/exe_script_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "exe_script_advanced",
+      "name": "EXE/Script Advanced",
+      "categories": [
+        "Custom",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/exe_script_advanced_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "file",
+      "name": "File",
+      "categories": [
+        "Backup and replication monitoring",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/file_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "file_content",
+      "name": "File Content",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/file_content_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "folder",
+      "name": "Folder",
+      "categories": [
+        "Backup and replication monitoring",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/folder_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "fortigate_system_statistics",
+      "name": "FortiGate System Statistics",
+      "categories": [
+        "Hardware parameter"
+      ],
+      "documentation": "https://manuals.paessler.com/fortigate_system_statistics_sensor.htm",
+      "versions": [
+        "22.x.79"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "fortigate_vpn_overview",
+      "name": "FortiGate VPN Overview",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/fortigate_vpn_overview_sensor.htm",
+      "versions": [
+        "22.1.74"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ftp",
+      "name": "FTP",
+      "categories": [
+        "EXE",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/ftp_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ftp_server_file_count",
+      "name": "FTP Server File Count",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/ftp_server_file_count_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ftp_server_file_count_v2",
+      "name": "FTP Server File Count v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/ftp_server_file_count_v2_sensor.htm",
+      "versions": [
+        "26.3.124"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ftp_v2",
+      "name": "FTP v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/ftp_v2_sensor.htm",
+      "versions": [
+        "26.3.125"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hl7",
+      "name": "HL7",
+      "categories": [
+        "eHealth",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/hl7_sensor.htm",
+      "versions": [
+        "18.1.38"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hpe_3par_common_provisioning_group",
+      "name": "HPE 3PAR Common Provisioning Group",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/hpe_3par_common_provisioning_group_sensor.htm",
+      "versions": [
+        "21.x.70"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hpe_3par_drive_enclosure",
+      "name": "HPE 3PAR Drive Enclosure",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/hpe_3par_drive_enclosure_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hpe_3par_virtual_volume",
+      "name": "HPE 3PAR Virtual Volume",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/hpe_3par_virtual_volume_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http",
+      "name": "HTTP",
+      "categories": [
+        "Popular / Overview",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_advanced",
+      "name": "HTTP Advanced",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_advanced_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_apache_modstatus_perfstats",
+      "name": "HTTP Apache ModStatus PerfStats",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_apache_modstatus_perfstats_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_apache_modstatus_totals",
+      "name": "HTTP Apache ModStatus Totals",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_apache_modstatus_totals_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_content",
+      "name": "HTTP Content",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_content_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_data_advanced",
+      "name": "HTTP Data Advanced",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_data_advanced_sensor.htm",
+      "versions": [
+        "15.x.16"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_iot_push_data_advanced",
+      "name": "HTTP IoT Push Data Advanced",
+      "categories": [
+        "IoT and IIoT",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_iot_push_data_advanced_sensor.htm",
+      "versions": [
+        "18.3.43"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_push_count",
+      "name": "HTTP Push Count",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_push_count_sensor.htm",
+      "versions": [
+        "13.4.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_push_data",
+      "name": "HTTP Push Data",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_push_data_sensor.htm",
+      "versions": [
+        "14.1.9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_push_data_advanced",
+      "name": "HTTP Push Data Advanced",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_push_data_advanced_sensor.htm",
+      "versions": [
+        "14.1.10"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_transaction",
+      "name": "HTTP Transaction",
+      "categories": [
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_transaction_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_v2",
+      "name": "HTTP v2",
+      "categories": [
+        "Popular / Overview",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_v2_sensor.htm",
+      "versions": [
+        "22.4.81"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_webpage",
+      "name": "HTTP Webpage",
+      "categories": [
+        "New sensors",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_webpage_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "http_xml_rest_value",
+      "name": "HTTP XML/REST Value",
+      "categories": [
+        "EXE",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/http_xmlrest_value_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hyper_v_cluster_shared_volume_disk_free",
+      "name": "Hyper-V Cluster Shared Volume Disk Free",
+      "categories": [
+        "EXE",
+        "Storage and file server",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/hyper_v_cluster_shared_volume_disk_free_sensor.htm",
+      "versions": [
+        "12.3.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hyper_v_host_server",
+      "name": "Hyper-V Host Server",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/hyper_v_host_server_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hyper_v_virtual_machine",
+      "name": "Hyper-V Virtual Machine",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/hyper_v_virtual_machine_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hyper_v_virtual_network_adapter",
+      "name": "Hyper-V Virtual Network Adapter",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/hyper_v_virtual_network_adapter_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "hyper_v_virtual_storage_device",
+      "name": "Hyper-V Virtual Storage Device",
+      "categories": [
+        "Storage and file server",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/hyper_v_virtual_storage_device.htm",
+      "versions": [
+        "12.4.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "imap",
+      "name": "IMAP",
+      "categories": [
+        "Backup and replication monitoring",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/imap_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ip_on_dns_blacklist",
+      "name": "IP on DNS Blacklist",
+      "categories": [
+        "EXE",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/ip_on_dns_blacklist_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ip_reputation_score",
+      "name": "IP Reputation Score",
+      "categories": [
+        "Mail server",
+        "New sensors",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ip_reputation_score_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ipfix",
+      "name": "IPFIX",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/ipfix_sensor.htm",
+      "versions": [
+        "13.x.7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ipfix_custom",
+      "name": "IPFIX (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/ipfix_custom_sensor.htm",
+      "versions": [
+        "13.x.7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ipmi_system_health",
+      "name": "IPMI System Health",
+      "categories": [
+        "EXE",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ipmi_system_health_sensor.htm",
+      "versions": [
+        "14.x.11"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "jflow_v5",
+      "name": "jFlow v5",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/jflow_v5_sensor.htm",
+      "versions": [
+        "8.2.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "jflow_v5_custom",
+      "name": "jFlow v5 (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/jflow_v5_custom_sensor.htm",
+      "versions": [
+        "8.2.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ldap",
+      "name": "LDAP",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ldap_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "local_folder",
+      "name": "Local Folder",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/local_folder_sensor.htm",
+      "versions": [
+        "21.3.70"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_365_mailbox",
+      "name": "Microsoft 365 Mailbox",
+      "categories": [
+        "Cloud service",
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_365_mailbox_sensor.htm",
+      "versions": [
+        "22.3.79"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_365_service_status",
+      "name": "Microsoft 365 Service Status",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_365_service_status_sensor.htm",
+      "versions": [
+        "20.3.61"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_365_service_status_advanced",
+      "name": "Microsoft 365 Service Status Advanced",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_365_service_status_advanced_sensor.htm",
+      "versions": [
+        "20.3.61"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_azure_sql_database",
+      "name": "Microsoft Azure SQL Database",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_azure_sql_database_sensor.htm",
+      "versions": [
+        "21.x.70"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_azure_storage_account",
+      "name": "Microsoft Azure Storage Account",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_azure_storage_account_sensor.htm",
+      "versions": [
+        "21.x.70"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_azure_subscription_cost",
+      "name": "Microsoft Azure Subscription Cost",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_azure_subscription_cost_sensor.htm",
+      "versions": [
+        "20.4.64"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_azure_virtual_machine",
+      "name": "Microsoft Azure Virtual Machine",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_azure_virtual_machine_sensor.htm",
+      "versions": [
+        "20.4.63"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "microsoft_sql_v2",
+      "name": "Microsoft SQL v2",
+      "categories": [
+        "Database server",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_sql_v2_sensor.htm",
+      "versions": [
+        "14.x.12"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "modbus_rtu_custom",
+      "name": "Modbus RTU Custom",
+      "categories": [
+        "Custom",
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/modbus_rtu_custom_sensor.htm",
+      "versions": [
+        "21.x.71"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "modbus_tcp_custom",
+      "name": "Modbus TCP Custom",
+      "categories": [
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/modbus_tcp_custom_sensor.htm",
+      "versions": [
+        "20.4.63"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "mqtt_round_trip",
+      "name": "MQTT Round Trip",
+      "categories": [
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/mqtt_round_trip_sensor.htm",
+      "versions": [
+        "20.2.59"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "mqtt_statistics",
+      "name": "MQTT Statistics",
+      "categories": [
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/mqtt_statistics_sensor.htm",
+      "versions": [
+        "20.2.59"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "mqtt_subscribe_custom",
+      "name": "MQTT Subscribe Custom",
+      "categories": [
+        "IoT and IIoT"
+      ],
+      "documentation": "https://manuals.paessler.com/mqtt_subscribe_custom_sensor.htm",
+      "versions": [
+        "20.3.61"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "multi_platform_probe_health",
+      "name": "Multi-Platform Probe Health",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/multi_platform_probe_health_sensor.htm",
+      "versions": [
+        "24.1.92"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "mysql_v2",
+      "name": "MySQL v2",
+      "categories": [
+        "Database server"
+      ],
+      "documentation": "https://manuals.paessler.com/mysql_v2_sensor.htm",
+      "versions": [
+        "14.x.12"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "nats_server_overview",
+      "name": "NATS Server Overview",
+      "categories": [
+        "PRTG internal",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/nats_server_overview_sensor.htm",
+      "versions": [
+        "25.2.107"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_aggregate",
+      "name": "NetApp Aggregate",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_aggregate_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_aggregate_v2",
+      "name": "NetApp Aggregate v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_aggregate_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_i_o",
+      "name": "NetApp I/O",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_i_o_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_i_o_v2",
+      "name": "NetApp I/O v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_io_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_lif",
+      "name": "NetApp LIF",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_lif_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_lif_v2",
+      "name": "NetApp LIF v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_lif_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_lun",
+      "name": "NetApp LUN",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_lun_sensor.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_lun_v2",
+      "name": "NetApp LUN v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_lun_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_nic",
+      "name": "NetApp NIC",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_nic_sensor.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_nic_v2",
+      "name": "NetApp NIC v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_nic_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_physical_disk",
+      "name": "NetApp Physical Disk",
+      "categories": [
+        "EXE",
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_physical_disk_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_physical_disk_v2",
+      "name": "NetApp Physical Disk v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_physical_disk_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_snapmirror",
+      "name": "NetApp SnapMirror",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_snapmirror_sensor.htm",
+      "versions": [
+        "17.4.35"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_snapmirror_v2",
+      "name": "NetApp SnapMirror v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_snapmirror_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_system_health",
+      "name": "NetApp System Health",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_system_health_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_system_health_v2",
+      "name": "NetApp System Health v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_system_health_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_volume",
+      "name": "NetApp Volume",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_volume_sensor_v1.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netapp_volume_v2",
+      "name": "NetApp Volume v2",
+      "categories": [
+        "Hardware parameter",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/netapp_volume_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netflow_v5",
+      "name": "NetFlow v5",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/netflow_v5_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netflow_v5_custom",
+      "name": "NetFlow v5 (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/netflow_v5_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netflow_v9",
+      "name": "NetFlow v9",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/netflow_v9_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "netflow_v9_custom",
+      "name": "NetFlow v9 (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/netflow_v9_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "network_share",
+      "name": "Network Share",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/network_share_sensor.htm",
+      "versions": [
+        "21.4.73"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "opc_ua_certificate",
+      "name": "OPC UA Certificate",
+      "categories": [
+        "IoT and IIoT",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/opc_ua_certificate_sensor.htm",
+      "versions": [
+        "21.1.66"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "opc_ua_custom",
+      "name": "OPC UA Custom",
+      "categories": [
+        "IoT and IIoT",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/opc_ua_custom_sensor.htm",
+      "versions": [
+        "21.1.66"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "opc_ua_server_status",
+      "name": "OPC UA Server Status",
+      "categories": [
+        "IoT and IIoT",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/opc_ua_server_status_sensor.htm",
+      "versions": [
+        "20.4.63"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "oracle_sql_v2",
+      "name": "Oracle SQL v2",
+      "categories": [
+        "Database server",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/oracle_sql_v2_sensor.htm",
+      "versions": [
+        "14.x.13"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "oracle_tablespace",
+      "name": "Oracle Tablespace",
+      "categories": [
+        "Database server",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/oracle_tablespace_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "packet_sniffer",
+      "name": "Packet Sniffer",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/packet_sniffer_header_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "packet_sniffer_custom",
+      "name": "Packet Sniffer (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/packet_sniffer_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "perfcounter_custom",
+      "name": "PerfCounter Custom",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/perfcounter_custom_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "perfcounter_iis_application_pool",
+      "name": "PerfCounter IIS Application Pool",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/perfcounter_iis_application_pool_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ping",
+      "name": "Ping",
+      "categories": [
+        "Popular / Overview",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ping_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ping_jitter",
+      "name": "Ping Jitter",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ping_jitter_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ping_jitter_v2",
+      "name": "Ping Jitter v2",
+      "categories": [
+        "New sensors",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ping_jitter_v2_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ping_v2",
+      "name": "Ping v2",
+      "categories": [
+        "Popular / Overview",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/ping_v2_sensor.htm",
+      "versions": [
+        "22.4.81"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "pop3",
+      "name": "POP3",
+      "categories": [
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/pop3_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "port",
+      "name": "Port",
+      "categories": [
+        "Popular / Overview",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/port_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "port_range",
+      "name": "Port Range",
+      "categories": [
+        "Popular / Overview",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/port_range_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "port_v2",
+      "name": "Port v2",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/port_v2_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "postgresql",
+      "name": "PostgreSQL",
+      "categories": [
+        "Database server"
+      ],
+      "documentation": "https://manuals.paessler.com/postgresql_sensor.htm",
+      "versions": [
+        "14.x.12"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "probe_health",
+      "name": "Probe Health",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/probe_health_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "proxmox_ve_cluster_health",
+      "name": "Proxmox VE Cluster Health",
+      "categories": [
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/proxmox_ve_cluster_health_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "proxmox_ve_container_status",
+      "name": "Proxmox VE Container Status",
+      "categories": [
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/proxmox_ve_container_status_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "proxmox_ve_node_performance",
+      "name": "Proxmox VE Node Performance",
+      "categories": [
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/proxmox_ve_node_performance_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "proxmox_ve_virtual_machine_status",
+      "name": "Proxmox VE Virtual Machine Status",
+      "categories": [
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/proxmox_ve_virtual_machine_status_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "prtg_data_hub_process",
+      "name": "PRTG Data Hub Process",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/prtg_data_hub_process_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "prtg_data_hub_rule",
+      "name": "PRTG Data Hub Rule",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/prtg_data_hub_rule_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "prtg_data_hub_traffic",
+      "name": "PRTG Data Hub Traffic",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/prtg_data_hub_traffic_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "qos_quality_of_service_one_way",
+      "name": "QoS (Quality of Service) One Way",
+      "categories": [
+        "VoIP and QoS"
+      ],
+      "documentation": "https://manuals.paessler.com/qos_quality_of_service_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "qos_quality_of_service_round_trip",
+      "name": "QoS (Quality of Service) Round Trip",
+      "categories": [
+        "VoIP and QoS"
+      ],
+      "documentation": "https://manuals.paessler.com/qos_quality_of_service_round_trip_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "radius_v2",
+      "name": "RADIUS v2",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/radius_v2_sensor.htm",
+      "versions": [
+        "14.x.13"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "rdp_remote_desktop",
+      "name": "RDP (Remote Desktop)",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/rdp_remote_desktop_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "rdp_client_side_check",
+      "name": "RDP Client-Side Check",
+      "categories": [
+        "New sensors",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/rdp_client_side_check_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "redfish_fan_status",
+      "name": "Redfish Fan Status",
+      "categories": [
+        "Hardware parameter",
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/redfish_fan_status_sensor.htm",
+      "versions": [
+        "26.3.124"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "redfish_power_supply",
+      "name": "Redfish Power Supply",
+      "categories": [
+        "Hardware parameter"
+      ],
+      "documentation": "https://manuals.paessler.com/redfish_power_supply_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "redfish_system_health",
+      "name": "Redfish System Health",
+      "categories": [
+        "Hardware parameter"
+      ],
+      "documentation": "https://manuals.paessler.com/redfish_system_health_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "redfish_temperature",
+      "name": "Redfish Temperature",
+      "categories": [
+        "Hardware parameter",
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/redfish_temperature_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "redfish_virtual_disk",
+      "name": "Redfish Virtual Disk",
+      "categories": [
+        "Hardware parameter"
+      ],
+      "documentation": "https://manuals.paessler.com/redfish_virtual_disk_sensor.htm",
+      "versions": [
+        "21.3.71"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "rest_custom",
+      "name": "REST Custom",
+      "categories": [
+        "Custom",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/rest_custom_sensor.htm",
+      "versions": [
+        "17.3.33"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "rest_custom_v2",
+      "name": "REST Custom v2",
+      "categories": [
+        "Custom",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/rest_custom_v2_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "rest_json_data",
+      "name": "REST JSON Data",
+      "categories": [
+        "Custom",
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/rest_json_data_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "script_v2",
+      "name": "Script v2",
+      "categories": [
+        "Custom",
+        "EXE"
+      ],
+      "documentation": "https://manuals.paessler.com/script_v2_sensor.htm",
+      "versions": [
+        "24.2.97"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "sensor_factory",
+      "name": "Sensor Factory",
+      "categories": [
+        "Custom"
+      ],
+      "documentation": "https://manuals.paessler.com/sensor_factory_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "sflow",
+      "name": "sFlow",
+      "categories": [
+        "Bandwidth monitoring",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/sflow_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "sflow_custom",
+      "name": "sFlow (Custom)",
+      "categories": [
+        "Bandwidth monitoring",
+        "Custom",
+        "Flow monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/sflow_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "share_disk_free",
+      "name": "Share Disk Free",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/share_disk_free_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_1200_1500_alarm_status",
+      "name": "SIMATIC S7-1200/1500 Alarm Status",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_alarm_status_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_1200_1500_cpu_status",
+      "name": "SIMATIC S7-1200/1500 CPU Status",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_cpu_status_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_1200_1500_hardware_status",
+      "name": "SIMATIC S7-1200/1500 Hardware Status",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_hardware_status_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_300_400_cpu_restart_overview",
+      "name": "SIMATIC S7-300/400 CPU Restart Overview",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_cpu_restart_overview_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_300_400_cpu_status",
+      "name": "SIMATIC S7-300/400 CPU Status",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_cpu_status_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_300_400_custom_process_data",
+      "name": "SIMATIC S7-300/400 Custom Process Data",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_custom_process_data_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "simatic_s7_300_400_led_status",
+      "name": "SIMATIC S7-300/400 LED Status",
+      "categories": [
+        "Beta sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_led_status_sensor.htm",
+      "versions": [
+        "N/A"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "sip_options_ping",
+      "name": "SIP Options Ping",
+      "categories": [
+        "VoIP and QoS"
+      ],
+      "documentation": "https://manuals.paessler.com/sip_options_ping_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "smtp",
+      "name": "SMTP",
+      "categories": [
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/smtp_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "smtp_imap_round_trip",
+      "name": "SMTP&IMAP Round Trip",
+      "categories": [
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/smtp_imap_round_trip_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "smtp_pop3_round_trip",
+      "name": "SMTP&POP3 Round Trip",
+      "categories": [
+        "Mail server"
+      ],
+      "documentation": "https://manuals.paessler.com/smtp_pop3_round_trip_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_apc_hardware",
+      "name": "SNMP APC Hardware",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_apc_hardware_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_buffalo_ts_system_health",
+      "name": "SNMP Buffalo TS System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_buffalo_ts_system_health_sensor.htm",
+      "versions": [
+        "17.1.29"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_adsl",
+      "name": "SNMP Cisco ADSL",
+      "categories": [
+        "Bandwidth monitoring",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_adsl_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_asa_vpn_connections",
+      "name": "SNMP Cisco ASA VPN Connections",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_connections_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_asa_vpn_traffic",
+      "name": "SNMP Cisco ASA VPN Traffic",
+      "categories": [
+        "Bandwidth monitoring",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_traffic_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_asa_vpn_users",
+      "name": "SNMP Cisco ASA VPN Users",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_users_sensor.htm",
+      "versions": [
+        "12.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_cbqos",
+      "name": "SNMP Cisco CBQoS",
+      "categories": [
+        "SNMP",
+        "VoIP and QoS"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_cbqos_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_system_health",
+      "name": "SNMP Cisco System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_system_health_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_ucs_blade",
+      "name": "SNMP Cisco UCS Blade",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_blade_sensor.htm",
+      "versions": [
+        "15.x.14"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_ucs_chassis",
+      "name": "SNMP Cisco UCS Chassis",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_chassis_sensor.htm",
+      "versions": [
+        "14.x.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_ucs_physical_disk",
+      "name": "SNMP Cisco UCS Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_physical_disk_sensor.htm",
+      "versions": [
+        "14.2.10"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cisco_ucs_system_health",
+      "name": "SNMP Cisco UCS System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_system_health_sensor.htm",
+      "versions": [
+        "14.1.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cpu_load",
+      "name": "SNMP CPU Load",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cpu_load_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_cpu_usage",
+      "name": "SNMP CPU Usage",
+      "categories": [
+        "Hardware parameter",
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_cpu_usage_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom",
+      "name": "SNMP Custom",
+      "categories": [
+        "Custom",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_advanced",
+      "name": "SNMP Custom Advanced",
+      "categories": [
+        "Custom",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_advanced_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_string",
+      "name": "SNMP Custom String",
+      "categories": [
+        "Custom",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_string_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_string_lookup",
+      "name": "SNMP Custom String Lookup",
+      "categories": [
+        "Custom",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_lookup_sensor.htm",
+      "versions": [
+        "14.x.14"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_string_v2",
+      "name": "SNMP Custom String v2",
+      "categories": [
+        "Custom",
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_string_v2_sensor.htm",
+      "versions": [
+        "26.2.120"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_table",
+      "name": "SNMP Custom Table",
+      "categories": [
+        "Custom",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_table_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_custom_v2",
+      "name": "SNMP Custom v2",
+      "categories": [
+        "Custom",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_custom_v2_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_equallogic_logical_disk",
+      "name": "SNMP Dell EqualLogic Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_logical_disk_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_equallogic_member_health",
+      "name": "SNMP Dell EqualLogic Member Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_member_health_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_equallogic_physical_disk",
+      "name": "SNMP Dell EqualLogic Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_physical_disk_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_hardware",
+      "name": "SNMP Dell Hardware",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_hardware_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_poweredge_physical_disk",
+      "name": "SNMP Dell PowerEdge Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_poweredge_physical_disk_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_dell_poweredge_system_health",
+      "name": "SNMP Dell PowerEdge System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_dell_poweredge_system_health_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_disk_free",
+      "name": "SNMP Disk Free",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_disk_free_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_disk_free_v2",
+      "name": "SNMP Disk Free v2",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_disk_free_v2_sensor.htm",
+      "versions": [
+        "24.3.101"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_fujitsu_system_health_v2",
+      "name": "SNMP Fujitsu System Health v2",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_fujitsu_system_health_v2_sensor.htm",
+      "versions": [
+        "19.x.53"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hardware_status",
+      "name": "SNMP Hardware Status",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hardware_status_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hp_laserjet_hardware",
+      "name": "SNMP HP LaserJet Hardware",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_laserjet_hardware_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_bladesystem_blade",
+      "name": "SNMP HPE BladeSystem Blade",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_bladesystem_server_blade_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_bladesystem_enclosure_health",
+      "name": "SNMP HPE BladeSystem Enclosure Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_bladesystem_system_health_sensor.htm",
+      "versions": [
+        "15.x.18"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_proliant_logical_disk",
+      "name": "SNMP HPE ProLiant Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_logical_disk_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_proliant_memory_controller",
+      "name": "SNMP HPE ProLiant Memory Controller",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_memory_controller_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_proliant_network_interface",
+      "name": "SNMP HPE ProLiant Network Interface",
+      "categories": [
+        "Bandwidth monitoring",
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_network_interface_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_proliant_physical_disk",
+      "name": "SNMP HPE ProLiant Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_physical_disk_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_hpe_proliant_system_health",
+      "name": "SNMP HPE ProLiant System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_system_health_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_ibm_system_x_logical_disk",
+      "name": "SNMP IBM System X Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_logical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_ibm_system_x_physical_disk",
+      "name": "SNMP IBM System X Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_physical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_ibm_system_x_physical_memory",
+      "name": "SNMP IBM System X Physical Memory",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_physical_memory_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_ibm_system_x_system_health",
+      "name": "SNMP IBM System X System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_system_health_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_interseptor_pro_environment",
+      "name": "SNMP interSeptor Pro Environment",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_interseptor_pro_environment_sensor.htm",
+      "versions": [
+        "14.1.10"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_juniper_ns_system_health",
+      "name": "SNMP Juniper NS System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_juniper_system_health_sensor.htm",
+      "versions": [
+        "15.2.16"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_lenovoemc_physical_disk",
+      "name": "SNMP LenovoEMC Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_lenovoemc_physical_disk_sensor.htm",
+      "versions": [
+        "13.x.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_lenovoemc_system_health",
+      "name": "SNMP LenovoEMC System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_lenovoemc_system_health_sensor.htm",
+      "versions": [
+        "13.x.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_library",
+      "name": "SNMP Library",
+      "categories": [
+        "Bandwidth monitoring",
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_library_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_block_device_i_o",
+      "name": "SNMP Linux Block Device I/O",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_block_device_io_sensor.htm",
+      "versions": [
+        "25.x.109"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_disk_free",
+      "name": "SNMP Linux Disk Free",
+      "categories": [
+        "Linux/Unix/macOS",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_disk_free_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_disk_free_v2",
+      "name": "SNMP Linux Disk Free v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_disk_free_v2_sensor.htm",
+      "versions": [
+        "25.3.111"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_load_average",
+      "name": "SNMP Linux Load Average",
+      "categories": [
+        "Linux/Unix/macOS",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_load_average_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_load_average_v2",
+      "name": "SNMP Linux Load Average v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_load_average_v2_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_meminfo",
+      "name": "SNMP Linux Meminfo",
+      "categories": [
+        "Linux/Unix/macOS",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_meminfo_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_meminfo_v2",
+      "name": "SNMP Linux Meminfo v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_meminfo_v2_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_linux_physical_disk",
+      "name": "SNMP Linux Physical Disk",
+      "categories": [
+        "Linux/Unix/macOS",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_linux_physical_disk_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_memory",
+      "name": "SNMP Memory",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_memory_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_memory_v2",
+      "name": "SNMP Memory v2",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_memory_v2_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_disk_free",
+      "name": "SNMP NetApp Disk Free",
+      "categories": [
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_disk_free_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_enclosure",
+      "name": "SNMP NetApp Enclosure",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_enclosure_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_i_o",
+      "name": "SNMP NetApp I/O",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_io_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_license",
+      "name": "SNMP NetApp License",
+      "categories": [
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_license_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_logical_unit",
+      "name": "SNMP NetApp Logical Unit",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_logical_unit_sensor.htm",
+      "versions": [
+        "13.x.7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_network_interface",
+      "name": "SNMP NetApp Network Interface",
+      "categories": [
+        "Bandwidth monitoring",
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_network_interface_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_netapp_system_health",
+      "name": "SNMP NetApp System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP",
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_netapp_system_health_sensor.htm",
+      "versions": [
+        "12.x.3"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_nutanix_cluster_health",
+      "name": "SNMP Nutanix Cluster Health",
+      "categories": [
+        "SNMP",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_nutanix_cluster_health_sensor.htm",
+      "versions": [
+        "20.1.55"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_nutanix_hypervisor",
+      "name": "SNMP Nutanix Hypervisor",
+      "categories": [
+        "SNMP",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_nutanix_hypervisor_sensor.htm",
+      "versions": [
+        "20.1.55"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_poseidon_environment",
+      "name": "SNMP Poseidon Environment",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_poseidon_environment_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_printer",
+      "name": "SNMP Printer",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_printer_sensor.htm",
+      "versions": [
+        "14.x.11"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_printer_v2",
+      "name": "SNMP Printer v2",
+      "categories": [
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_printer_v2_sensor.htm",
+      "versions": [
+        "26.2.120"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_qnap_logical_disk",
+      "name": "SNMP QNAP Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_qnap_logical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_qnap_physical_disk",
+      "name": "SNMP QNAP Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_qnap_physical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_qnap_system_health",
+      "name": "SNMP QNAP System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_qnap_system_health_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_rittal_cmc_iii_hardware_status",
+      "name": "SNMP Rittal CMC III Hardware Status",
+      "categories": [
+        "Hardware parameter",
+        "IoT and IIoT",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_rittal_cmc_iii_hardware_status_sensor.htm",
+      "versions": [
+        "22.x.76"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_rmon",
+      "name": "SNMP RMON",
+      "categories": [
+        "Bandwidth monitoring",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_rmon_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_rmon_v2",
+      "name": "SNMP RMON v2",
+      "categories": [
+        "Bandwidth monitoring",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_rmon_v2_sensor.htm",
+      "versions": [
+        "26.2.119"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_sonicwall_system_health",
+      "name": "SNMP SonicWall System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_sonicwall_system_health_sensor.htm",
+      "versions": [
+        "13.x.5"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_sonicwall_vpn_traffic",
+      "name": "SNMP SonicWall VPN Traffic",
+      "categories": [
+        "Bandwidth monitoring",
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_sonicwall_vpn_traffic_sensor.htm",
+      "versions": [
+        "13.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_synology_logical_disk",
+      "name": "SNMP Synology Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_synology_logical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_synology_physical_disk",
+      "name": "SNMP Synology Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_synology_physical_disk_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_synology_system_health",
+      "name": "SNMP Synology System Health",
+      "categories": [
+        "Hardware parameter",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_synology_system_health_sensor.htm",
+      "versions": [
+        "13.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_system_uptime",
+      "name": "SNMP System Uptime",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_uptime_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_traffic",
+      "name": "SNMP Traffic",
+      "categories": [
+        "Popular / Overview",
+        "Bandwidth monitoring",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_traffic_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_traffic_v2",
+      "name": "SNMP Traffic v2",
+      "categories": [
+        "Popular / Overview",
+        "Bandwidth monitoring",
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_traffic_v2_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_trap_receiver",
+      "name": "SNMP Trap Receiver",
+      "categories": [
+        "SNMP",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_trap_receiver_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_ups_status",
+      "name": "SNMP UPS Status",
+      "categories": [
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_ups_status_sensor.htm",
+      "versions": [
+        "25.2.107"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_uptime_v2",
+      "name": "SNMP Uptime v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_uptime_v2_sensor.htm",
+      "versions": [
+        "23.2.84"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_windows_service",
+      "name": "SNMP Windows Service",
+      "categories": [
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_windows_service_sensor.htm",
+      "versions": [
+        "13.x.8"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "snmp_windows_service_v2",
+      "name": "SNMP Windows Service v2",
+      "categories": [
+        "New sensors",
+        "SNMP"
+      ],
+      "documentation": "https://manuals.paessler.com/snmp_windows_service_v2_sensor.htm",
+      "versions": [
+        "26.1.117"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "sntp",
+      "name": "SNTP",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/sntp_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "sntp_v2",
+      "name": "SNTP v2",
+      "categories": [
+        "Linux/Unix/macOS",
+        "New sensors",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/sntp_v2_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "soffico_orchestra_channel_health",
+      "name": "Soffico Orchestra Channel Health",
+      "categories": [
+        "eHealth"
+      ],
+      "documentation": "https://manuals.paessler.com/soffico_orchestra_channel_health_sensor.htm",
+      "versions": [
+        "20.4.63"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "soffico_orchestra_scenario",
+      "name": "Soffico Orchestra Scenario",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/soffico_orchestra_scenario_sensor.htm",
+      "versions": [
+        "23.3.88"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_disk_free_v2",
+      "name": "SSH Disk Free v2",
+      "categories": [
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_disk_free_v2_sensor.htm",
+      "versions": [
+        "25.2.108"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_inodes_free_v2",
+      "name": "SSH INodes Free v2",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_inodes_free_v2_sensor.htm",
+      "versions": [
+        "25.1.104"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_load_average_v2",
+      "name": "SSH Load Average v2",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_load_average_v2_sensor.htm",
+      "versions": [
+        "25.2.107"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_meminfo_v2",
+      "name": "SSH Meminfo v2",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_meminfo_v2_sensor.htm",
+      "versions": [
+        "25.2.107"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_remote_ping_v2",
+      "name": "SSH Remote Ping v2",
+      "categories": [
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_remote_ping_v2_sensor.htm",
+      "versions": [
+        "25.2.107"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_san_enclosure",
+      "name": "SSH SAN Enclosure",
+      "categories": [
+        "Hardware parameter",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_san_enclosure_sensor.htm",
+      "versions": [
+        "14.x.12"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_san_logical_disk",
+      "name": "SSH SAN Logical Disk",
+      "categories": [
+        "Hardware parameter",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_san_logical_disk_sensor.htm",
+      "versions": [
+        "14.1.9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_san_physical_disk",
+      "name": "SSH SAN Physical Disk",
+      "categories": [
+        "Hardware parameter",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_san_physical_disk_sensor.htm",
+      "versions": [
+        "14.1.9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_san_system_health",
+      "name": "SSH SAN System Health",
+      "categories": [
+        "Hardware parameter",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_san_system_health_sensor.htm",
+      "versions": [
+        "14.1.9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_script",
+      "name": "SSH Script",
+      "categories": [
+        "Custom",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_script_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_script_advanced",
+      "name": "SSH Script Advanced",
+      "categories": [
+        "Custom",
+        "Linux/Unix/macOS"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_script_advanced_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssh_script_v2",
+      "name": "SSH Script v2",
+      "categories": [
+        "Custom",
+        "Linux/Unix/macOS",
+        "New sensors"
+      ],
+      "documentation": "https://manuals.paessler.com/ssh_script_v2_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssl_certificate",
+      "name": "SSL Certificate",
+      "categories": [
+        "Popular / Overview",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/ssl_certificate_sensor.htm",
+      "versions": [
+        "15.x.19"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssl_security_check",
+      "name": "SSL Security Check",
+      "categories": [
+        "Popular / Overview",
+        "Mail server",
+        "Various server",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/ssl_security_check_sensor.htm",
+      "versions": [
+        "14.x.12"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssl_tls_certificate",
+      "name": "SSL/TLS Certificate",
+      "categories": [
+        "New sensors",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/ssl_tls_certificate_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "ssl_tls_security_check",
+      "name": "SSL/TLS Security Check",
+      "categories": [
+        "New sensors",
+        "Web server (HTTP)"
+      ],
+      "documentation": "https://manuals.paessler.com/ssl_tls_security_check_sensor.htm",
+      "versions": [
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "syslog_receiver",
+      "name": "Syslog Receiver",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/syslog_receiver_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "system_health",
+      "name": "System Health",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/system_health_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "system_health_v2",
+      "name": "System Health v2",
+      "categories": [
+        "PRTG internal"
+      ],
+      "documentation": "https://manuals.paessler.com/system_health_v2_sensor.htm",
+      "versions": [
+        "24.1.92"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "No",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "tftp",
+      "name": "TFTP",
+      "categories": [
+        "Storage and file server"
+      ],
+      "documentation": "https://manuals.paessler.com/tftp_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "traceroute_hop_count",
+      "name": "Traceroute Hop Count",
+      "categories": [
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/traceroute_hop_count_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "traceroute_hop_count_v2",
+      "name": "Traceroute Hop Count v2",
+      "categories": [
+        "New sensors",
+        "Various server"
+      ],
+      "documentation": "https://manuals.paessler.com/traceroute_hop_count_v2_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "veeam_backup_job_status",
+      "name": "Veeam Backup Job Status",
+      "categories": [
+        "Backup and replication monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/veeam_backup_job_status_sensor.htm",
+      "versions": [
+        "20.4.64"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "veeam_backup_job_status_advanced",
+      "name": "Veeam Backup Job Status Advanced",
+      "categories": [
+        "Backup and replication monitoring"
+      ],
+      "documentation": "https://manuals.paessler.com/veeam_backup_job_status_advanced_sensor.htm",
+      "versions": [
+        "21.x.69"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_datastore_rest",
+      "name": "VMware Datastore (REST)",
+      "categories": [
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_datastore_rest_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_datastore_soap",
+      "name": "VMware Datastore (SOAP)",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_datastore_soap_sensor.htm",
+      "versions": [
+        "15.x.19"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_host_hardware_wbem",
+      "name": "VMware Host Hardware (WBEM)",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_host_hardware_wbem_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_host_hardware_status_soap",
+      "name": "VMware Host Hardware Status (SOAP)",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_host_hardware_status_soap_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_host_performance_rest_vi_json",
+      "name": "VMware Host Performance (REST & VI/JSON)",
+      "categories": [
+        "Bandwidth monitoring",
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_host_performance_rest_vi_json_sensor.htm",
+      "versions": [
+        "26.3.125"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_host_performance_soap",
+      "name": "VMware Host Performance (SOAP)",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_host_performance_soap_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_virtual_machine_rest_vi_json",
+      "name": "VMware Virtual Machine (REST & VI/JSON)",
+      "categories": [
+        "Bandwidth monitoring",
+        "New sensors",
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_virtual_machine_rest_vi_json_sensor.htm",
+      "versions": [
+        "26.4.126"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "vmware_virtual_machine_soap",
+      "name": "VMware Virtual Machine (SOAP)",
+      "categories": [
+        "Virtual server"
+      ],
+      "documentation": "https://manuals.paessler.com/vmware_virtual_machine_soap_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_cpu_load",
+      "name": "Windows CPU Load",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_cpu_load_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_iis_application",
+      "name": "Windows IIS Application",
+      "categories": [
+        "Web server (HTTP)",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_iis_application_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_msmq_queue_length",
+      "name": "Windows MSMQ Queue Length",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/windows_msmq_queue_length_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_network_card",
+      "name": "Windows Network Card",
+      "categories": [
+        "Popular / Overview",
+        "Bandwidth monitoring",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_network_card_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_pagefile",
+      "name": "Windows Pagefile",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_pagefile_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_physical_disk_i_o",
+      "name": "Windows Physical Disk I/O",
+      "categories": [
+        "Hardware parameter",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/windows_physical_disk_io_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_print_queue",
+      "name": "Windows Print Queue",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/windows_print_queue_sensor.htm",
+      "versions": [
+        "8.3.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_process",
+      "name": "Windows Process",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_process_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_smtp_service_received",
+      "name": "Windows SMTP Service Received",
+      "categories": [
+        "Mail server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_iis_6_0_smtp_received_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_smtp_service_sent",
+      "name": "Windows SMTP Service Sent",
+      "categories": [
+        "Mail server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_iis_6_0_smtp_sent_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_system_uptime",
+      "name": "Windows System Uptime",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_uptime_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "windows_updates_status_powershell",
+      "name": "Windows Updates Status (PowerShell)",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/windows_update_info_sensor.htm",
+      "versions": [
+        "13.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_battery",
+      "name": "WMI Battery",
+      "categories": [
+        "Hardware parameter",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_battery_sensor.htm",
+      "versions": [
+        "19.x.52"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_cpu_load_v2",
+      "name": "WMI CPU Load v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_cpu_load_v2_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_custom",
+      "name": "WMI Custom",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_custom_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_custom_string",
+      "name": "WMI Custom String",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_custom_string_sensor.htm",
+      "versions": [
+        "12.x.4"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_disk_health",
+      "name": "WMI Disk Health",
+      "categories": [
+        "Hardware parameter",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_disk_health.htm",
+      "versions": [
+        "19.4.54"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_event_log",
+      "name": "WMI Event Log",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_event_log_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_exchange_server",
+      "name": "WMI Exchange Server",
+      "categories": [
+        "Mail server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_exchange_server_sensor.htm",
+      "versions": [
+        "9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_exchange_transport_queue",
+      "name": "WMI Exchange Transport Queue",
+      "categories": [
+        "Mail server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_exchange_transport_queue_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_file",
+      "name": "WMI File",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_file_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_free_disk_space_multi_disk",
+      "name": "WMI Free Disk Space (Multi Disk)",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_free_disk_space_multi_drive.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_hdd_health",
+      "name": "WMI HDD Health",
+      "categories": [
+        "Hardware parameter",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_hdd_health_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_logical_disk_i_o",
+      "name": "WMI Logical Disk I/O",
+      "categories": [
+        "Storage and file server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_logical_disk_io_sensor.htm",
+      "versions": [
+        "16.x.24"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_logical_disk_i_o_v2",
+      "name": "WMI Logical Disk I/O v2",
+      "categories": [
+        "New sensors",
+        "Storage and file server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_logical_disk_io_v2_sensor.htm",
+      "versions": [
+        "26.3.125"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_memory",
+      "name": "WMI Memory",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_memory_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_memory_v2",
+      "name": "WMI Memory v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_memory_v2_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_iis_application_v2",
+      "name": "WMI Microsoft IIS Application v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_iis_application_v2_sensor.htm",
+      "versions": [
+        "26.4.126"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server",
+      "name": "WMI Microsoft SQL Server",
+      "categories": [
+        "Database server",
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2005",
+      "name": "WMI Microsoft SQL Server 2005",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_sql_server_2005_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2008",
+      "name": "WMI Microsoft SQL Server 2008",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/microsoft_sql_server_2008_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2012",
+      "name": "WMI Microsoft SQL Server 2012",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2012_sensor.htm",
+      "versions": [
+        "12.x.6"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2014",
+      "name": "WMI Microsoft SQL Server 2014",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2014_sensor.htm",
+      "versions": [
+        "14.x.13"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2016",
+      "name": "WMI Microsoft SQL Server 2016",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2016_sensor.htm",
+      "versions": [
+        "16.x.26"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2017",
+      "name": "WMI Microsoft SQL Server 2017",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2017_sensor.htm",
+      "versions": [
+        "18.x.42"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2019",
+      "name": "WMI Microsoft SQL Server 2019",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2019_sensor.htm",
+      "versions": [
+        "20.3.62"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_microsoft_sql_server_2022",
+      "name": "WMI Microsoft SQL Server 2022",
+      "categories": [
+        "Database server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2022_sensor.htm",
+      "versions": [
+        "24.4.101"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_network_card_v2",
+      "name": "WMI Network Card v2",
+      "categories": [
+        "Popular / Overview",
+        "Bandwidth monitoring",
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_network_card_v2_sensor.htm",
+      "versions": [
+        "26.3.124"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Speed Volume",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_pagefile_v2",
+      "name": "WMI Pagefile v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_pagefile_v2_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_physical_disk_i_o_v2",
+      "name": "WMI Physical Disk I/O v2",
+      "categories": [
+        "New sensors",
+        "Storage and file server",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_physical_disk_io_v2_sensor.htm",
+      "versions": [
+        "26.3.125"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_print_queue_v2",
+      "name": "WMI Print Queue v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_print_queue_v2_sensor.htm",
+      "versions": [
+        "26.3.124"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_remote_ping",
+      "name": "WMI Remote Ping",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_remote_ping_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_security_center",
+      "name": "WMI Security Center",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_security_center_sensor.htm",
+      "versions": [
+        "9"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_service",
+      "name": "WMI Service",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_service_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_service_v2",
+      "name": "WMI Service v2",
+      "categories": [
+        "Beta sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_service_v2_sensor.htm",
+      "versions": [
+        "N/A",
+        "26.2.121"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": true,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_share",
+      "name": "WMI Share",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_share_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_sharepoint_process",
+      "name": "WMI SharePoint Process",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_sharepoint_process_sensor.htm",
+      "versions": [
+        "12.x.1"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_storage_pool",
+      "name": "WMI Storage Pool",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_storage_pool_sensor.htm",
+      "versions": [
+        "19.4.54"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_system_uptime_v2",
+      "name": "WMI System Uptime v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_system_uptime_v2_sensor.htm",
+      "versions": [
+        "26.3.123"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_terminal_services_windows_2008",
+      "name": "WMI Terminal Services (Windows 2008+)",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_terminal_services_sensor_2008.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_terminal_services_windows_xp_vista_2003",
+      "name": "WMI Terminal Services (Windows XP/Vista/2003)",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_terminal_services_sensor.htm",
+      "versions": [
+        "8.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_utc_time",
+      "name": "WMI UTC Time",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_utc_time_sensor.htm",
+      "versions": [
+        "9.2.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "Yes",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_vital_system_data_v2",
+      "name": "WMI Vital System Data v2",
+      "categories": [
+        "Hardware parameter",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_vital_system_data_v2_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_volume",
+      "name": "WMI Volume",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_volume_sensor.htm",
+      "versions": [
+        "7"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_volume_v2",
+      "name": "WMI Volume v2",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_volume_v2_sensor.htm",
+      "versions": [
+        "26.3.122"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wmi_windows_security",
+      "name": "WMI Windows Security",
+      "categories": [
+        "New sensors",
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wmi_windows_security_sensor.htm",
+      "versions": [
+        "26.3.124"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "Yes",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "wsus_statistics",
+      "name": "WSUS Statistics",
+      "categories": [
+        "Windows"
+      ],
+      "documentation": "https://manuals.paessler.com/wsus_statistics_sensor.htm",
+      "versions": [
+        "9.1.0"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Change",
+      "beta": false,
+      "status": "not_started"
+    },
+    {
+      "id": "zoom_service_status",
+      "name": "Zoom Service Status",
+      "categories": [
+        "Cloud service"
+      ],
+      "documentation": "https://manuals.paessler.com/zoom_service_status_sensor.htm",
+      "versions": [
+        "20.3.61"
+      ],
+      "perf_impact": "",
+      "ipv4_only": "No",
+      "meta_scan": "No",
+      "device_template": "Yes",
+      "notification_triggers": "State Threshold",
+      "beta": false,
+      "status": "not_started"
+    }
+  ]
+}

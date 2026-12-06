@@ -21,7 +21,7 @@
   </a>
 </p>
 
-**RustPing** is a self-hosted, enterprise-grade network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It provides real-time infrastructure tracking across 19 sensor types, visual network topology mapping, SLA analytics, SMTP alerting, role-based access control, status pages, and a live diagnostic event stream — all in a single responsive web application with no cloud dependency.
+**RustPing** is a self-hosted, enterprise-grade network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 device sensor types with an **official 364-sensor PRTG Parity Registry & Sensor Lab** backed by 18 real-protocol adapters, interactive network topology mapping, custom-date SLA & data reports, branded HTML SMTP email alerts, SQLite-synced notifications, role-based access control, status pages, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
 
 🌐 **Production Deployment:** [https://rustping.samsproject.in/](https://rustping.samsproject.in/)
 
@@ -64,6 +64,7 @@
 ## Table of Contents
 
 - [Key Features](#key-features)
+- [PRTG 364-Sensor Parity & Sensor Lab](#prtg-364-sensor-parity--sensor-lab)
 - [Sensor Catalog](#sensor-catalog)
 - [Prerequisites](#prerequisites)
 - [Installation & Build Guide](#installation--build-guide)
@@ -77,6 +78,7 @@
 - [Status Pages](#status-pages)
 - [Maintenance Windows](#maintenance-windows)
 - [Alerting & Notifications](#alerting--notifications)
+- [Automated Testing](#automated-testing)
 - [License](#license)
 
 ---
@@ -85,23 +87,33 @@
 
 | Category | Features |
 | :--- | :--- |
-| **Monitoring Engine** | Multi-threaded async sensor loop via Tokio; 19 probe types; configurable poll interval (5s–1m) |
-| **Network Sensors** | ICMP Ping (3-attempt majority vote), TCP Port, HTTP/HTTPS, DNS resolution latency |
-| **Application Sensors** | SSL/TLS certificate expiry (real days remaining via OpenSSL), WebSocket handshake, HTTP TTFB |
-| **Infrastructure Sensors** | SNMP Bandwidth (real OID poll), SSH, SMTP, NTP (real UDP exchange), FTP, Database ports |
-| **Performance Sensors** | ICMP Jitter (real RTT std-deviation from 5 pings), Packet Loss (real 10-ping stats) |
-| **System Sensors** | CPU Load & RAM (real OS metrics for localhost; SNMP for remote hosts), Disk Space |
-| **Topology Engine** | Ring, Star Hub, Grid Mesh, Tree Hierarchy — interactive SVG canvas |
-| **SLA Analytics** | 30-day uptime heatmap, ping latency trends, category breakdown, PDF export |
-| **Auto Discovery** | Real subnet scanner (ICMP ping sweep + port detection across CIDR range) |
-| **Host Telemetry** | Live hostname, OS name/version, CPU brand, RAM, disk, uptime, network interfaces |
+| **Monitoring Engine** | Multi-threaded async sensor loop via Tokio; 19 continuous probe types + 364-sensor PRTG parity engine (`src/prtg_sensors.rs`) |
+| **Sensor Lab (`#/sensors`)** | 12 pre-configured live/local test items, Run All suite, Push & Syslog tester, searchable 364-sensor catalog, custom Probe Runner Modal |
+| **Network Sensors** | ICMP Ping (3-attempt majority vote), Ping Jitter & MOS, Traceroute, TCP Port / Port Range, HTTP/HTTPS, DNS resolution |
+| **Application Sensors** | SSL/TLS certificate expiry (real days remaining), WebSocket handshake, REST JSON path extraction, HTTP Content match, Apache ModStatus |
+| **Infrastructure & IIoT** | SNMPv2c (`snmp`), SSH local OS (`uptime`, `df`), SMTP/IMAP/POP3, NTP (UDP 123), FTP, LDAP BER, RADIUS, SIP, PostgreSQL/MySQL, MQTT, Modbus TCP, OPC UA, HL7 MLLP, DICOM |
+| **Topology Engine** | Ring, Star Hub, Grid Mesh, Tree Hierarchy — interactive SVG canvas with search highlight & host inspector |
+| **SLA & Data Reports** | Tabular outage, uptime, & latency analytics with custom website-styled date picker, category/device filters, CSV/print export |
+| **Auto Discovery** | Subnet auto-detection (`/detect_subnet`) + concurrent CIDR ping sweep & open port detection (`/scan_network`) |
+| **Host Telemetry** | Live hostname, OS name/version, CPU brand, RAM, disk partitions, uptime, and active network interfaces |
 | **Status Pages** | Public-facing hosted status pages per workspace with custom slugs |
 | **Maintenance Windows** | Scheduled maintenance with alert suppression during windows |
-| **RBAC** | Owner / Admin / Operator / Viewer roles with per-permission granularity |
-| **Audit Log** | Full action trail for all user events, device changes, and admin actions |
-| **Alerting** | SMTP email alerts on status change; alert suppression when parent device is down |
-| **Themes** | Dark Mode / Light Mode with smooth toggle |
-| **Mobile** | Fully responsive layout with collapsible sidebar for mobile/tablet |
+| **RBAC & Audit** | Owner / Admin / Operator / Viewer roles with granular permissions and SQLite audit log trail |
+| **SMTP & Notifications** | Branded HTML SMTP email alerts on state transitions + SQLite-persisted notification center (per-item clear & clear-all sync) |
+| **Themes & UI** | Enterprise Light Mode default in console; standardized Dark Home/Login landing pages; website-styled custom dropdowns & date pickers; full-width layout |
+| **One-Click Launchers** | `run.sh` (macOS/Linux) & `run.bat` (Windows) with online git pull / offline bypass, dependency auto-build, and browser launch |
+
+---
+
+## PRTG 364-Sensor Parity & Sensor Lab
+
+RustPing includes an authoritative reference registry ([`sensor-catalog.json`](sensor-catalog.json)) of **364 unique official Paessler PRTG sensor types** wired into shared real-protocol collectors inside `src/prtg_sensors.rs`:
+
+- **18 Shared Protocol Adapters**: `icmp_ping`, `ping_jitter_qos`, `traceroute_hops`, `tcp_port`, `http_web`, `http_push_receiver`, `tls_security`, `dns_lookup`, `sntp_time`, `mail_protocol` (SMTP/IMAP/POP3), `directory_auth` (LDAP/RADIUS/SIP/TFTP), `database_wire` (PostgreSQL/MySQL/TCP), `storage_file_ftp` (FTP/File Content/Folder), `snmp_protocol` (SNMPv2c), `packet_flow_listener` (NetFlow/IPFIX/sFlow/Syslog/Trap), `os_ssh_host`, `industrial_healthcare` (MQTT/Modbus TCP/OPC UA/HL7 MLLP/DICOM), and `internal_custom`.
+- **Sensor Lab (`#/sensors`)**: Dedicated UI featuring a live coverage KPI strip (`364` total sensors, `37` live network/host collectors, `216` emulator/wire probes, `12/12` pre-built test suite), one-click **Run All Test Items**, **Test Push & Syslog** verification, Category & Lifecycle dropdown filters, and a configurable **Probe Runner Modal**.
+- **Strict Honesty & Opt-In Safety**:
+  - Windows WMI / vendor appliance / missing external dependency sensors explicitly report `blocked` rather than fabricated healthy metrics (`111` sensors require external Windows/vendor hosts or credentials).
+  - Custom script execution (`exe_script`, `exe_script_advanced`, `script_v2`) is **blocked by default** (`ProbeStatus::Blocked`) unless launched with `RUSTPING_ALLOW_SCRIPTS=1`.
 
 ---
 
@@ -224,12 +236,19 @@ cargo build --release
 
 ## Quick Start
 
-1. Start RustPing: `./target/release/RustPing` (or `cargo run` for development)
+### One-Click Launcher (Recommended)
+Run the platform script to check connectivity, pull updates if online (with stash preservation), install missing npm/build dependencies if needed, compile the UI and Rust release binary, and open RustPing automatically:
+
+- **macOS / Linux:** `./run.sh`
+- **Windows:** `run.bat`
+
+### Manual Start
+1. Start RustPing: `./target/release/RustPing` (or `cargo run` for development; use `ROCKET_PORT=8001 ./target/release/RustPing` to override port `8000`)
 2. Open a browser and navigate to:
    ```
    http://127.0.0.1:8000/
    ```
-3. Log in with the default credentials, then add your first device using **+ Add Device**.
+3. Log in with the default credentials, then add devices via **+ Add Device**, **Auto Discovery**, or run built-in checks in **Sensor Lab** (`#/sensors`).
 
 ---
 
@@ -321,52 +340,50 @@ All API endpoints require authentication (session cookie) except `/login` and `/
 | `DELETE` | `/logs` | Clear all historical event logs (Admin only) |
 | `GET` | `/export_log` | Export filtered logs as CSV or plaintext |
 
-### Email & Alerts
+### PRTG Sensor Lab & Parity Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/email/config` | Get current SMTP alert configuration |
-| `POST` | `/email/config` | Save SMTP server credentials and recipients |
-| `POST` | `/email/test` | Send a test alert email |
+| `GET` | `/api/sensors/catalog` | Full 364-sensor official catalog metadata & lifecycle status |
+| `GET` | `/api/sensors/test-presets` | List 12 pre-configured Sensor Lab test items |
+| `POST` | `/api/sensors/test` | Execute a single real-protocol or emulator probe |
+| `POST` | `/api/sensors/test-all` | Execute all 12 pre-configured Sensor Lab test items concurrently |
+| `POST` | `/api/sensors/push/<token>` | Ingest JSON metrics into HTTP Push sensor buckets (token-scoped) |
+| `POST` | `/api/sensors/packet/<kind>` | Record sample Syslog/Flow/Trap packet counts for receiver probes |
 
-### User Management
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/login` | Authenticate and create session |
-| `GET` | `/users` | List all operator accounts |
-| `POST` | `/users` | Create a new operator account |
-| `DELETE` | `/users/<id>` | Remove an operator account |
-| `POST` | `/change_password` | Change current user's password |
-
-### Settings
+### Email, Alerts & Notifications
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/settings` | Retrieve global site settings |
-| `POST` | `/settings` | Save site settings (theme, poll interval, etc.) |
-| `GET` | `/audit_logs` | Retrieve system audit trail |
+| `GET` | `/api/email/config` | Get current SMTP alert configuration |
+| `POST` / `PUT` | `/api/email/config` | Save SMTP server credentials and recipients |
+| `POST` | `/api/email/config/test` | Send a branded HTML test alert email |
+| `GET` | `/api/notifications` | Fetch SQLite-persisted system alerts & notifications |
+| `DELETE` | `/api/notifications/<id>` | Dismiss a single notification in SQLite |
+| `DELETE` | `/api/notifications` | Clear all persisted notifications in SQLite |
 
-### Status Pages
+### User Management, Status Pages & Maintenance
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/status_pages` | List all configured status pages |
-| `POST` | `/status_pages` | Create a new public status page |
+| `POST` | `/api/login` | Authenticate and create session |
+| `GET` / `POST` | `/api/users` | List or create operator accounts |
+| `DELETE` | `/api/users/<username>` | Remove an operator account |
+| `POST` | `/api/user/change-password` | Update current operator password |
+| `GET` / `POST` | `/api/status-pages` | List or create public status pages |
 | `GET` | `/status/<slug>` | Render a public status page (no auth required) |
+| `GET` / `POST` | `/api/maintenance` | List or create maintenance windows |
 
-### Maintenance Windows
-
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/maintenance` | List all scheduled maintenance windows |
-| `POST` | `/maintenance` | Create a new maintenance window |
-
-### System Telemetry & Discovery
+### Reports, Settings, Telemetry & Discovery
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
+| `GET` | `/api/report` | Query SLA & incident report data (`start_date`, `end_date`, `category`, `device`) |
+| `GET` | `/api/settings` | Retrieve global site settings |
+| `POST` | `/api/settings` | Save site settings |
+| `GET` | `/api/audit-logs` | Retrieve system audit trail |
 | `GET` | `/system_info` | Real-time host OS, CPU, RAM, disk, and network info |
+| `GET` | `/detect_subnet` | Auto-detect local host IPv4 CIDR subnet |
 | `GET` | `/scan_network?subnet=<CIDR>` | Scan a subnet CIDR and return live hosts with open ports |
 
 ---
@@ -478,26 +495,38 @@ Navigate to **Network Map** to view your infrastructure relationships:
 │                                                                  │
 │  ┌──────────────┐   ┌──────────────┐   ┌────────────────────┐  │
 │  │  Rocket Web  │   │ Monitor Loop │   │  SQLite (rusqlite) │  │
-│  │   (Async)    │   │  (Tokio      │   │  Devices · Logs    │  │
-│  │  REST API    │   │   Spawned)   │   │  Users · Settings  │  │
+│  │   (Async)    │   │  (Tokio) +   │   │  Devices · Logs    │  │
+│  │  REST API    │   │  Sensor Lab  │   │  Alerts · Settings │  │
 │  └──────┬───────┘   └──────┬───────┘   └────────────────────┘  │
 │         │                  │                                     │
-│         │    19 Sensors     │                                     │
+│         │ 19 Core + 364 PRTG Sensors (18 Protocol Adapters)      │
 │         │  ┌────────────────┴─────────────────────────────────┐  │
-│         │  │ Ping · HTTP/S · TCP · DNS · SSL · Jitter · NTP   │  │
-│         │  │ SNMP · SSH · SMTP · FTP · DB · WS · Loss · etc.  │  │
+│         │  │ ICMP · HTTP/REST · TLS · DNS · SNTP · SNMP · SSH │  │
+│         │  │ SMTP/IMAP/POP3 · LDAP · DB · FTP · MQTT · Modbus │  │
 │         │  └──────────────────────────────────────────────────┘  │
 └─────────┼───────────────────────────────────────────────────────┘
           │
           ▼ HTTP (port 8000)
-┌─────────────────────┐
-│   Vue 3 SPA         │
-│  (Vite bundled)     │
-│  Dashboard · Topo   │
-│  Reports · Logs     │
-│  Discovery · Host   │
-└─────────────────────┘
+┌─────────────────────────────────┐
+│            Vue 3 SPA            │
+│          (Vite bundled)         │
+│  Dashboard · Sensor Lab · Topo  │
+│  Reports · Discovery · SMTP     │
+└─────────────────────────────────┘
 ```
+
+---
+
+## Automated Testing
+
+Run the unit, protocol emulator (HTTP, REST JSON, ModStatus, SMTP, IMAP, POP3, FTP, LDAP, RADIUS, SIP, PostgreSQL, MySQL, MQTT, Modbus TCP, OPC UA, HL7, DICOM, SNTP), and Rocket REST API E2E test suite:
+
+```bash
+npm run build
+cargo test
+```
+
+All **7 Rust test suites** pass across consecutive runs (`pass1_*`, `pass2_*`, and `e2e_sensors_api_requires_auth_and_executes_probes`), and `static/app/` build outputs are excluded cleanly via `.gitignore`.
 
 ---
 

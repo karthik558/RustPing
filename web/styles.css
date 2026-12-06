@@ -339,7 +339,7 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   width: 0 !important;
   height: 0 !important;
 }
-.status-pill.warning{color:#f5a623!important}.status-pill.warning i{background:#f5a623;box-shadow:0 0 7px #f5a623}.status-pill.unreachable{color:#646c65!important}.status-pill.unreachable i{background:#646c65;box-shadow:none}
+.status-pill.warning{color:#f5a623!important}.status-pill.warning i{background:#f5a623;box-shadow:0 0 7px #f5a623}.status-pill.unreachable{color:#d97706!important}.status-pill.unreachable i{background:#d97706;box-shadow:none}
 .metric-grid small{font-size:9px}.metric-grid p{font-size:11px}.panel-title small{font-size:9px}.panel-title h2{font-size:16px}.panel-title>span,.panel-title button{font-size:10px}.axis{font-size:9px}.health-legend{font-size:10px}.device-list strong{font-size:11px}.device-list small{font-size:9px}.event-list b{font-size:11px}.event-list small{font-size:9px}.table-tools input{font-size:12px}.table-tools>div button{font-size:10px}.table-row{font-size:11px}.table-row.table-head{font-size:9px}.sensor-list b{font-size:9px}.status-pill{font-size:9px!important}.log-head b{font-size:9px}.log-head small{font-size:8px}.log-line{font-size:10px}.settings-title h2{font-size:16px}.settings-title p{font-size:11px}.settings-card label,.modal-card label{font-size:11px}.settings-card input,.modal-card input{font-size:12px}
 
 /* Refined Enterprise Light Theme Color Palette */
@@ -1819,6 +1819,117 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 }
 .topo-inspector-actions button {
   flex: 1;
+}
+
+/* PRTG Sensor Lab Styles */
+.sensor-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.sensor-preset-card {
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.theme-light .sensor-preset-card {
+  background: #f8fafc;
+}
+.preset-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+.preset-kind {
+  display: inline-block;
+  font: 9px "DM Mono", monospace;
+  letter-spacing: 0.08em;
+  color: var(--lime);
+  margin-bottom: 4px;
+}
+.preset-top h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.preset-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.preset-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.preset-result {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.preset-result-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.preset-summary {
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.preset-channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset-channels > span {
+  font: 10px "DM Mono", monospace;
+  border: 1px solid var(--line);
+  padding: 2px 7px;
+  background: rgba(148, 163, 184, 0.08);
+}
+.table-row.sensor-catalog-row {
+  grid-template-columns: 2fr 1.5fr 1.2fr 1fr 0.9fr 110px;
+}
+.sensor-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sensor-name-cell small {
+  font-size: 10px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.beta-tag {
+  font-style: normal;
+  font-size: 9px;
+  padding: 1px 5px;
+  border: 1px solid #f59e0b;
+  color: #f59e0b;
+}
+@media (max-width: 960px) {
+  .table-row.sensor-catalog-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
 }
 
 

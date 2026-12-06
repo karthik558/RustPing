@@ -5,6 +5,7 @@ mod models;
 mod sensors;
 mod email;
 mod db;
+mod prtg_sensors;
 
 use rocket::{get, post, delete, put, routes, State, catch, catchers};
 use rocket::serde::json::Json;
@@ -506,8 +507,8 @@ impl<'r> FromRequest<'r> for Auth {
 }
 
 #[catch(401)]
-fn unauthorized() -> Status {
-    Status::Unauthorized
+fn unauthorized() -> (Status, &'static str) {
+    (Status::Unauthorized, "Unauthorized")
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1483,21 +1484,97 @@ async fn scan_network(subnet: Option<&str>) -> Json<serde_json::Value> {
     Json(json!({ "hosts": found, "total": found.len(), "subnet": scanned_cidr }))
 }
 
-#[tokio::main]
-async fn main() {
-    env_logger::init();
-    info!("Starting RustPing Enterprise Infrastructure Monitor...");
-    init_auth_config();
+#[get("/api/sensors/catalog")]
+async fn get_prtg_sensor_catalog(_auth: Auth) -> Json<serde_json::Value> {
+    let (source, retrieved_utc, count) = prtg_sensors::catalog_meta();
+    Json(json!({
+        "source": source,
+        "retrieved_utc": retrieved_utc,
+        "count": count,
+        "sensors": prtg_sensors::get_sensor_registry(),
+    }))
+}
 
-    let db = Database::new("rustping_enterprise.db").expect("Failed to initialize database engine");
-    let initial_devices = db.get_devices().unwrap_or_default();
-    let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
-    let email_service = EmailService::new();
+#[get("/api/sensors/test-presets")]
+async fn get_prtg_test_presets(_auth: Auth) -> Json<Vec<prtg_sensors::SensorTestPreset>> {
+    Json(prtg_sensors::get_test_presets())
+}
 
-    let rocket_instance = rocket::build()
-        .manage(devices.clone())
-        .manage(db.clone())
-        .manage(email_service.clone())
+#[post("/api/sensors/test", data = "<req>")]
+async fn run_prtg_sensor_test(
+    _auth: Auth,
+    req: Json<prtg_sensors::SensorRunRequest>,
+    stores: &State<prtg_sensors::SensorRuntimeStores>,
+    devices: &State<SharedDevices>,
+) -> Json<prtg_sensors::SensorProbeResult> {
+    let device_count = devices.lock().await.len();
+    Json(prtg_sensors::run_sensor_probe(&req, stores.inner(), device_count).await)
+}
+
+#[post("/api/sensors/test-all")]
+async fn run_all_prtg_sensor_tests(
+    _auth: Auth,
+    stores: &State<prtg_sensors::SensorRuntimeStores>,
+    devices: &State<SharedDevices>,
+) -> Json<Vec<prtg_sensors::SensorProbeResult>> {
+    let device_count = devices.lock().await.len();
+    let presets = prtg_sensors::get_test_presets();
+    let futs = presets.into_iter().map(|preset| {
+        let stores_ref = stores.inner();
+        let req = prtg_sensors::SensorRunRequest {
+            sensor_id: preset.sensor_id,
+            target: preset.target,
+            port: preset.port,
+            param: preset.param,
+            ..Default::default()
+        };
+        async move {
+            prtg_sensors::run_sensor_probe(&req, stores_ref, device_count).await
+        }
+    });
+    Json(futures::future::join_all(futs).await)
+}
+
+#[post("/api/sensors/push/<token>", data = "<payload>")]
+async fn ingest_prtg_push_sensor(
+    token: &str,
+    payload: Json<serde_json::Value>,
+    stores: &State<prtg_sensors::SensorRuntimeStores>,
+) -> Json<serde_json::Value> {
+    let bucket = stores.record_push(token, payload.into_inner()).await;
+    Json(json!({
+        "status": "accepted",
+        "token": token,
+        "count": bucket.count,
+        "last_updated_utc": bucket.last_updated_utc,
+    }))
+}
+
+#[post("/api/sensors/packet/<kind>")]
+async fn ingest_prtg_packet_sensor(
+    _auth: Auth,
+    kind: &str,
+    stores: &State<prtg_sensors::SensorRuntimeStores>,
+) -> Json<serde_json::Value> {
+    let count = stores.record_packet(kind, 1).await;
+    Json(json!({
+        "status": "recorded",
+        "kind": kind,
+        "count": count,
+    }))
+}
+
+fn build_rocket(
+    devices: SharedDevices,
+    db: Database,
+    email_service: EmailService,
+    sensor_stores: prtg_sensors::SensorRuntimeStores,
+) -> rocket::Rocket<rocket::Build> {
+    rocket::build()
+        .manage(devices)
+        .manage(db)
+        .manage(email_service)
+        .manage(sensor_stores)
         .mount("/", routes![
             index,
             login_page,
@@ -1534,9 +1611,30 @@ async fn main() {
             get_system_info,
             detect_subnet,
             scan_network,
+            get_prtg_sensor_catalog,
+            get_prtg_test_presets,
+            run_prtg_sensor_test,
+            run_all_prtg_sensor_tests,
+            ingest_prtg_push_sensor,
+            ingest_prtg_packet_sensor,
         ])
         .mount("/static", FileServer::from(relative!("static")))
-        .register("/", catchers![unauthorized]);
+        .register("/", catchers![unauthorized])
+}
+
+#[tokio::main]
+async fn main() {
+    env_logger::init();
+    info!("Starting RustPing Enterprise Infrastructure Monitor...");
+    init_auth_config();
+
+    let db = Database::new("rustping_enterprise.db").expect("Failed to initialize database engine");
+    let initial_devices = db.get_devices().unwrap_or_default();
+    let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
+    let email_service = EmailService::new();
+    let sensor_stores = prtg_sensors::SensorRuntimeStores::new();
+
+    let rocket_instance = build_rocket(devices.clone(), db.clone(), email_service.clone(), sensor_stores);
 
     // Spawn Background Multi-Protocol Synthetic Monitoring Engine Loop
     let devices_clone = devices.clone();
@@ -1780,5 +1878,155 @@ async fn main() {
 
     if let Err(e) = rocket_instance.launch().await {
         error!("Failed to launch the web server: {}", e);
+    }
+}
+
+#[cfg(test)]
+mod e2e_tests {
+    use super::*;
+    use rocket::http::{Cookie, ContentType, Status};
+    use rocket::local::asynchronous::Client;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn create_test_client() -> Client {
+        let _ = fs::remove_file("/tmp/rustping_e2e_test.db");
+        let db = Database::new("/tmp/rustping_e2e_test.db").expect("test db");
+        let devices: SharedDevices = Arc::new(Mutex::new(Vec::new()));
+        let email_service = EmailService::new();
+        let stores = prtg_sensors::SensorRuntimeStores::new();
+        Client::tracked(build_rocket(devices, db, email_service, stores))
+            .await
+            .expect("valid rocket instance")
+    }
+
+    #[rocket::async_test]
+    async fn e2e_sensors_api_requires_auth_and_executes_probes() {
+        let client = create_test_client().await;
+
+        // 1. Auth guard blocks unauthenticated access
+        let unauth = client.get("/api/sensors/catalog").dispatch().await;
+        assert_eq!(unauth.status(), Status::Unauthorized);
+
+        let auth_cookie = Cookie::new("auth", "true");
+
+        // 2. Catalog returns all 364 official sensors
+        let cat_res = client
+            .get("/api/sensors/catalog")
+            .cookie(auth_cookie.clone())
+            .dispatch()
+            .await;
+        assert_eq!(cat_res.status(), Status::Ok);
+        let cat_json: serde_json::Value = cat_res.into_json().await.expect("catalog json");
+        assert_eq!(cat_json["count"].as_u64(), Some(364));
+        assert_eq!(cat_json["sensors"].as_array().map(|a| a.len()), Some(364));
+
+        // 3. Test presets endpoint returns built-in test items
+        let presets_res = client
+            .get("/api/sensors/test-presets")
+            .cookie(auth_cookie.clone())
+            .dispatch()
+            .await;
+        assert_eq!(presets_res.status(), Status::Ok);
+        let presets: Vec<prtg_sensors::SensorTestPreset> =
+            presets_res.into_json().await.expect("presets json");
+        assert!(presets.len() >= 10);
+
+        // 4. Push ingest + push sensor readback
+        let push_res = client
+            .post("/api/sensors/push/e2e-token")
+            .header(ContentType::JSON)
+            .body(r#"{"cpu": 42, "queue_depth": 7}"#)
+            .dispatch()
+            .await;
+        assert_eq!(push_res.status(), Status::Ok);
+
+        let push_probe = client
+            .post("/api/sensors/test")
+            .cookie(auth_cookie.clone())
+            .header(ContentType::JSON)
+            .body(r#"{"sensor_id":"http_push_data","target":"e2e-token"}"#)
+            .dispatch()
+            .await;
+        assert_eq!(push_probe.status(), Status::Ok);
+        let push_json: prtg_sensors::SensorProbeResult = push_probe.into_json().await.expect("push result");
+        assert_eq!(push_json.status, prtg_sensors::ProbeStatus::Up);
+
+        // 5. Packet counter + Syslog sensor readback
+        let pkt_res = client
+            .post("/api/sensors/packet/syslog_receiver")
+            .cookie(auth_cookie.clone())
+            .dispatch()
+            .await;
+        assert_eq!(pkt_res.status(), Status::Ok);
+
+        let syslog_probe = client
+            .post("/api/sensors/test")
+            .cookie(auth_cookie.clone())
+            .header(ContentType::JSON)
+            .body(r#"{"sensor_id":"syslog_receiver","target":""}"#)
+            .dispatch()
+            .await;
+        assert_eq!(syslog_probe.status(), Status::Ok);
+        let syslog_json: prtg_sensors::SensorProbeResult = syslog_probe.into_json().await.expect("syslog result");
+        assert_eq!(syslog_json.status, prtg_sensors::ProbeStatus::Up);
+
+        // 6. Local ephemeral HTTP test server probe
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"status":"ok","workers":4}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let http_body = serde_json::json!({
+            "sensor_id": "rest_json_data",
+            "target": format!("http://127.0.0.1:{}/health", port),
+            "port": port,
+            "param": "workers"
+        })
+        .to_string();
+        let http_probe = client
+            .post("/api/sensors/test")
+            .cookie(auth_cookie.clone())
+            .header(ContentType::JSON)
+            .body(http_body)
+            .dispatch()
+            .await;
+        assert_eq!(http_probe.status(), Status::Ok);
+        let http_json: prtg_sensors::SensorProbeResult = http_probe.into_json().await.expect("http json");
+        assert_eq!(http_json.status, prtg_sensors::ProbeStatus::Up);
+
+        // 7. Opt-in safety & platform honesty checks
+        let script_probe = client
+            .post("/api/sensors/test")
+            .cookie(auth_cookie.clone())
+            .header(ContentType::JSON)
+            .body(r#"{"sensor_id":"exe_script","target":"localhost","param":"echo hi"}"#)
+            .dispatch()
+            .await;
+        let script_json: prtg_sensors::SensorProbeResult = script_probe.into_json().await.expect("script json");
+        assert_eq!(script_json.status, prtg_sensors::ProbeStatus::Blocked);
+
+        let wmi_probe = client
+            .post("/api/sensors/test")
+            .cookie(auth_cookie)
+            .header(ContentType::JSON)
+            .body(r#"{"sensor_id":"wmi_cpu_load_v2","target":"127.0.0.1"}"#)
+            .dispatch()
+            .await;
+        let wmi_json: prtg_sensors::SensorProbeResult = wmi_probe.into_json().await.expect("wmi json");
+        assert_eq!(wmi_json.status, prtg_sensors::ProbeStatus::Blocked);
+
+        let _ = fs::remove_file("/tmp/rustping_e2e_test.db");
     }
 }
