@@ -16,7 +16,14 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+    - run: npm ci
+    - run: npm run build
+    - run: node tests/render-ui.mjs
     - name: Build
-      run: cargo build --verbose
+      run: cargo build --locked --release
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --locked

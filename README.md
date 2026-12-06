@@ -21,7 +21,7 @@
   </a>
 </p>
 
-**RustPing** is a self-hosted, enterprise-grade network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 device sensor types with an **official 364-sensor PRTG Parity Registry & Sensor Lab** backed by 18 real-protocol adapters, interactive network topology mapping, custom-date SLA & data reports, branded HTML SMTP email alerts, SQLite-synced notifications, role-based access control, status pages, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
+**RustPing** is a self-hosted network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 device sensor types with a **364-entry reference registry and Sensor Lab** backed by 18 real-protocol adapters, interactive network topology mapping, custom-date SLA & data reports, branded HTML SMTP email alerts, SQLite-synced notifications, role-based access control, status pages, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
 
 🌐 **Production Deployment:** [https://rustping.samsproject.in/](https://rustping.samsproject.in/)
 
@@ -64,7 +64,7 @@
 ## Table of Contents
 
 - [Key Features](#key-features)
-- [PRTG 364-Sensor Parity & Sensor Lab](#prtg-364-sensor-parity--sensor-lab)
+- [Sensor Registry and Sensor Lab](#sensor-registry-and-sensor-lab)
 - [Sensor Catalog](#sensor-catalog)
 - [Prerequisites](#prerequisites)
 - [Installation & Build Guide](#installation--build-guide)
@@ -87,7 +87,7 @@
 
 | Category | Features |
 | :--- | :--- |
-| **Monitoring Engine** | Multi-threaded async sensor loop via Tokio; 19 continuous probe types + 364-sensor PRTG parity engine (`src/prtg_sensors.rs`) |
+| **Monitoring Engine** | Multi-threaded async sensor loop via Tokio; 19 continuous probe types + 364-entry Sensor Lab dispatcher (`src/sensor_lab.rs`) |
 | **Sensor Lab (`#/sensors`)** | 12 pre-configured live/local test items, Run All suite, Push & Syslog tester, searchable 364-sensor catalog, custom Probe Runner Modal |
 | **Network Sensors** | ICMP Ping (3-attempt majority vote), Ping Jitter & MOS, Traceroute, TCP Port / Port Range, HTTP/HTTPS, DNS resolution |
 | **Application Sensors** | SSL/TLS certificate expiry (real days remaining), WebSocket handshake, REST JSON path extraction, HTTP Content match, Apache ModStatus |
@@ -105,15 +105,15 @@
 
 ---
 
-## PRTG 364-Sensor Parity & Sensor Lab
+## Sensor Registry and Sensor Lab
 
-RustPing includes an authoritative reference registry ([`sensor-catalog.json`](sensor-catalog.json)) of **364 unique official Paessler PRTG sensor types** wired into shared real-protocol collectors inside `src/prtg_sensors.rs`:
+The [registry](sensor-catalog.json) lists 364 sensor definitions. The scheduler supports 19 device sensor types.
 
 - **18 Shared Protocol Adapters**: `icmp_ping`, `ping_jitter_qos`, `traceroute_hops`, `tcp_port`, `http_web`, `http_push_receiver`, `tls_security`, `dns_lookup`, `sntp_time`, `mail_protocol` (SMTP/IMAP/POP3), `directory_auth` (LDAP/RADIUS/SIP/TFTP), `database_wire` (PostgreSQL/MySQL/TCP), `storage_file_ftp` (FTP/File Content/Folder), `snmp_protocol` (SNMPv2c), `packet_flow_listener` (NetFlow/IPFIX/sFlow/Syslog/Trap), `os_ssh_host`, `industrial_healthcare` (MQTT/Modbus TCP/OPC UA/HL7 MLLP/DICOM), and `internal_custom`.
-- **Sensor Lab (`#/sensors`)**: Dedicated UI featuring a live coverage KPI strip (`364` total sensors, `37` live network/host collectors, `216` emulator/wire probes, `12/12` pre-built test suite), one-click **Run All Test Items**, **Test Push & Syslog** verification, Category & Lifecycle dropdown filters, and a configurable **Probe Runner Modal**.
+- **Sensor Lab (`#/sensors`)**: Catalog with implementation and lifecycle filters, one-click **Run All Test Items**, **Test Push & Syslog** verification, Category & Lifecycle dropdown filters, and a configurable **Probe Runner Modal**.
 - **Strict Honesty & Opt-In Safety**:
-  - Windows WMI / vendor appliance / missing external dependency sensors explicitly report `blocked` rather than fabricated healthy metrics (`111` sensors require external Windows/vendor hosts or credentials).
-  - Custom script execution (`exe_script`, `exe_script_advanced`, `script_v2`) is **blocked by default** (`ProbeStatus::Blocked`) unless launched with `RUSTPING_ALLOW_SCRIPTS=1`.
+  - Windows WMI / vendor appliance / missing external dependency sensors explicitly report `blocked` rather than fabricated healthy metrics (requirements vary by sensor).
+  - Custom script execution (`exe_script`, `exe_script_advanced`, `script_v2`) is **blocked by default** (`ProbeStatus::Blocked`) unless the operator sets `RUSTPING_ALLOW_SCRIPTS=1` and `RUSTPING_SCRIPT_EXECUTABLE` to a trusted executable.
 
 ---
 
@@ -125,7 +125,7 @@ RustPing supports **19 probe types** that can be combined per device:
 | :--- | :--- | :--- | :--- | :--- |
 | ICMP Ping | `Ping` | ICMP | Host reachability (3-attempt majority vote) | Requires raw socket permissions on Linux |
 | HTTP Check | `Http` | HTTP | Web service response code (2xx/3xx = UP) | Follows up to 10 redirects |
-| HTTPS Check | `Https` | HTTPS | Secure web service response | TLS verified; accepts self-signed |
+| HTTPS Check | `Https` | HTTPS | Secure web service response | TLS certificate validation enabled |
 | TCP Port | `Port` | TCP | Arbitrary TCP port reachability | Specify port number in device config |
 | SNMP Bandwidth | `Bandwidth` | SNMP UDP | `ifInOctets` delta → Mbps throughput | Requires SNMPv2c agent; community string per device |
 | SSL Certificate | `SslCert` | TLS | Real certificate expiry date (days remaining) | Uses `openssl s_client`; warns at < 14 days |
@@ -248,19 +248,22 @@ Run the platform script to check connectivity, pull updates if online (with stas
    ```
    http://127.0.0.1:8000/
    ```
-3. Log in with the default credentials, then add devices via **+ Add Device**, **Auto Discovery**, or run built-in checks in **Sensor Lab** (`#/sensors`).
+3. Log in with your bootstrap credentials, then add devices via **+ Add Device**, **Auto Discovery**, or run built-in checks in **Sensor Lab** (`#/sensors`).
 
 ---
 
-## Default Login Credentials
+## First administrator login
 
-| Field | Value |
-| :--- | :--- |
-| **Username** | `admin` |
-| **Password** | `admin` |
+Before starting a fresh database, set `RUSTPING_INITIAL_ADMIN_SHA256` to the lowercase SHA-256 digest of a unique admin password. For example, in Bash:
 
-> [!IMPORTANT]
-> Change the default password immediately after first login under **Settings → Operators → Change Password**.
+```bash
+read -rsp 'New admin password: ' rustping_password
+echo
+export RUSTPING_INITIAL_ADMIN_SHA256="$(printf %s "$rustping_password" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+unset rustping_password
+```
+
+Sign in as `admin` with the password you chose. Existing installations retain their accounts. Rotate any legacy default password before exposing the service. Use HTTPS for remote access.
 
 ---
 
@@ -340,15 +343,15 @@ All API endpoints require authentication (session cookie) except `/login` and `/
 | `DELETE` | `/logs` | Clear all historical event logs (Admin only) |
 | `GET` | `/export_log` | Export filtered logs as CSV or plaintext |
 
-### PRTG Sensor Lab & Parity Endpoints
+### Sensor Lab Endpoints
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/sensors/catalog` | Full 364-sensor official catalog metadata & lifecycle status |
+| `GET` | `/api/sensors/catalog` | Full 364-sensor catalog metadata & lifecycle status |
 | `GET` | `/api/sensors/test-presets` | List 12 pre-configured Sensor Lab test items |
 | `POST` | `/api/sensors/test` | Execute a single real-protocol or emulator probe |
 | `POST` | `/api/sensors/test-all` | Execute all 12 pre-configured Sensor Lab test items concurrently |
-| `POST` | `/api/sensors/push/<token>` | Ingest JSON metrics into HTTP Push sensor buckets (token-scoped) |
+| `POST` | `/api/sensors/push/<token>` | Ingest JSON metrics using a device-management session and bucket identifier |
 | `POST` | `/api/sensors/packet/<kind>` | Record sample Syslog/Flow/Trap packet counts for receiver probes |
 
 ### Email, Alerts & Notifications
@@ -499,7 +502,7 @@ Navigate to **Network Map** to view your infrastructure relationships:
 │  │  REST API    │   │  Sensor Lab  │   │  Alerts · Settings │  │
 │  └──────┬───────┘   └──────┬───────┘   └────────────────────┘  │
 │         │                  │                                     │
-│         │ 19 Core + 364 PRTG Sensors (18 Protocol Adapters)      │
+│         │ 19 Core + 364 Lab Sensors (18 Protocol Adapters)      │
 │         │  ┌────────────────┴─────────────────────────────────┐  │
 │         │  │ ICMP · HTTP/REST · TLS · DNS · SNTP · SNMP · SSH │  │
 │         │  │ SMTP/IMAP/POP3 · LDAP · DB · FTP · MQTT · Modbus │  │

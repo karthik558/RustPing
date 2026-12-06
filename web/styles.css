@@ -1821,7 +1821,7 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   flex: 1;
 }
 
-/* PRTG Sensor Lab Styles */
+/* Sensor Lab Styles */
 .sensor-preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));

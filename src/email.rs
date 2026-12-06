@@ -1,19 +1,19 @@
 use anyhow::Result;
+use chrono::Utc;
 use lettre::{
-    transport::smtp::authentication::Credentials,
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    transport::smtp::authentication::Credentials, AsyncSmtpTransport, AsyncTransport, Message,
+    Tokio1Executor,
 };
+use log::{debug, error, info};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::collections::HashMap;
+use std::error::Error;
 use std::fs;
 use std::path::Path;
-use log::{info, error, debug};
-use tokio::time::timeout;
+use std::sync::Arc;
 use std::time::Duration;
-use std::error::Error;
-use chrono::Utc;
-use std::collections::HashMap;
+use tokio::sync::RwLock;
+use tokio::time::timeout;
 
 const CONFIG_FILE: &str = "email_config.json";
 const SMTP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -83,7 +83,7 @@ pub struct EmailService {
     device_status_history: Arc<RwLock<HashMap<String, Vec<DeviceStatus>>>>,
 }
 
-fn html_escape(input: &str) -> String {
+pub(crate) fn html_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -107,15 +107,19 @@ fn build_rustping_alert_html(
     http_status: &str,
     bandwidth: &str,
 ) -> String {
-    let ping_color = if ping_status.eq_ignore_ascii_case("Up") || ping_status.eq_ignore_ascii_case("OK") {
-        "#15803d"
-    } else if ping_status == "N/A" {
-        "#64748b"
-    } else {
-        "#dc2626"
-    };
+    let ping_color =
+        if ping_status.eq_ignore_ascii_case("Up") || ping_status.eq_ignore_ascii_case("OK") {
+            "#15803d"
+        } else if ping_status == "N/A" {
+            "#64748b"
+        } else {
+            "#dc2626"
+        };
 
-    let http_color = if http_status.eq_ignore_ascii_case("Up") || http_status.contains("200") || http_status.eq_ignore_ascii_case("OK") {
+    let http_color = if http_status.eq_ignore_ascii_case("Up")
+        || http_status.contains("200")
+        || http_status.eq_ignore_ascii_case("OK")
+    {
         "#15803d"
     } else if http_status == "N/A" {
         "#64748b"
@@ -237,11 +241,10 @@ fn build_rustping_alert_html(
 
 impl EmailService {
     pub fn new() -> Self {
-        let initial_config = Self::load_config_from_file()
-            .unwrap_or_else(|_| {
-                info!("No email configuration file found, using defaults");
-                EmailConfig::default()
-            });
+        let initial_config = Self::load_config_from_file().unwrap_or_else(|_| {
+            info!("No email configuration file found, using defaults");
+            EmailConfig::default()
+        });
 
         Self {
             config: Arc::new(RwLock::new(initial_config)),
@@ -263,9 +266,7 @@ impl EmailService {
         Ok(config)
     }
 
-    async fn save_config_to_file(&self) -> Result<()> {
-        let config = self.config.read().await;
-
+    fn save_config_to_file(config: &EmailConfig) -> Result<()> {
         if config.smtp_server.is_empty() || config.smtp_port == 0 {
             return Err(anyhow::anyhow!("SMTP server and port are required"));
         }
@@ -279,10 +280,24 @@ impl EmailService {
         }
 
         let config_json = serde_json::to_string_pretty(&*config)?;
-        let temp_path = format!("{}.tmp", CONFIG_FILE);
-        fs::write(&temp_path, config_json)?;
-        fs::rename(&temp_path, CONFIG_FILE)?;
-
+        let temp_path = format!("{}.{}.tmp", CONFIG_FILE, uuid::Uuid::new_v4());
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp_path)?;
+        use std::io::Write;
+        if let Err(error) = file
+            .write_all(config_json.as_bytes())
+            .and_then(|_| file.sync_all())
+            .and_then(|_| fs::rename(&temp_path, CONFIG_FILE))
+        {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error.into());
+        }
         info!("Email configuration saved successfully");
         Ok(())
     }
@@ -296,22 +311,18 @@ impl EmailService {
             return Err(anyhow::anyhow!("Sender email and password are required"));
         }
 
-        if new_config.recipients.is_empty() || new_config.recipients.iter().all(|r| r.trim().is_empty()) {
+        if new_config.recipients.is_empty()
+            || new_config.recipients.iter().all(|r| r.trim().is_empty())
+        {
             return Err(anyhow::anyhow!("At least one recipient is required"));
         }
 
-        {
-            let mut config = self.config.write().await;
-            *config = new_config;
-        }
-
-        // Invalidate cached SMTP transport so updated credentials take effect immediately
-        {
-            let mut mailer_lock = self.mailer.write().await;
-            *mailer_lock = None;
-        }
-
-        self.save_config_to_file().await?;
+        // Use the same lock order as transport creation.
+        let mut mailer = self.mailer.write().await;
+        let mut config = self.config.write().await;
+        Self::save_config_to_file(&new_config)?;
+        *config = new_config;
+        *mailer = None;
         Ok(())
     }
 
@@ -320,7 +331,7 @@ impl EmailService {
     }
 
     async fn create_mailer(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
-        let config = self.config.read().await;
+        let config = self.config.read().await.clone();
 
         if config.sender_email.is_empty()
             || config.sender_password.is_empty()
@@ -336,7 +347,10 @@ impl EmailService {
             config.smtp_username.trim().to_string()
         };
 
-        debug!("Creating SMTP connection to {}:{}", config.smtp_server, config.smtp_port);
+        debug!(
+            "Creating SMTP connection to {}:{}",
+            config.smtp_server, config.smtp_port
+        );
 
         let creds = Credentials::new(auth_user, config.sender_password.clone());
 
@@ -355,7 +369,8 @@ impl EmailService {
             .build();
 
         debug!("Testing SMTP connection...");
-        timeout(SMTP_TIMEOUT, mailer.test_connection()).await
+        timeout(SMTP_TIMEOUT, mailer.test_connection())
+            .await
             .map_err(|_| anyhow::anyhow!("SMTP connection timed out"))??;
         debug!("SMTP connection test successful");
 
@@ -372,7 +387,12 @@ impl EmailService {
     }
 
     #[allow(dead_code)]
-    pub async fn add_notification(&self, device_name: &str, status: &str, log_data: &LogData) -> Result<()> {
+    pub async fn add_notification(
+        &self,
+        device_name: &str,
+        status: &str,
+        log_data: &LogData,
+    ) -> Result<()> {
         let device_status = DeviceStatus {
             name: device_name.to_string(),
             status: status.to_string(),
@@ -385,29 +405,35 @@ impl EmailService {
         };
 
         let mut history = self.device_status_history.write().await;
-        let device_history = history.entry(device_name.to_string()).or_insert_with(Vec::new);
+        let device_history = history
+            .entry(device_name.to_string())
+            .or_insert_with(Vec::new);
         device_history.push(device_status.clone());
 
-        let cutoff_time = Utc::now() - chrono::Duration::seconds(LOG_COLLECTION_PERIOD.as_secs() as i64);
+        let cutoff_time =
+            Utc::now() - chrono::Duration::seconds(LOG_COLLECTION_PERIOD.as_secs() as i64);
         device_history.retain(|status| {
-            if let Ok(timestamp) = chrono::NaiveDateTime::parse_from_str(&status.timestamp, "%Y-%m-%d %H:%M:%S") {
+            if let Ok(timestamp) =
+                chrono::NaiveDateTime::parse_from_str(&status.timestamp, "%Y-%m-%d %H:%M:%S")
+            {
                 timestamp >= cutoff_time.naive_utc()
             } else {
                 false
             }
         });
 
+        drop(history);
         if status != "OK" && status != "Up" {
             let mut notifications = self.pending_notifications.write().await;
             notifications.push(device_status);
         }
 
-        let last_notification = *self.last_notification.read().await;
+        let mut last_notification = self.last_notification.write().await;
         let now = Utc::now();
-        let time_diff = (now - last_notification).num_seconds();
+        let time_diff = (now - *last_notification).num_seconds();
         if time_diff >= NOTIFICATION_INTERVAL.as_secs() as i64 {
             self.send_batch_notification().await?;
-            *self.last_notification.write().await = now;
+            *last_notification = now;
         }
 
         Ok(())
@@ -415,25 +441,46 @@ impl EmailService {
 
     #[allow(dead_code)]
     async fn send_batch_notification(&self) -> Result<()> {
-        let notifications = self.pending_notifications.read().await;
-        let history = self.device_status_history.read().await;
-        if notifications.is_empty() && history.is_empty() {
+        let pending_count = self.pending_notifications.read().await.len();
+        let history = self.device_status_history.read().await.clone();
+        if pending_count == 0 && history.is_empty() {
             return Ok(());
         }
 
-        let config = self.config.read().await;
+        let config = self.config.read().await.clone();
         let now = Utc::now();
         let date = now.format("%Y-%m-%d %H:%M:%S").to_string();
 
         let total_devices = history.len();
-        let ok_devices = history.values().filter(|h| h.last().map_or(false, |s| s.status == "OK" || s.status == "Up")).count();
+        let ok_devices = history
+            .values()
+            .filter(|h| {
+                h.last()
+                    .map_or(false, |s| s.status == "OK" || s.status == "Up")
+            })
+            .count();
         let failed_devices = total_devices.saturating_sub(ok_devices);
 
         let html_body = build_rustping_alert_html(
-            if failed_devices > 0 { "INCIDENT DIGEST" } else { "STATUS REPORT" },
-            if failed_devices > 0 { "#fef2f2" } else { "#ecfdf5" },
-            if failed_devices > 0 { "#dc2626" } else { "#15803d" },
-            &format!("RustPing Fleet Summary ({}/{} Healthy)", ok_devices, total_devices),
+            if failed_devices > 0 {
+                "INCIDENT DIGEST"
+            } else {
+                "STATUS REPORT"
+            },
+            if failed_devices > 0 {
+                "#fef2f2"
+            } else {
+                "#ecfdf5"
+            },
+            if failed_devices > 0 {
+                "#dc2626"
+            } else {
+                "#15803d"
+            },
+            &format!(
+                "RustPing Fleet Summary ({}/{} Healthy)",
+                ok_devices, total_devices
+            ),
             &format!("Scheduled monitoring digest generated at {}", date),
             &format!("{} Monitored Hosts", total_devices),
             "Fleet Summary",
@@ -469,19 +516,22 @@ impl EmailService {
             Ok(Ok(_)) => {
                 info!("Batch notification email sent successfully");
                 let mut notifications = self.pending_notifications.write().await;
-                notifications.clear();
+                notifications.drain(..pending_count);
                 Ok(())
             }
             Ok(Err(e)) => {
                 error!("Failed to send batch notification email: {}", e);
-                Err(anyhow::anyhow!("Failed to send batch notification email: {}", e))
+                Err(anyhow::anyhow!(
+                    "Failed to send batch notification email: {}",
+                    e
+                ))
             }
             Err(_) => Err(anyhow::anyhow!("Batch notification timed out")),
         }
     }
 
     pub async fn send_email(&self, device_name: &str, log_data: &LogData) -> Result<()> {
-        let config = self.config.read().await;
+        let config = self.config.read().await.clone();
 
         if config.recipients.is_empty() {
             return Err(anyhow::anyhow!("No recipients configured"));
@@ -491,12 +541,16 @@ impl EmailService {
             return Err(anyhow::anyhow!("Sender email or password not configured"));
         }
 
-        debug!("Preparing RustPing HTML alert email for device {}", device_name);
+        debug!(
+            "Preparing RustPing HTML alert email for device {}",
+            device_name
+        );
 
         let subject = if config.email_subject.trim().is_empty() {
             format!("[RustPing Alert] Host Down: {}", device_name)
         } else {
-            config.email_subject
+            config
+                .email_subject
                 .replace("{device_name}", device_name)
                 .replace("{date}", &log_data.date)
                 .replace("{time}", &log_data.time)
@@ -511,7 +565,10 @@ impl EmailService {
                 "#ecfdf5",
                 "#15803d",
                 format!("{} is back online", device_name),
-                format!("Target {} recovered and passed health checks.", log_data.device_ip),
+                format!(
+                    "Target {} recovered and passed health checks.",
+                    log_data.device_ip
+                ),
             )
         } else {
             (
@@ -555,22 +612,30 @@ impl EmailService {
 
         match timeout(SMTP_TIMEOUT, mailer.send(email)).await {
             Ok(Ok(_)) => {
-                info!("Alert email sent to {} recipients for device {}", config.recipients.len(), device_name);
+                info!(
+                    "Alert email sent to {} recipients for device {}",
+                    config.recipients.len(),
+                    device_name
+                );
                 Ok(())
             }
             Ok(Err(e)) => {
                 error!("Failed to send alert email: {}", e);
-                if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>()) {
+                if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>())
+                {
                     error!("IO error details: {}", io_error);
                 }
                 Err(anyhow::anyhow!("Failed to send alert email: {}", e))
             }
-            Err(_) => Err(anyhow::anyhow!("Alert email send timed out after {} seconds", SMTP_TIMEOUT.as_secs())),
+            Err(_) => Err(anyhow::anyhow!(
+                "Alert email send timed out after {} seconds",
+                SMTP_TIMEOUT.as_secs()
+            )),
         }
     }
 
     pub async fn send_test_email(&self, test_email: &str) -> Result<()> {
-        let config = self.config.read().await;
+        let config = self.config.read().await.clone();
 
         if config.sender_email.is_empty() || config.sender_password.is_empty() {
             return Err(anyhow::anyhow!("Sender email or password not configured"));
@@ -613,12 +678,16 @@ impl EmailService {
             }
             Ok(Err(e)) => {
                 error!("Failed to send test email: {}", e);
-                if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>()) {
+                if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>())
+                {
                     error!("IO error details: {}", io_error);
                 }
                 Err(anyhow::anyhow!("Failed to send test email: {}", e))
             }
-            Err(_) => Err(anyhow::anyhow!("Test email send timed out after {} seconds", SMTP_TIMEOUT.as_secs())),
+            Err(_) => Err(anyhow::anyhow!(
+                "Test email send timed out after {} seconds",
+                SMTP_TIMEOUT.as_secs()
+            )),
         }
     }
 }

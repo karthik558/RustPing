@@ -1,11 +1,17 @@
 // src/db.rs
-use rusqlite::{params, Connection, Result};
-use std::sync::{Arc, Mutex};
-use log::info;
-use crate::models::{Device, SensorType, User, UserRole, UserPermissions, SiteSettings, StatusPage, MaintenanceWindow, AuditLog};
-use uuid::Uuid;
+use crate::models::{
+    AuditLog, Device, MaintenanceWindow, SensorType, SiteSettings, StatusPage, User,
+    UserPermissions, UserRole,
+};
 use chrono::Utc;
+use log::info;
+use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::fs;
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+#[cfg(test)]
+pub const TEST_LOGIN: &str = "test-only-login";
 
 #[derive(Clone)]
 pub struct Database {
@@ -15,6 +21,7 @@ pub struct Database {
 impl Database {
     pub fn new(db_path: &str) -> Result<Self> {
         let conn = Connection::open(db_path)?;
+        conn.pragma_update(None, "foreign_keys", true)?;
         let db = Database {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -25,7 +32,7 @@ impl Database {
 
     fn init_schema(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        
+
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS organizations (
@@ -54,6 +61,14 @@ impl Database {
                 FOREIGN KEY (org_id) REFERENCES organizations(id)
             );
 
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                expires INTEGER NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS invalidate_password_sessions AFTER UPDATE OF password_hash ON users
+            BEGIN DELETE FROM sessions WHERE user_id=NEW.id; END;
+            CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
             CREATE TABLE IF NOT EXISTS site_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -162,7 +177,8 @@ impl Database {
     }
 
     fn seed_defaults(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let mut guard = self.conn.lock().unwrap();
+        let conn = guard.transaction()?;
 
         // Seed default Organization if empty
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM organizations", [], |r| r.get(0))?;
@@ -191,12 +207,16 @@ impl Database {
             conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?
         };
 
-        // Seed Admin user if empty (default username: admin, default pass_hash for 'admin')
+        // Bootstrap only an empty account table.
         let default_perms = serde_json::to_string(&UserPermissions::default()).unwrap_or_default();
-        let default_hash = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918"; // SHA256 of 'admin'
-
-        let user_count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
+        let user_count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
         if user_count == 0 {
+            #[cfg(test)]
+            let default_hash = TEST_LOGIN.to_string();
+            #[cfg(not(test))]
+            let default_hash = std::env::var("RUSTPING_INITIAL_ADMIN_SHA256").ok()
+                .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                .expect("Set RUSTPING_INITIAL_ADMIN_SHA256 to the SHA-256 digest of a unique initial admin password");
             let id = Uuid::new_v4().to_string();
             let now = Utc::now().to_rfc3339();
 
@@ -211,17 +231,14 @@ impl Database {
                 [],
             );
             let _ = conn.execute(
-                "UPDATE users SET password_hash=?1 WHERE (password_hash IS NULL OR password_hash='') AND (username='admin' OR email='admin@rustping.local')",
-                params![default_hash],
-            );
-            let _ = conn.execute(
                 "UPDATE users SET permissions=?1 WHERE permissions IS NULL OR permissions=''",
                 params![default_perms],
             );
         }
 
         // Seed Default Public Status Page if empty
-        let sp_count: i64 = conn.query_row("SELECT COUNT(*) FROM status_pages", [], |r| r.get(0))?;
+        let sp_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM status_pages", [], |r| r.get(0))?;
         if sp_count == 0 {
             let id = Uuid::new_v4().to_string();
             let now = Utc::now().to_rfc3339();
@@ -232,50 +249,90 @@ impl Database {
         }
 
         // Seed Default Site Settings if empty
-        let settings_count: i64 = conn.query_row("SELECT COUNT(*) FROM site_settings", [], |r| r.get(0))?;
+        let settings_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM site_settings", [], |r| r.get(0))?;
         if settings_count == 0 {
             let defaults = SiteSettings::default();
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["graph_style", defaults.graph_style]);
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["density", defaults.density]);
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["refresh_rate", defaults.refresh_rate.to_string()]);
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["time_format", defaults.time_format]);
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["site_name", defaults.site_name]);
-            let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES (?1, ?2)", params!["alert_emails_enabled", "true"]);
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["graph_style", defaults.graph_style],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["density", defaults.density],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["refresh_rate", defaults.refresh_rate.to_string()],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["time_format", defaults.time_format],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["site_name", defaults.site_name],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["alert_emails_enabled", "true"],
+            );
         }
 
         // Migrate devices from devices.json if database devices table is empty
         let dev_count: i64 = conn.query_row("SELECT COUNT(*) FROM devices", [], |r| r.get(0))?;
-        if dev_count == 0 {
+        let imported: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM site_settings WHERE key='legacy_devices_imported')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !imported && dev_count == 0 {
             if let Ok(data) = fs::read_to_string("devices.json") {
                 if let Ok(file_devices) = serde_json::from_str::<Vec<serde_json::Value>>(&data) {
                     for dev in file_devices {
                         let id = Uuid::new_v4().to_string();
-                        let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown Device");
-                        let ip = dev.get("ip").and_then(|v| v.as_str()).unwrap_or("127.0.0.1");
-                        let category = dev.get("category").and_then(|v| v.as_str()).unwrap_or("Server");
-                        let sensors_json = serde_json::to_string(dev.get("sensors").unwrap_or(&serde_json::json!(["Ping"]))).unwrap_or_default();
+                        let name = dev
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Unknown Device");
+                        let ip = dev
+                            .get("ip")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("127.0.0.1");
+                        let category = dev
+                            .get("category")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Server");
+                        let sensors_json = serde_json::to_string(
+                            dev.get("sensors").unwrap_or(&serde_json::json!(["Ping"])),
+                        )
+                        .unwrap_or_default();
                         let http_path = dev.get("http_path").and_then(|v| v.as_str());
                         let port = dev.get("port").and_then(|v| v.as_u64()).map(|p| p as u16);
                         let snmp_community = dev.get("snmp_community").and_then(|v| v.as_str());
                         let parent_device = dev.get("parent_device").and_then(|v| v.as_str());
 
-                        let _ = conn.execute(
+                        conn.execute(
                             "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                             params![id, ws_id, name, ip, category, sensors_json, http_path, port, snmp_community, parent_device],
-                        );
+                        )?;
                     }
                     info!("Successfully migrated devices from devices.json into SQLite database.");
                 }
             }
         }
 
-        Ok(())
+        conn.execute(
+            "INSERT OR IGNORE INTO site_settings VALUES ('legacy_devices_imported', '1')",
+            [],
+        )?;
+        conn.commit()
     }
 
     pub fn get_devices(&self) -> Result<Vec<Device>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status FROM devices")?;
-        
+
         let device_rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
             let name: String = row.get(1)?;
@@ -303,7 +360,8 @@ impl Database {
             let disk_space: Option<String> = row.get(23)?;
             let ws_status: Option<String> = row.get(24)?;
 
-            let sensors: Vec<SensorType> = serde_json::from_str(&sensors_raw).unwrap_or_else(|_| vec![SensorType::Ping]);
+            let sensors: Vec<SensorType> =
+                serde_json::from_str(&sensors_raw).unwrap_or_else(|_| vec![SensorType::Ping]);
 
             Ok(Device {
                 id: Some(id),
@@ -343,9 +401,13 @@ impl Database {
 
     pub fn save_device(&self, device: &Device) -> Result<String> {
         let conn = self.conn.lock().unwrap();
-        let id = device.id.clone().unwrap_or_else(|| Uuid::new_v4().to_string());
-        
-        let ws_id: String = conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
+        let id = device
+            .id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+        let ws_id: String =
+            conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
         let sensors_json = serde_json::to_string(&device.sensors).unwrap_or_default();
 
         conn.execute(
@@ -366,18 +428,37 @@ impl Database {
         Ok(id)
     }
 
-    pub fn update_device_statuses(&self, name: &str, ping: Option<&str>, http: Option<&str>, bw: Option<f64>, ssl: Option<&str>, dns: Option<&str>, db: Option<&str>, ssh: Option<&str>, smtp: Option<&str>, ntp: Option<&str>, ftp: Option<&str>, jitter: Option<&str>, http_lat: Option<&str>, packet: Option<&str>, cpu: Option<&str>, disk: Option<&str>, ws: Option<&str>) -> Result<()> {
+    pub fn update_device_statuses(
+        &self,
+        id: &str,
+        ping: Option<&str>,
+        http: Option<&str>,
+        bw: Option<f64>,
+        ssl: Option<&str>,
+        dns: Option<&str>,
+        db: Option<&str>,
+        ssh: Option<&str>,
+        smtp: Option<&str>,
+        ntp: Option<&str>,
+        ftp: Option<&str>,
+        jitter: Option<&str>,
+        http_lat: Option<&str>,
+        packet: Option<&str>,
+        cpu: Option<&str>,
+        disk: Option<&str>,
+        ws: Option<&str>,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE devices SET ping_status=?1, http_status=?2, bandwidth_usage=?3, ssl_status=?4, dns_status=?5, db_status=?6, ssh_status=?7, smtp_status=?8, ntp_status=?9, ftp_status=?10, jitter_status=?11, http_latency=?12, packet_loss=?13, cpu_load=?14, disk_space=?15, ws_status=?16 WHERE name=?17",
-            params![ping, http, bw, ssl, dns, db, ssh, smtp, ntp, ftp, jitter, http_lat, packet, cpu, disk, ws, name],
+            "UPDATE devices SET ping_status=?1, http_status=?2, bandwidth_usage=?3, ssl_status=?4, dns_status=?5, db_status=?6, ssh_status=?7, smtp_status=?8, ntp_status=?9, ftp_status=?10, jitter_status=?11, http_latency=?12, packet_loss=?13, cpu_load=?14, disk_space=?15, ws_status=?16 WHERE id=?17",
+            params![ping, http, bw, ssl, dns, db, ssh, smtp, ntp, ftp, jitter, http_lat, packet, cpu, disk, ws, id],
         )?;
         Ok(())
     }
 
-    pub fn delete_device(&self, name: &str) -> Result<()> {
+    pub fn delete_device_by_id(&self, id: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM devices WHERE name=?1", params![name])?;
+        conn.execute("DELETE FROM devices WHERE id=?1", params![id])?;
         Ok(())
     }
 
@@ -388,7 +469,8 @@ impl Database {
         let rows = stmt.query_map([], |row| {
             let role_str: String = row.get(5)?;
             let perms_str: String = row.get(6)?;
-            let permissions: UserPermissions = serde_json::from_str(&perms_str).unwrap_or_default();
+            let permissions: UserPermissions =
+                serde_json::from_str(&perms_str).map_err(|_| rusqlite::Error::InvalidQuery)?;
 
             Ok(User {
                 id: row.get(0)?,
@@ -409,9 +491,17 @@ impl Database {
         Ok(users)
     }
 
-    pub fn add_user(&self, username: &str, email: &str, password_hash: &str, role: UserRole, permissions: &UserPermissions) -> Result<User> {
+    pub fn add_user(
+        &self,
+        username: &str,
+        email: &str,
+        password_hash: &str,
+        role: UserRole,
+        permissions: &UserPermissions,
+    ) -> Result<User> {
         let conn = self.conn.lock().unwrap();
-        let org_id: String = conn.query_row("SELECT id FROM organizations LIMIT 1", [], |r| r.get(0))?;
+        let org_id: String =
+            conn.query_row("SELECT id FROM organizations LIMIT 1", [], |r| r.get(0))?;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let perms_json = serde_json::to_string(permissions).unwrap_or_default();
@@ -453,12 +543,43 @@ impl Database {
         let mut stmt = conn.prepare("SELECT id, org_id, username, email, password_hash, role, permissions, created_at FROM users WHERE username=?1 AND password_hash=?2")?;
         let mut rows = stmt.query(params![username, password_hash])?;
 
-        if let Some(row) = rows.next()? {
+        rows.next()?.map(Self::read_user).transpose()
+    }
+
+    pub fn start_session(&self, id: &str) -> Result<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM sessions WHERE expires <= unixepoch()", [])?;
+        let token = Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO sessions VALUES (?1, ?2, unixepoch()+7200)",
+            params![token, id],
+        )?;
+        Ok(token)
+    }
+
+    pub fn end_session(&self, token: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM sessions WHERE token=?1", [token])?;
+        Ok(())
+    }
+
+    pub fn session_user(&self, token: &str) -> Result<Option<User>> {
+        self.conn.lock().unwrap().query_row(
+            "SELECT u.id, u.org_id, u.username, u.email, u.password_hash, u.role, u.permissions, u.created_at
+             FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.token=?1 AND s.expires>unixepoch()",
+            [token], Self::read_user).optional()
+    }
+
+    fn read_user(row: &rusqlite::Row<'_>) -> Result<User> {
+        {
             let role_str: String = row.get(5)?;
             let perms_str: String = row.get(6)?;
-            let permissions: UserPermissions = serde_json::from_str(&perms_str).unwrap_or_default();
+            let permissions: UserPermissions =
+                serde_json::from_str(&perms_str).map_err(|_| rusqlite::Error::InvalidQuery)?;
 
-            Ok(Some(User {
+            Ok(User {
                 id: row.get(0)?,
                 org_id: row.get(1)?,
                 username: row.get(2)?,
@@ -467,9 +588,7 @@ impl Database {
                 role: UserRole::from_str(&role_str),
                 permissions,
                 created_at: row.get(7)?,
-            }))
-        } else {
-            Ok(None)
+            })
         }
     }
 
@@ -478,35 +597,80 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut settings = SiteSettings::default();
 
-        if let Ok(graph_style) = conn.query_row("SELECT value FROM site_settings WHERE key='graph_style'", [], |r| r.get::<_, String>(0)) {
+        if let Ok(graph_style) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='graph_style'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
             settings.graph_style = graph_style;
         }
-        if let Ok(density) = conn.query_row("SELECT value FROM site_settings WHERE key='density'", [], |r| r.get::<_, String>(0)) {
+        if let Ok(density) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='density'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
             settings.density = density;
         }
-        if let Ok(refresh_rate) = conn.query_row("SELECT value FROM site_settings WHERE key='refresh_rate'", [], |r| r.get::<_, String>(0)) {
+        if let Ok(refresh_rate) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='refresh_rate'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
             if let Ok(rate) = refresh_rate.parse::<u32>() {
                 settings.refresh_rate = rate;
             }
         }
-        if let Ok(time_format) = conn.query_row("SELECT value FROM site_settings WHERE key='time_format'", [], |r| r.get::<_, String>(0)) {
+        if let Ok(time_format) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='time_format'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
             settings.time_format = time_format;
         }
-        if let Ok(site_name) = conn.query_row("SELECT value FROM site_settings WHERE key='site_name'", [], |r| r.get::<_, String>(0)) {
+        if let Ok(site_name) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='site_name'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
             settings.site_name = site_name;
         }
 
+        settings.alert_emails_enabled = conn
+            .query_row(
+                "SELECT value FROM site_settings WHERE key='alert_emails_enabled'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .as_deref()
+            .unwrap_or("true")
+            == "true";
         Ok(settings)
     }
 
     pub fn save_site_settings(&self, settings: &SiteSettings) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES ('graph_style', ?1) ON CONFLICT(key) DO UPDATE SET value=?1", params![settings.graph_style]);
-        let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES ('density', ?1) ON CONFLICT(key) DO UPDATE SET value=?1", params![settings.density]);
-        let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES ('refresh_rate', ?1) ON CONFLICT(key) DO UPDATE SET value=?1", params![settings.refresh_rate.to_string()]);
-        let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES ('time_format', ?1) ON CONFLICT(key) DO UPDATE SET value=?1", params![settings.time_format]);
-        let _ = conn.execute("INSERT INTO site_settings (key, value) VALUES ('site_name', ?1) ON CONFLICT(key) DO UPDATE SET value=?1", params![settings.site_name]);
-        Ok(())
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for (key, value) in [
+            ("graph_style", settings.graph_style.clone()),
+            ("density", settings.density.clone()),
+            ("refresh_rate", settings.refresh_rate.to_string()),
+            ("time_format", settings.time_format.clone()),
+            ("site_name", settings.site_name.clone()),
+            (
+                "alert_emails_enabled",
+                settings.alert_emails_enabled.to_string(),
+            ),
+        ] {
+            tx.execute("INSERT INTO site_settings (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,value])?;
+        }
+        tx.commit()
+    }
+
+    pub fn alerts_suppressed(&self, at: &str) -> Result<bool> {
+        self.conn.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM maintenance_windows WHERE suppress_alerts=1 AND julianday(start_time)<=julianday(?1) AND julianday(end_time)>julianday(?1))",
+            [at], |row| row.get(0))
     }
 
     pub fn get_status_pages(&self) -> Result<Vec<StatusPage>> {
@@ -533,9 +697,16 @@ impl Database {
         Ok(pages)
     }
 
-    pub fn create_status_page(&self, title: &str, slug: &str, description: &str, is_public: bool) -> Result<StatusPage> {
+    pub fn create_status_page(
+        &self,
+        title: &str,
+        slug: &str,
+        description: &str,
+        is_public: bool,
+    ) -> Result<StatusPage> {
         let conn = self.conn.lock().unwrap();
-        let ws_id: String = conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
+        let ws_id: String =
+            conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let pub_val = if is_public { 1 } else { 0 };
@@ -579,9 +750,15 @@ impl Database {
         Ok(windows)
     }
 
-    pub fn add_maintenance_window(&self, title: &str, start_time: &str, end_time: &str) -> Result<MaintenanceWindow> {
+    pub fn add_maintenance_window(
+        &self,
+        title: &str,
+        start_time: &str,
+        end_time: &str,
+    ) -> Result<MaintenanceWindow> {
         let conn = self.conn.lock().unwrap();
-        let ws_id: String = conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
+        let ws_id: String =
+            conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
         let id = Uuid::new_v4().to_string();
 
         conn.execute(
@@ -601,7 +778,9 @@ impl Database {
 
     pub fn log_audit(&self, user_email: &str, action: &str, details: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        let org_id: String = conn.query_row("SELECT id FROM organizations LIMIT 1", [], |r| r.get(0)).unwrap_or_default();
+        let org_id: String = conn
+            .query_row("SELECT id FROM organizations LIMIT 1", [], |r| r.get(0))
+            .unwrap_or_default();
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
 
@@ -633,7 +812,15 @@ impl Database {
         Ok(logs)
     }
 
-    pub fn add_sensor_log(&self, device_name: &str, device_ip: &str, ping: &str, http: &str, bw: &str, timestamp: &str) -> Result<()> {
+    pub fn add_sensor_log(
+        &self,
+        device_name: &str,
+        device_ip: &str,
+        ping: &str,
+        http: &str,
+        bw: &str,
+        timestamp: &str,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let id = Uuid::new_v4().to_string();
         conn.execute(
@@ -655,7 +842,9 @@ impl Database {
             let ts: String = row.get(5)?;
 
             let device = format!("{} ({})", name, ip);
-            let down = ping.to_lowercase() == "fail" || ping.to_lowercase() == "down";
+            let down = ["fail", "down", "unreachable"]
+                .iter()
+                .any(|v| ping.eq_ignore_ascii_case(v) || http.eq_ignore_ascii_case(v));
             let ts_parts: Vec<&str> = ts.split(' ').collect();
             let date = ts_parts.get(0).unwrap_or(&"").to_string();
             let time = ts_parts.get(1).unwrap_or(&"").to_string();
@@ -685,23 +874,22 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_sensor_logs_by_date_range(
+    pub fn visit_sensor_logs_by_date_range(
         &self,
         start_date: Option<&str>,
         end_date: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<serde_json::Value>> {
+        mut visit: impl FnMut(serde_json::Value),
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp
              FROM sensor_logs
              WHERE (?1 IS NULL OR substr(timestamp, 1, 10) >= ?1)
                AND (?2 IS NULL OR substr(timestamp, 1, 10) <= ?2)
-             ORDER BY rowid DESC
-             LIMIT ?3",
+             ORDER BY rowid DESC",
         )?;
 
-        let rows = stmt.query_map(params![start_date, end_date, limit as i64], |row| {
+        let rows = stmt.query_map(params![start_date, end_date], |row| {
             let name: String = row.get(0)?;
             let ip: String = row.get(1)?;
             let ping: String = row.get(2)?;
@@ -733,11 +921,10 @@ impl Database {
             }))
         })?;
 
-        let mut logs = Vec::new();
         for r in rows {
-            logs.push(r?);
+            visit(r?);
         }
-        Ok(logs)
+        Ok(())
     }
 
     pub fn add_notification(

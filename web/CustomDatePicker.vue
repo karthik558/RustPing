@@ -122,15 +122,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="rp-date" :class="{ open }">
-    <button type="button" class="rp-date-trigger" @click="open = !open">
+    <button type="button" class="rp-date-trigger" :aria-expanded="open" @click="open = !open">
       <Calendar :size="14" class="rp-date-icon" />
       <span>{{ displayValue }}</span>
     </button>
     <div v-if="open" class="rp-date-popover">
       <div class="rp-date-head">
-        <button type="button" class="rp-date-nav" @click="prevMonth"><ChevronLeft :size="14" /></button>
+        <button type="button" class="rp-date-nav" aria-label="Previous month" @click="prevMonth"><ChevronLeft :size="14" /></button>
         <strong>{{ monthNames[viewMonth] }} {{ viewYear }}</strong>
-        <button type="button" class="rp-date-nav" @click="nextMonth"><ChevronRight :size="14" /></button>
+        <button type="button" class="rp-date-nav" aria-label="Next month" @click="nextMonth"><ChevronRight :size="14" /></button>
       </div>
       <div class="rp-date-weekdays">
         <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
             type="button"
             class="rp-date-cell"
             :class="{ today: cell.isToday, selected: cell.isSelected }"
-            @click="pickDate(cell.iso)"
+            :aria-label="cell.iso" :aria-pressed="cell.isSelected" @click="pickDate(cell.iso)"
           >
             {{ cell.day }}
           </button>

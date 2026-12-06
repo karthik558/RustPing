@@ -23,7 +23,7 @@ function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   localStorage.setItem('rustping-sidebar-collapsed', sidebarCollapsed.value)
 }
-const currentUser = ref(JSON.parse(sessionStorage.getItem('currentUser') || 'null'))
+const currentUser = ref(null)
 const devices = ref([])
 const logs = ref([])
 const loading = ref(false)
@@ -55,8 +55,8 @@ const reportData = reactive({
     total_checks: 0,
     passed_checks: 0,
     failed_checks: 0,
-    uptime_pct: 100,
-    avg_bandwidth_mbps: 0
+    uptime_pct: null,
+    avg_bandwidth_mbps: null
   },
   devices: [],
   logs: []
@@ -110,43 +110,10 @@ async function loadReportData() {
     reportData.devices = data.devices || []
     reportData.logs = data.logs || []
   } catch {
-    const devs = reportFilteredDevices.value
-    const filteredLogs = logs.value.filter(l => {
-      const d = l.date || (l.timestamp || '').slice(0, 10)
-      if (reportStartDate.value && d && d < reportStartDate.value) return false
-      if (reportEndDate.value && d && d > reportEndDate.value) return false
-      if (selectedReportDevice.value !== 'all' && !(l.device || '').toLowerCase().includes(selectedReportDevice.value.toLowerCase())) return false
-      return true
-    })
-    const passed = filteredLogs.filter(l => !l.down).length
-    const failed = filteredLogs.length - passed
-    reportData.summary = {
-      start_date: reportStartDate.value || 'All',
-      end_date: reportEndDate.value || 'All',
-      device_count: devs.length,
-      online_count: devs.filter(d => d.ping_status === 'Up').length,
-      offline_count: devs.filter(d => d.ping_status !== 'Up').length,
-      total_checks: filteredLogs.length,
-      passed_checks: passed,
-      failed_checks: failed,
-      uptime_pct: filteredLogs.length ? Math.round((passed / filteredLogs.length) * 1000) / 10 : 100,
-      avg_bandwidth_mbps: 0
-    }
-    reportData.devices = devs.map(d => ({
-      name: d.name,
-      ip: d.ip,
-      category: d.category,
-      sensors: d.sensors || [],
-      current_status: d.ping_status || 'Checking',
-      http_status: d.http_status || 'N/A',
-      total_checks: 0,
-      passed_checks: 0,
-      failed_checks: 0,
-      uptime_pct: d.ping_status === 'Up' ? 100 : 0,
-      avg_bandwidth_mbps: d.bandwidth_usage || null,
-      last_checked: '—'
-    }))
-    reportData.logs = filteredLogs.slice(0, 200)
+    reportData.devices = []
+    reportData.logs = []
+    reportData.summary = { uptime_pct: null, avg_bandwidth_mbps: null, total_checks: 0, passed_checks: 0, failed_checks: 0, online_count: 0, offline_count: 0 }
+    flash('Report data is unavailable.')
   } finally {
     reportLoading.value = false
   }
@@ -257,7 +224,7 @@ const commandPaletteItems = computed(() => {
   const items = [
     { type: 'nav', label: 'Go to Dashboard', icon: LayoutDashboard, action: () => go('dashboard') },
     { type: 'nav', label: 'Go to Device Inventory', icon: Server, action: () => go('devices') },
-    { type: 'nav', label: 'Go to Sensor Lab (364 PRTG)', icon: CircleGauge, action: () => go('sensors') },
+    { type: 'nav', label: 'Go to Sensor Lab', icon: CircleGauge, action: () => go('sensors') },
     { type: 'nav', label: 'Go to Network Map', icon: Network, action: () => go('map') },
     { type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') },
     { type: 'nav', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
@@ -290,17 +257,9 @@ function executeCmdItem(item) {
 
 const showDeviceModal = ref(false)
 const showUserModal = ref(false)
-const appUsers = ref(JSON.parse(localStorage.getItem('users') || 'null') || [])
-
-if (!appUsers.value || appUsers.value.length === 0) {
-  appUsers.value = [{
-    username: 'admin',
-    role: 'Admin',
-    passwordHash: '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918',
-    permissions: { manage_devices: true, view_logs: true, manage_settings: true, manage_users: true }
-  }]
-  localStorage.setItem('users', JSON.stringify(appUsers.value))
-}
+const statusPages = ref([])
+const appUsers = ref([])
+localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
 const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], http_path: '', port: null, snmp_community: 'public', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
@@ -436,7 +395,7 @@ async function loadSystemInfo() {
 }
 
 // ==========================================
-// PRTG 364-SENSOR PARITY & SENSOR LAB
+// SENSOR LAB
 // ==========================================
 const sensorCatalog = ref([])
 const sensorCatalogMeta = reactive({ source: '', retrieved_utc: '', count: 0 })
@@ -802,7 +761,7 @@ const chartAxisLabels = computed(() => {
   return [ts[0], ts[Math.floor(ts.length * 0.33)], ts[Math.floor(ts.length * 0.66)], ts[ts.length - 1]]
 })
 
-const throughputData = ref([24,29,27,36,34,44,41,52,48,58,54,63,59,68,64,72,67,71,62,69,58,64,55,61])
+const throughputData = ref([])
 const throughputMax = computed(() => {
   const max = Math.max(...throughputData.value, 10)
   return Math.ceil(max / 20) * 20
@@ -810,14 +769,14 @@ const throughputMax = computed(() => {
 const polylinePoints = computed(() => {
   const max = throughputMax.value
   return throughputData.value.map((n, i) => {
-    const x = 44 + (i / (throughputData.value.length - 1)) * 504
+    const x = 44 + (i / Math.max(1, throughputData.value.length - 1)) * 504
     const y = 148 - (Math.min(n, max) / max) * 132
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
 })
 const polygonPoints = computed(() => `44,148 ${polylinePoints.value} 548,148`)
 
-const latencyData = ref([14,16,15,18,21,23,19,17,15,14,13,17,28,32,25,20,17,15,14,16,15,16,14,13])
+const latencyData = ref([])
 const latencyMax = computed(() => {
   const max = Math.max(...latencyData.value, 20)
   return Math.ceil(max / 20) * 20
@@ -825,17 +784,17 @@ const latencyMax = computed(() => {
 const latencyPolyline = computed(() => {
   const max = latencyMax.value
   return latencyData.value.map((n, i) => {
-    const x = 44 + (i / (latencyData.value.length - 1)) * 504
+    const x = 44 + (i / Math.max(1, latencyData.value.length - 1)) * 504
     const y = 148 - (Math.min(n, max) / max) * 132
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
 })
 const latencyPolygon = computed(() => `44,148 ${latencyPolyline.value} 548,148`)
 
-const uptimeHistory = ref(Array.from({length: 48}, (_, i) => i !== 19))
+const uptimeHistory = ref([])
 
-const trafficIngress = ref([32,38,35,44,41,52,48,60,55,65,59,70,64,74,69,77,72,76,66,73,62,68,58,64])
-const trafficEgress = ref([18,22,20,27,25,33,30,39,35,43,38,47,42,50,46,53,48,51,43,49,40,45,37,42])
+const trafficIngress = ref([])
+const trafficEgress = ref([])
 const trafficMax = computed(() => {
   const max = Math.max(...trafficIngress.value, ...trafficEgress.value, 20)
   return Math.ceil(max / 20) * 20
@@ -843,7 +802,7 @@ const trafficMax = computed(() => {
 const ingressPolyline = computed(() => {
   const max = trafficMax.value
   return trafficIngress.value.map((n, i) => {
-    const x = 36 + (i / (trafficIngress.value.length - 1)) * 316
+    const x = 36 + (i / Math.max(1, trafficIngress.value.length - 1)) * 316
     const y = 138 - (Math.min(n, max) / max) * 122
     return `${x.toFixed(1)},${y.toFixed(1)}`
   }).join(' ')
@@ -859,12 +818,12 @@ const egressPolyline = computed(() => {
 })
 const egressPolygon = computed(() => `36,138 ${egressPolyline.value} 352,138`)
 
-const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] || 0)
-const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] || 0)
-const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] || 0)
-const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] || 0)
+const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] ?? '—')
+const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] ?? '—')
+const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] ?? '—')
+const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] ?? '—')
 const uptimePercent = computed(() => {
-  if (!uptimeHistory.value.length) return '100.0'
+  if (!uptimeHistory.value.length) return '—'
   const ok = uptimeHistory.value.filter(Boolean).length
   return ((ok / uptimeHistory.value.length) * 100).toFixed(1)
 })
@@ -879,8 +838,8 @@ function updateChartMetrics() {
   let totalBw = 0, bwCount = 0, totalLatency = 0, latencyCount = 0
 
   devices.value.forEach(d => {
-    const bwVal = parseFloat(d.bandwidth || d.bandwidth_usage || d.throughput || 0)
-    if (!isNaN(bwVal) && bwVal > 0) {
+    const bwVal = parseFloat(d.bandwidth ?? d.bandwidth_usage ?? d.throughput)
+    if (!isNaN(bwVal) && bwVal >= 0) {
       totalBw += bwVal
       bwCount++
     }
@@ -896,26 +855,22 @@ function updateChartMetrics() {
     }
   })
 
-  const prevBw = throughputData.value[throughputData.value.length - 1] || 50
-  const avgBw = bwCount > 0 ? Math.min(100, Math.max(8, Math.round(totalBw / bwCount / 10))) : Math.min(92, Math.max(18, Math.round(prevBw + (Math.random() * 10 - 5))))
-
-  throughputData.value.shift()
-  throughputData.value.push(avgBw)
-
-  trafficEgress.value.shift()
-  trafficEgress.value.push(Math.max(6, Math.round(avgBw * 0.65)))
-
-  trafficIngress.value.shift()
-  trafficIngress.value.push(Math.min(120, Math.round(avgBw * 1.12)))
-
-  const prevLat = latencyData.value[latencyData.value.length - 1] || 15
-  const avgLat = latencyCount > 0 ? Math.max(1, Math.round(totalLatency / latencyCount)) : Math.max(5, Math.min(60, Math.round(prevLat + (Math.random() * 6 - 3))))
-  latencyData.value.shift()
-  latencyData.value.push(avgLat)
+  const append = (series, value) => {
+    if (series.value.length >= 24) series.value.shift()
+    series.value.push(value)
+  }
+  if (bwCount) {
+    append(throughputData, Number((totalBw / bwCount).toFixed(2)))
+    append(trafficIngress, Number(totalBw.toFixed(2)))
+  } else {
+    throughputData.value = []
+    trafficIngress.value = []
+  }
+  if (latencyCount) append(latencyData, Math.round(totalLatency / latencyCount))
+  else latencyData.value = []
 
   const allUp = devices.value.every(d => d.ping_status === 'Up' || d.ping_status === true)
-  uptimeHistory.value.shift()
-  uptimeHistory.value.push(allUp)
+  append(uptimeHistory, allUp)
 }
 
 const categoryStats = computed(() => {
@@ -979,11 +934,11 @@ const faqs = [
   ['Can I export monitoring history?', 'Yes. Filter logs by device and date, then export TXT or CSV files for analysis.'],
 ]
 
-const isAuthenticated = computed(() => Boolean(currentUser.value) && document.cookie.split(';').some(cookie => cookie.trim() === 'auth=true'))
+const isAuthenticated = computed(() => Boolean(currentUser.value))
 const isApp = computed(() => appRoutes.includes(route.value))
 const onlineCount = computed(() => devices.value.filter(d => d.ping_status === 'Up').length)
 const offlineCount = computed(() => devices.value.filter(d => d.ping_status === 'Down' || d.ping_status === 'Unreachable').length)
-const health = computed(() => devices.value.length ? Math.round((onlineCount.value / devices.value.length) * 100) : 100)
+const health = computed(() => devices.value.length ? Math.round((onlineCount.value / devices.value.length) * 100) : null)
 const filteredDevices = computed(() => {
   return devices.value.filter(d => {
     const s = search.value.toLowerCase()
@@ -1313,10 +1268,11 @@ async function loadDevices() {
     const response = await fetch('/devices', { headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error()
     const data = await response.json()
-    devices.value = data.length ? data : sampleDevices
+    devices.value = data
     updateChartMetrics()
   } catch {
-    devices.value = sampleDevices
+    devices.value = []
+    flash('Device readings are unavailable.')
     updateChartMetrics()
   } finally {
     loading.value = false
@@ -1329,11 +1285,8 @@ async function loadLogs() {
     if (!response.ok) throw new Error()
     logs.value = await response.json()
   } catch {
-    logs.value = [
-      { timestamp: '2026-07-27 17:11:24', device: 'Core Gateway', ping: 'OK', http: 'OK', bandwidth: '84.2 Mbps', down: false },
-      { timestamp: '2026-07-27 17:11:19', device: 'Office Gateway', ping: 'FAIL', http: 'FAIL', bandwidth: '12.1 Mbps', down: true },
-      { timestamp: '2026-07-27 17:11:14', device: 'Primary NAS', ping: 'OK', http: 'N/A', bandwidth: '46.4 Mbps', down: false },
-    ]
+    logs.value = []
+    flash('Event history is unavailable.')
   }
 }
 
@@ -1348,33 +1301,14 @@ async function clearLogs() {
       flash('Failed to clear logs.');
     }
   } catch {
-    logs.value = [];
-    flash('Event stream cleared (preview mode).');
-  }
-}
-
-async function loadConfiguredUsers() {
-  try {
-    const response = await fetch('/static/config.js')
-    const source = await response.text()
-    const json = source.replace(/^const AUTH_CONFIG\s*=\s*/, '').replace(/;\s*$/, '')
-    return JSON.parse(json).users || []
-  } catch {
-    return []
+    flash('Could not clear the event stream.');
   }
 }
 
 async function loadUsers() {
-  try {
-    const res = await fetch('/api/users')
-    if (res.ok) {
-      const data = await res.json()
-      if (Array.isArray(data) && data.length > 0) {
-        appUsers.value = data
-        localStorage.setItem('users', JSON.stringify(data))
-      }
-    }
-  } catch { /* offline preview */ }
+  if (!currentUser.value?.permissions?.manage_users) return
+  const res = await fetch('/api/users')
+  appUsers.value = res.ok ? await res.json() : []
 }
 
 async function login() {
@@ -1393,15 +1327,14 @@ async function login() {
     })
     if (res.ok) {
       const user = await res.json()
-      const defaultPermissions = { manage_devices: true, view_logs: true, manage_settings: true, manage_users: true }
+      const defaultPermissions = { manage_devices: false, view_logs: false, manage_settings: false, manage_users: false }
       currentUser.value = {
         username: user.username,
         role: user.role,
         lastLogin: new Date().toISOString(),
         permissions: user.permissions || defaultPermissions
       }
-      sessionStorage.setItem('currentUser', JSON.stringify(currentUser.value))
-      document.cookie = 'auth=true; path=/; SameSite=Lax'
+      loginForm.password = ''
       await loadDevices()
       await loadUsers()
       go('dashboard')
@@ -1412,30 +1345,22 @@ async function login() {
       return
     }
   } catch {
-    const storedUsers = JSON.parse(localStorage.getItem('users') || '[]')
-    const match = storedUsers.find(user => user.username === loginForm.username && (user.passwordHash === hash || user.password_hash === hash))
-    if (match) {
-      currentUser.value = { 
-        username: match.username, 
-        role: match.role || 'Admin', 
-        lastLogin: new Date().toISOString(),
-        permissions: match.permissions || { manage_devices: true, view_logs: true, manage_settings: true, manage_users: true }
-      }
-      sessionStorage.setItem('currentUser', JSON.stringify(currentUser.value))
-      document.cookie = 'auth=true; path=/; SameSite=Lax'
-      await loadDevices()
-      go('dashboard')
-      resetInactivityTimer()
-      return
-    }
-    loginForm.error = 'Invalid username or password.'
+    loginForm.error = 'Could not reach RustPing. Please try again.'
   }
 }
 
-function logout() {
+async function logout() {
+  try {
+    const response = await fetch('/api/logout', {method: 'POST'})
+    if (!response.ok) throw new Error()
+  } catch {
+    flash('Sign-out failed. Please try again.')
+    return
+  }
   currentUser.value = null
-  sessionStorage.removeItem('currentUser')
-  document.cookie = 'auth=; Max-Age=0; path=/; SameSite=Lax'
+  appUsers.value = []
+  devices.value = []
+  logs.value = []
   if (inactivityTimer) window.clearTimeout(inactivityTimer)
   go('home')
 }
@@ -1500,13 +1425,8 @@ async function addDevice() {
     }
     await loadDevices()
   } catch {
-    if (isEditingDevice.value) {
-      Object.assign(devices.value[editingDeviceIndex.value], payload)
-      flash('Updated in preview mode. Start RustPing to persist it.')
-    } else {
-      devices.value.push({ ...payload, ping_status: null, http_status: null, bandwidth_usage: null })
-      flash('Added in preview mode. Start RustPing to persist it.')
-    }
+    flash('Could not save this device.')
+    return
   }
   closeDeviceModal()
 }
@@ -1542,7 +1462,10 @@ function closeDeviceModal() {
 async function deleteDevice(device) {
   const sourceIndex = devices.value.indexOf(device)
   if (sourceIndex < 0 || !window.confirm(`Stop monitoring ${device.name}?`)) return
-  try { await fetch(`/devices/${sourceIndex}`, { method: 'DELETE' }) } catch { /* preview mode */ }
+  try {
+    const response = await fetch(`/devices/${sourceIndex}`, { method: 'DELETE' })
+    if (!response.ok) throw new Error()
+  } catch { flash('Device removal failed.'); return }
   devices.value.splice(sourceIndex, 1)
   flash(`${device.name} removed from monitoring.`)
 }
@@ -1577,20 +1500,12 @@ async function saveUser() {
         permissions: { ...userForm.permissions }
       })
     })
-    if (res.ok) {
-      const newUser = await res.json()
-      if (newUser) appUsers.value.push(newUser)
-    }
+    if (!res.ok) throw new Error()
+    appUsers.value.push(await res.json())
   } catch {
-    appUsers.value.push({
-      username: userForm.username,
-      role: userForm.role,
-      passwordHash: hash,
-      permissions: { ...userForm.permissions }
-    })
+    flash('Could not create the operator.')
+    return
   }
-
-  localStorage.setItem('users', JSON.stringify(appUsers.value))
   Object.assign(userForm, { username: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
   showUserModal.value = false
   flash('Operator created successfully in database.')
@@ -1606,11 +1521,11 @@ async function deleteUser(index) {
   if (!window.confirm(`Delete operator ${user.username}?`)) return
 
   try {
-    await fetch(`/api/users/${user.username}`, { method: 'DELETE' })
-  } catch { /* offline fallback */ }
+    const response = await fetch(`/api/users/${encodeURIComponent(user.username)}`, { method: 'DELETE' })
+    if (!response.ok) throw new Error()
+  } catch { flash('Could not delete the operator.'); return }
 
   appUsers.value.splice(index, 1)
-  localStorage.setItem('users', JSON.stringify(appUsers.value))
   flash(`Operator ${user.username} deleted from database.`)
 }
 
@@ -1640,9 +1555,8 @@ async function changeUserPassword() {
       })
     })
     if (res.ok) {
-      localStorage.removeItem('users')
-      await loadUsers()
-      flash('Password updated successfully in SQLite database!')
+      await logout()
+      flash('Password updated. Sign in with your new password.')
       changePasswordForm.old_password = ''
       changePasswordForm.new_password = ''
       changePasswordForm.confirm_password = ''
@@ -1650,10 +1564,7 @@ async function changeUserPassword() {
       flash('Current password is incorrect.')
     }
   } catch {
-    flash('Updated password (preview mode).')
-    changePasswordForm.old_password = ''
-    changePasswordForm.new_password = ''
-    changePasswordForm.confirm_password = ''
+    flash('Password change failed. Please try again.')
   }
 }
 
@@ -1720,6 +1631,13 @@ watch(route, async next => {
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') await loadReportData()
   if (next === 'sensors') await loadSensorLab()
+  if (next === 'statuspages') {
+    try {
+      const res = await fetch('/api/status-pages')
+      if (!res.ok) throw new Error()
+      statusPages.value = await res.json()
+    } catch { statusPages.value = []; flash('Status pages are unavailable.') }
+  }
   if (next === 'settings') await loadEmailConfig()
   if (next === 'discovery') await detectLocalSubnet()
 })
@@ -1748,7 +1666,11 @@ function handleActivity() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
+  try {
+    const session = await fetch('/api/session')
+    if (session.ok) { currentUser.value = await session.json(); await loadUsers() }
+  } catch { currentUser.value = null }
   window.addEventListener('keydown', handleGlobalKeydown)
   document.addEventListener('click', handleNotifOutsideClick)
 
@@ -1788,7 +1710,7 @@ onBeforeUnmount(() => {
       <strong>{{ hoverTooltip.val }}</strong>
       <span>{{ hoverTooltip.sub }}</span>
     </div>
-    <Transition name="toast"><div v-if="notice" class="toast"><Signal :size="15" />{{ notice }}</div></Transition>
+    <Transition name="toast"><div v-if="notice" class="toast" role="status"><Signal :size="15" />{{ notice }}</div></Transition>
 
     <template v-if="route === 'home'">
       <header class="site-nav shell">
@@ -1901,7 +1823,7 @@ onBeforeUnmount(() => {
           <span class="brand-wordmark auth-wordmark"><b>RUST</b><em>PING</em></span>
         </button>
         <section class="auth-copy"><div class="eyebrow"><span></span> Secure network console</div><h1>Signal is waiting.<br /><em>Step inside.</em></h1><p>One protected surface for the health, history, and control of your network.</p><div class="auth-metric"><span><Signal :size="18" /></span><div><small>SERVICE STATUS</small><strong>Monitoring engine ready</strong></div><i class="live-dot"></i></div></section>
-        <section class="login-panel"><div><small>AUTHENTICATION / 01</small><h2>Welcome back.</h2><p>Use your RustPing operator credentials.</p></div><form @submit.prevent="login"><label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label><label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label><p v-if="loginForm.error" class="form-error">{{ loginForm.error }}</p><button class="signal-button" type="submit">Enter console <ArrowRight :size="16" /></button></form></section>
+        <section class="login-panel"><div><small>AUTHENTICATION / 01</small><h2>Welcome back.</h2><p>Use your RustPing operator credentials.</p></div><form @submit.prevent="login"><label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label><label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label><p v-if="loginForm.error" class="form-error" role="alert">{{ loginForm.error }}</p><button class="signal-button" type="submit">Enter console <ArrowRight :size="16" /></button></form></section>
       </main>
     </template>
 
@@ -1928,6 +1850,7 @@ onBeforeUnmount(() => {
             <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
             <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
             <button :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
+            <button :class="{active: route === 'statuspages'}" title="Status pages" @click="go('statuspages')"><Radio :size="18" /><span v-if="!sidebarCollapsed">Status pages</span></button>
             <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event stream</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
@@ -2010,7 +1933,7 @@ onBeforeUnmount(() => {
               </div>
               <section class="metric-grid">
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
-                <article :title="`Operational devices: ${onlineCount} (${health}% healthy)`" @click="go('devices'); statusFilter = 'online'"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="18" /></span><p><b>{{ health }}%</b> network health</p></article>
+                <article :title="`Operational devices: ${onlineCount} (${health == null ? 'no data' : health + '% healthy'})`" @click="go('devices'); statusFilter = 'online'"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="18" /></span><p><b>{{ health == null ? '—' : health + '%' }}</b> network health</p></article>
                 <article :title="`Active incidents: ${offlineCount} offline`" @click="go('devices'); statusFilter = 'offline'"><div><small>INCIDENTS</small><strong>{{ offlineCount.toString().padStart(2,'0') }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: offlineCount}">{{ offlineCount ? 'Requires attention' : 'No active incidents' }}</p></article>
                 <article :title="`Rolling uptime: ${uptimePercent}%`"><div><small>UPTIME</small><strong>{{ uptimePercent }}<sup>%</sup></strong></div><span><CircleGauge :size="18" /></span><p><b>{{ sensorStats.total }}</b> active probes</p></article>
               </section>
@@ -2075,8 +1998,8 @@ onBeforeUnmount(() => {
                 <!-- Row 2: 4 + 4 + 4 Operational Breakdown -->
                 <article class="panel span-4">
                   <div class="panel-title"><div><small>FLEET STATE</small><h2>Overall Health</h2></div><span>LIVE</span></div>
-                  <div class="health-donut" :style="{'--health': `${health * 3.6}deg`}" @mouseenter="showGraphHover($event, 'FLEET HEALTH', `${health}% OPERATIONAL`, `${onlineCount} Online · ${offlineCount} Offline`)" @mouseleave="hideGraphHover">
-                    <div><strong>{{ health }}<sup>%</sup></strong><small>HEALTHY</small></div>
+                  <div class="health-donut" :style="{'--health': `${health * 3.6}deg`}" @mouseenter="showGraphHover($event, 'FLEET HEALTH', health == null ? 'No devices' : `${health}% OPERATIONAL`, `${onlineCount} Online · ${offlineCount} Offline`)" @mouseleave="hideGraphHover">
+                    <div><strong>{{ health ?? '—' }}<sup v-if="health != null">%</sup></strong><small>{{ health == null ? 'NO DATA' : 'ONLINE' }}</small></div>
                   </div>
                   <div class="health-legend">
                     <span><i></i>Online <b>{{ onlineCount }}</b></span>
@@ -2183,15 +2106,11 @@ onBeforeUnmount(() => {
                 <article class="panel span-4">
                   <div class="panel-title"><div><small>ACTIVITY</small><h2>Recent Events</h2></div><button @click="go('logs')">Open stream <ArrowRight :size="13" /></button></div>
                   <div class="event-list">
-                    <div v-for="(ev, idx) in logs.slice(-4).reverse()" :key="idx" @click="go('logs')">
+                    <div v-for="(ev, idx) in logs.slice(0, 4)" :key="idx" @click="go('logs')">
                       <span :class="{error: ev.down}"><X v-if="ev.down" :size="14" /><Check v-else :size="14" /></span>
                       <p><b>{{ ev.device }} — {{ ev.down ? 'Failed' : 'Operational' }}</b><small>PING: {{ ev.ping || 'N/A' }} · {{ ev.timestamp }}</small></p>
                     </div>
-                    <template v-if="!logs.length">
-                      <div><span><Check :size="14" /></span><p><b>Health check completed</b><small>{{ onlineCount }}/{{ devices.length }} targets online</small></p></div>
-                      <div v-if="offlineCount"><span class="error"><X :size="14" /></span><p><b>{{ offlineCount }} device{{ offlineCount > 1 ? 's' : '' }} unreachable</b><small>Alert notifications active</small></p></div>
-                      <div><span><RefreshCw :size="14" /></span><p><b>Device registry synced</b><small>{{ devices.length }} monitored targets</small></p></div>
-                    </template>
+                    <p v-if="!logs.length">No monitoring events recorded.</p>
                   </div>
                 </article>
               </section>
@@ -2215,8 +2134,8 @@ onBeforeUnmount(() => {
             <template v-else-if="route === 'sensors'">
               <div class="page-title">
                 <div>
-                  <h1>PRTG Sensor Lab &amp; Parity Registry</h1>
-                  <p>Live protocol collectors, pre-configured test items, and complete 364-sensor PRTG reference catalog.</p>
+                  <h1>Sensor Lab</h1>
+                  <p>Live protocol collectors, pre-configured test items, and searchable sensor catalog.</p>
                 </div>
                 <div style="display:flex;gap:10px;flex-wrap:wrap">
                   <button class="outline-button compact" @click="triggerSamplePushAndPacketTest">
@@ -2230,7 +2149,7 @@ onBeforeUnmount(() => {
 
               <!-- Sensor Coverage KPI Strip -->
               <section class="metric-grid" style="margin-bottom:20px">
-                <article><div><small>OFFICIAL PRTG CATALOG</small><strong>{{ sensorLabStats.total }}</strong></div><span><CircleGauge :size="19" /></span><p>Reconciled from <b>manuals.paessler.com</b></p></article>
+                <article><div><small>SENSOR CATALOG</small><strong>{{ sensorLabStats.total }}</strong></div><span><CircleGauge :size="19" /></span></article>
                 <article><div><small>LIVE NETWORK COLLECTORS</small><strong>{{ sensorLabStats.liveCount }}</strong></div><span><Signal :size="19" /></span><p>ICMP, HTTP, TLS, DNS, SNTP, TCP &amp; Local</p></article>
                 <article><div><small>EMULATOR / WIRE PROBES</small><strong>{{ sensorLabStats.emuCount }}</strong></div><span><Server :size="19" /></span><p>MQTT, Modbus, OPC UA, LDAP, DB, HL7</p></article>
                 <article><div><small>PRE-BUILT TEST SUITE</small><strong>{{ sensorLabStats.presetsUp }}<sup>/{{ sensorPresets.length || 12 }}</sup></strong></div><span><ShieldCheck :size="19" /></span><p><b>{{ sensorLabStats.presetsTested }}</b> executed in session</p></article>
@@ -2287,8 +2206,8 @@ onBeforeUnmount(() => {
               <section class="panel">
                 <div class="panel-title">
                   <div>
-                    <small>FULL PARITY MATRIX</small>
-                    <h2>All {{ sensorLabStats.total }} Official PRTG Sensors ({{ filteredCatalogSensors.length }} shown)</h2>
+                    <small>SENSOR CATALOG</small>
+                    <h2>All {{ sensorLabStats.total }} Sensors ({{ filteredCatalogSensors.length }} shown)</h2>
                   </div>
                   <span>REAL PROTOCOLS ONLY</span>
                 </div>
@@ -2644,9 +2563,9 @@ onBeforeUnmount(() => {
                 <!-- Report KPI Summary Cards -->
                 <section class="metric-grid" style="margin-bottom: 16px;">
                   <article><div><small>REPORT PERIOD</small><strong class="report-period-val">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
-                  <article><div><small>OVERALL SLA UPTIME</small><strong>{{ reportData.summary.uptime_pct }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
+                  <article><div><small>OVERALL SLA UPTIME</small><strong>{{ reportData.summary.uptime_pct ?? '—' }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
                   <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
-                  <article><div><small>AVG THROUGHPUT</small><strong>{{ reportData.summary.avg_bandwidth_mbps }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
+                  <article><div><small>AVG THROUGHPUT</small><strong>{{ reportData.summary.avg_bandwidth_mbps ?? '—' }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
                 </section>
 
                 <!-- Per-Device SLA Data Report Table -->
@@ -2668,7 +2587,7 @@ onBeforeUnmount(() => {
                       <span class="mono"><b style="color:var(--lime)">{{ dev.passed_checks }}</b> / <b :style="{color: dev.failed_checks > 0 ? 'var(--danger)' : 'var(--muted)'}">{{ dev.failed_checks }}</b></span>
                       <span style="display:flex;align-items:center;gap:8px;">
                         <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct}%`, background: dev.uptime_pct >= 99 ? 'var(--lime)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
-                        <b class="mono">{{ dev.uptime_pct }}%</b>
+                        <b class="mono">{{ dev.uptime_pct == null ? '—' : dev.uptime_pct + '%' }}</b>
                       </span>
                       <span class="mono">{{ dev.avg_bandwidth_mbps != null ? `${dev.avg_bandwidth_mbps} Mbps` : '—' }}</span>
                       <span class="mono">{{ dev.last_checked }}</span>
@@ -2888,6 +2807,14 @@ onBeforeUnmount(() => {
               </section>
             </template>
 
+            <template v-else-if="route === 'statuspages'">
+              <div class="page-title"><h1>Status pages</h1></div>
+              <p v-if="!statusPages.length">No status pages available.</p>
+              <article v-for="page in statusPages" :key="page.id" class="panel">
+                <h2><a :href="'/status/' + encodeURIComponent(page.slug)">{{ page.title }}</a></h2>
+                <p>{{ page.description }}</p><small>{{ page.is_public ? 'Public' : 'Private' }}</small>
+              </article>
+            </template>
             <template v-else-if="route === 'users'">
               <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>
               <section class="data-table">
@@ -3004,7 +2931,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<div style="margin-top:8px"><CustomSelect v-model="userForm.role" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" /></div></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
 
-      <!-- PRTG Sensor Custom Probe Modal -->
+      <!-- Sensor Custom Probe Modal -->
       <div v-if="showSensorProbeModal && activeSensorSpec" class="modal-backdrop" @click.self="showSensorProbeModal = false">
         <section class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="sensor-probe-title">
           <div class="modal-head">

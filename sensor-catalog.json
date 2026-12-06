@@ -1,5 +1,5 @@
 {
-  "source": "https://manuals.paessler.com/list_of_available_sensor_types.htm",
+  "source": "sensor-catalog.json",
   "retrieved_utc": "2026-12-06T10:06:26.447797+00:00",
   "count": 364,
   "sensors": [
@@ -11,7 +11,6 @@
         "EXE",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/active_directory_replication_errors_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -30,7 +29,6 @@
         "Database server",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/ado_sql_v2_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -46,9 +44,8 @@
       "id": "application_server_health_autonomous",
       "name": "Application Server Health (Autonomous)",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/application_server_health_autonomous_sensor.htm",
       "versions": [
         "21.x.73"
       ],
@@ -66,7 +63,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_alarm_v2_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -84,7 +80,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_cost_sensor.htm",
       "versions": [
         "20.1.56"
       ],
@@ -102,7 +97,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_ebs_v2_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -120,7 +114,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_ec2_v2_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -138,7 +131,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_elb_v2_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -156,7 +148,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/aws_rds_v2_sensor.htm",
       "versions": [
         "22.x.77"
       ],
@@ -175,7 +166,6 @@
         "Popular / Overview",
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/beckhoff_ipc_system_health_sensor.htm",
       "versions": [
         "21.3.71",
         "21.x.71"
@@ -194,7 +184,6 @@
       "categories": [
         "Custom"
       ],
-      "documentation": "https://manuals.paessler.com/business_process_sensor.htm",
       "versions": [
         "15.x.20"
       ],
@@ -213,7 +202,6 @@
         "SNMP",
         "VoIP and QoS"
       ],
-      "documentation": "https://manuals.paessler.com/cisco_ip_sla_sensor.htm",
       "versions": [
         "7"
       ],
@@ -231,7 +219,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/cisco_meraki_license_sensor.htm",
       "versions": [
         "22.1.75"
       ],
@@ -249,7 +236,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/cisco_meraki_network_health_sensor.htm",
       "versions": [
         "22.1.75"
       ],
@@ -268,7 +254,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/cisco_wlc_access_point_overview_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -287,7 +272,6 @@
         "EXE",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/citrix_xenserver_host_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -306,7 +290,6 @@
         "EXE",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/citrix_xenserver_virtual_machine_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -325,7 +308,6 @@
         "Popular / Overview",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/cloud_http_v2_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -343,7 +325,6 @@
       "categories": [
         "Popular / Overview"
       ],
-      "documentation": "https://manuals.paessler.com/cloud_ping_v2_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -359,9 +340,8 @@
       "id": "cluster_health",
       "name": "Cluster Health",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/cluster_probe_health_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -377,9 +357,8 @@
       "id": "core_health",
       "name": "Core Health",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/core_health_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -395,9 +374,8 @@
       "id": "core_health_autonomous",
       "name": "Core Health (Autonomous)",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/core_health_autonomous_sensor.htm",
       "versions": [
         "21.2.67"
       ],
@@ -415,7 +393,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_enclosure_health_v2_sensor.htm",
       "versions": [
         "20.4.64"
       ],
@@ -433,7 +410,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_file_system_v2_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -451,7 +427,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_capacity_v2_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -469,7 +444,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_lun_v2_sensor.htm",
       "versions": [
         "20.3.61"
       ],
@@ -487,7 +461,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_storage_pool_v2_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -506,7 +479,6 @@
         "Storage and file server",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_emc_unity_vmware_datastore_v2_sensor.htm",
       "versions": [
         "20.4.63"
       ],
@@ -526,7 +498,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_powervault_mdi_logical_disk_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -546,7 +517,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/dell_powervault_mdi_physical_disk_sensor.htm",
       "versions": [
         "14.x.13"
       ],
@@ -564,7 +534,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/dhcp_sensor.htm",
       "versions": [
         "8.2.0"
       ],
@@ -583,7 +552,6 @@
         "eHealth",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/dicom_bandwidth_sensor.htm",
       "versions": [
         "18.1.38"
       ],
@@ -602,7 +570,6 @@
         "eHealth",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/dicom_c-echo_sensor.htm",
       "versions": [
         "18.1.38"
       ],
@@ -621,7 +588,6 @@
         "eHealth",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/dicom_query_retrieve_sensor.htm",
       "versions": [
         "18.1.38"
       ],
@@ -639,7 +605,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/dns_v2_sensor.htm",
       "versions": [
         "20.2.59"
       ],
@@ -657,7 +622,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/docker_container_status_sensor.htm",
       "versions": [
         "16.x.22"
       ],
@@ -675,7 +639,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/event_log_windows_api_sensor.htm",
       "versions": [
         "7"
       ],
@@ -694,7 +657,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_backup_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -713,7 +675,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_database_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -732,7 +693,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_database_dag_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -751,7 +711,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_mail_queue_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -770,7 +729,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_mailbox_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -789,7 +747,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/exchange_public_folder_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -808,7 +765,6 @@
         "Custom",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/exe_script_sensor.htm",
       "versions": [
         "7"
       ],
@@ -827,7 +783,6 @@
         "Custom",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/exe_script_advanced_sensor.htm",
       "versions": [
         "7"
       ],
@@ -846,7 +801,6 @@
         "Backup and replication monitoring",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/file_sensor.htm",
       "versions": [
         "7"
       ],
@@ -864,7 +818,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/file_content_sensor.htm",
       "versions": [
         "7"
       ],
@@ -883,7 +836,6 @@
         "Backup and replication monitoring",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/folder_sensor.htm",
       "versions": [
         "7"
       ],
@@ -901,7 +853,6 @@
       "categories": [
         "Hardware parameter"
       ],
-      "documentation": "https://manuals.paessler.com/fortigate_system_statistics_sensor.htm",
       "versions": [
         "22.x.79"
       ],
@@ -919,7 +870,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/fortigate_vpn_overview_sensor.htm",
       "versions": [
         "22.1.74"
       ],
@@ -938,7 +888,6 @@
         "EXE",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/ftp_sensor.htm",
       "versions": [
         "7"
       ],
@@ -956,7 +905,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/ftp_server_file_count_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -976,7 +924,6 @@
         "New sensors",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/ftp_server_file_count_v2_sensor.htm",
       "versions": [
         "26.3.124"
       ],
@@ -996,7 +943,6 @@
         "New sensors",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/ftp_v2_sensor.htm",
       "versions": [
         "26.3.125"
       ],
@@ -1015,7 +961,6 @@
         "eHealth",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/hl7_sensor.htm",
       "versions": [
         "18.1.38"
       ],
@@ -1033,7 +978,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/hpe_3par_common_provisioning_group_sensor.htm",
       "versions": [
         "21.x.70"
       ],
@@ -1052,7 +996,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/hpe_3par_drive_enclosure_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -1070,7 +1013,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/hpe_3par_virtual_volume_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -1089,7 +1031,6 @@
         "Popular / Overview",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1107,7 +1048,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_advanced_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1125,7 +1065,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_apache_modstatus_perfstats_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -1143,7 +1082,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_apache_modstatus_totals_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -1161,7 +1099,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_content_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1179,7 +1116,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_data_advanced_sensor.htm",
       "versions": [
         "15.x.16"
       ],
@@ -1198,7 +1134,6 @@
         "IoT and IIoT",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_iot_push_data_advanced_sensor.htm",
       "versions": [
         "18.3.43"
       ],
@@ -1216,7 +1151,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_push_count_sensor.htm",
       "versions": [
         "13.4.8"
       ],
@@ -1234,7 +1168,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_push_data_sensor.htm",
       "versions": [
         "14.1.9"
       ],
@@ -1252,7 +1185,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_push_data_advanced_sensor.htm",
       "versions": [
         "14.1.10"
       ],
@@ -1270,7 +1202,6 @@
       "categories": [
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_transaction_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1289,7 +1220,6 @@
         "Popular / Overview",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_v2_sensor.htm",
       "versions": [
         "22.4.81"
       ],
@@ -1308,7 +1238,6 @@
         "New sensors",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_webpage_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -1327,7 +1256,6 @@
         "EXE",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/http_xmlrest_value_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -1347,7 +1275,6 @@
         "Storage and file server",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/hyper_v_cluster_shared_volume_disk_free_sensor.htm",
       "versions": [
         "12.3.4"
       ],
@@ -1365,7 +1292,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/hyper_v_host_server_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1383,7 +1309,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/hyper_v_virtual_machine_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1401,7 +1326,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/hyper_v_virtual_network_adapter_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -1420,7 +1344,6 @@
         "Storage and file server",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/hyper_v_virtual_storage_device.htm",
       "versions": [
         "12.4.4"
       ],
@@ -1439,7 +1362,6 @@
         "Backup and replication monitoring",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/imap_sensor.htm",
       "versions": [
         "7"
       ],
@@ -1458,7 +1380,6 @@
         "EXE",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/ip_on_dns_blacklist_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -1478,7 +1399,6 @@
         "New sensors",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ip_reputation_score_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -1497,7 +1417,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/ipfix_sensor.htm",
       "versions": [
         "13.x.7"
       ],
@@ -1517,7 +1436,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/ipfix_custom_sensor.htm",
       "versions": [
         "13.x.7"
       ],
@@ -1536,7 +1454,6 @@
         "EXE",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ipmi_system_health_sensor.htm",
       "versions": [
         "14.x.11"
       ],
@@ -1555,7 +1472,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/jflow_v5_sensor.htm",
       "versions": [
         "8.2.0"
       ],
@@ -1575,7 +1491,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/jflow_v5_custom_sensor.htm",
       "versions": [
         "8.2.0"
       ],
@@ -1593,7 +1508,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ldap_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -1611,7 +1525,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/local_folder_sensor.htm",
       "versions": [
         "21.3.70"
       ],
@@ -1630,7 +1543,6 @@
         "Cloud service",
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_365_mailbox_sensor.htm",
       "versions": [
         "22.3.79"
       ],
@@ -1648,7 +1560,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_365_service_status_sensor.htm",
       "versions": [
         "20.3.61"
       ],
@@ -1666,7 +1577,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_365_service_status_advanced_sensor.htm",
       "versions": [
         "20.3.61"
       ],
@@ -1684,7 +1594,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_azure_sql_database_sensor.htm",
       "versions": [
         "21.x.70"
       ],
@@ -1702,7 +1611,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_azure_storage_account_sensor.htm",
       "versions": [
         "21.x.70"
       ],
@@ -1720,7 +1628,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_azure_subscription_cost_sensor.htm",
       "versions": [
         "20.4.64"
       ],
@@ -1738,7 +1645,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_azure_virtual_machine_sensor.htm",
       "versions": [
         "20.4.63"
       ],
@@ -1757,7 +1663,6 @@
         "Database server",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_sql_v2_sensor.htm",
       "versions": [
         "14.x.12"
       ],
@@ -1776,7 +1681,6 @@
         "Custom",
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/modbus_rtu_custom_sensor.htm",
       "versions": [
         "21.x.71"
       ],
@@ -1794,7 +1698,6 @@
       "categories": [
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/modbus_tcp_custom_sensor.htm",
       "versions": [
         "20.4.63"
       ],
@@ -1812,7 +1715,6 @@
       "categories": [
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/mqtt_round_trip_sensor.htm",
       "versions": [
         "20.2.59"
       ],
@@ -1830,7 +1732,6 @@
       "categories": [
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/mqtt_statistics_sensor.htm",
       "versions": [
         "20.2.59"
       ],
@@ -1848,7 +1749,6 @@
       "categories": [
         "IoT and IIoT"
       ],
-      "documentation": "https://manuals.paessler.com/mqtt_subscribe_custom_sensor.htm",
       "versions": [
         "20.3.61"
       ],
@@ -1864,9 +1764,8 @@
       "id": "multi_platform_probe_health",
       "name": "Multi-Platform Probe Health",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/multi_platform_probe_health_sensor.htm",
       "versions": [
         "24.1.92"
       ],
@@ -1884,7 +1783,6 @@
       "categories": [
         "Database server"
       ],
-      "documentation": "https://manuals.paessler.com/mysql_v2_sensor.htm",
       "versions": [
         "14.x.12"
       ],
@@ -1900,10 +1798,9 @@
       "id": "nats_server_overview",
       "name": "NATS Server Overview",
       "categories": [
-        "PRTG internal",
+        "Internal monitoring",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/nats_server_overview_sensor.htm",
       "versions": [
         "25.2.107"
       ],
@@ -1922,7 +1819,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_aggregate_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -1941,7 +1837,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_aggregate_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -1960,7 +1855,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_i_o_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -1979,7 +1873,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_io_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -1998,7 +1891,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_lif_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2017,7 +1909,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_lif_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2036,7 +1927,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_lun_sensor.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2055,7 +1945,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_lun_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2074,7 +1963,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_nic_sensor.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2093,7 +1981,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_nic_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2113,7 +2000,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_physical_disk_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2132,7 +2018,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_physical_disk_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2151,7 +2036,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_snapmirror_sensor.htm",
       "versions": [
         "17.4.35"
       ],
@@ -2170,7 +2054,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_snapmirror_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2189,7 +2072,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_system_health_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2208,7 +2090,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_system_health_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2227,7 +2108,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_volume_sensor_v1.htm",
       "versions": [
         "17.3.33"
       ],
@@ -2246,7 +2126,6 @@
         "Hardware parameter",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/netapp_volume_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -2265,7 +2144,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/netflow_v5_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2285,7 +2163,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/netflow_v5_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2304,7 +2181,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/netflow_v9_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2324,7 +2200,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/netflow_v9_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2342,7 +2217,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/network_share_sensor.htm",
       "versions": [
         "21.4.73"
       ],
@@ -2361,7 +2235,6 @@
         "IoT and IIoT",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/opc_ua_certificate_sensor.htm",
       "versions": [
         "21.1.66"
       ],
@@ -2380,7 +2253,6 @@
         "IoT and IIoT",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/opc_ua_custom_sensor.htm",
       "versions": [
         "21.1.66"
       ],
@@ -2399,7 +2271,6 @@
         "IoT and IIoT",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/opc_ua_server_status_sensor.htm",
       "versions": [
         "20.4.63"
       ],
@@ -2418,7 +2289,6 @@
         "Database server",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/oracle_sql_v2_sensor.htm",
       "versions": [
         "14.x.13"
       ],
@@ -2437,7 +2307,6 @@
         "Database server",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/oracle_tablespace_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -2456,7 +2325,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/packet_sniffer_header_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2476,7 +2344,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/packet_sniffer_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2494,7 +2361,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/perfcounter_custom_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -2512,7 +2378,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/perfcounter_iis_application_pool_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -2531,7 +2396,6 @@
         "Popular / Overview",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ping_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2549,7 +2413,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ping_jitter_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -2568,7 +2431,6 @@
         "New sensors",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ping_jitter_v2_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -2587,7 +2449,6 @@
         "Popular / Overview",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/ping_v2_sensor.htm",
       "versions": [
         "22.4.81"
       ],
@@ -2605,7 +2466,6 @@
       "categories": [
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/pop3_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2624,7 +2484,6 @@
         "Popular / Overview",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/port_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2643,7 +2502,6 @@
         "Popular / Overview",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/port_range_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -2661,7 +2519,6 @@
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/port_v2_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -2679,7 +2536,6 @@
       "categories": [
         "Database server"
       ],
-      "documentation": "https://manuals.paessler.com/postgresql_sensor.htm",
       "versions": [
         "14.x.12"
       ],
@@ -2695,9 +2551,8 @@
       "id": "probe_health",
       "name": "Probe Health",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/probe_health_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -2716,7 +2571,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/proxmox_ve_cluster_health_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -2735,7 +2589,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/proxmox_ve_container_status_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -2754,7 +2607,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/proxmox_ve_node_performance_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -2773,7 +2625,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/proxmox_ve_virtual_machine_status_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -2786,12 +2637,11 @@
       "status": "not_started"
     },
     {
-      "id": "prtg_data_hub_process",
-      "name": "PRTG Data Hub Process",
+      "id": "data_hub_process",
+      "name": "Data Hub Process",
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/prtg_data_hub_process_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -2804,12 +2654,11 @@
       "status": "not_started"
     },
     {
-      "id": "prtg_data_hub_rule",
-      "name": "PRTG Data Hub Rule",
+      "id": "data_hub_rule",
+      "name": "Data Hub Rule",
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/prtg_data_hub_rule_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -2822,12 +2671,11 @@
       "status": "not_started"
     },
     {
-      "id": "prtg_data_hub_traffic",
-      "name": "PRTG Data Hub Traffic",
+      "id": "data_hub_traffic",
+      "name": "Data Hub Traffic",
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/prtg_data_hub_traffic_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -2845,7 +2693,6 @@
       "categories": [
         "VoIP and QoS"
       ],
-      "documentation": "https://manuals.paessler.com/qos_quality_of_service_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2863,7 +2710,6 @@
       "categories": [
         "VoIP and QoS"
       ],
-      "documentation": "https://manuals.paessler.com/qos_quality_of_service_round_trip_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -2881,7 +2727,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/radius_v2_sensor.htm",
       "versions": [
         "14.x.13"
       ],
@@ -2899,7 +2744,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/rdp_remote_desktop_sensor.htm",
       "versions": [
         "7"
       ],
@@ -2918,7 +2762,6 @@
         "New sensors",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/rdp_client_side_check_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -2937,7 +2780,6 @@
         "Hardware parameter",
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/redfish_fan_status_sensor.htm",
       "versions": [
         "26.3.124"
       ],
@@ -2955,7 +2797,6 @@
       "categories": [
         "Hardware parameter"
       ],
-      "documentation": "https://manuals.paessler.com/redfish_power_supply_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -2973,7 +2814,6 @@
       "categories": [
         "Hardware parameter"
       ],
-      "documentation": "https://manuals.paessler.com/redfish_system_health_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -2992,7 +2832,6 @@
         "Hardware parameter",
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/redfish_temperature_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -3010,7 +2849,6 @@
       "categories": [
         "Hardware parameter"
       ],
-      "documentation": "https://manuals.paessler.com/redfish_virtual_disk_sensor.htm",
       "versions": [
         "21.3.71"
       ],
@@ -3029,7 +2867,6 @@
         "Custom",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/rest_custom_sensor.htm",
       "versions": [
         "17.3.33"
       ],
@@ -3048,7 +2885,6 @@
         "Custom",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/rest_custom_v2_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -3067,7 +2903,6 @@
         "Custom",
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/rest_json_data_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -3086,7 +2921,6 @@
         "Custom",
         "EXE"
       ],
-      "documentation": "https://manuals.paessler.com/script_v2_sensor.htm",
       "versions": [
         "24.2.97"
       ],
@@ -3104,7 +2938,6 @@
       "categories": [
         "Custom"
       ],
-      "documentation": "https://manuals.paessler.com/sensor_factory_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3123,7 +2956,6 @@
         "Bandwidth monitoring",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/sflow_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3143,7 +2975,6 @@
         "Custom",
         "Flow monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/sflow_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3161,7 +2992,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/share_disk_free_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3179,7 +3009,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_alarm_status_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3197,7 +3026,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_cpu_status_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3215,7 +3043,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_1200_1500_hardware_status_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3233,7 +3060,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_cpu_restart_overview_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3251,7 +3077,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_cpu_status_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3269,7 +3094,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_custom_process_data_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3287,7 +3111,6 @@
       "categories": [
         "Beta sensors"
       ],
-      "documentation": "https://manuals.paessler.com/simatic_s7_300_400_led_status_sensor.htm",
       "versions": [
         "N/A"
       ],
@@ -3305,7 +3128,6 @@
       "categories": [
         "VoIP and QoS"
       ],
-      "documentation": "https://manuals.paessler.com/sip_options_ping_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -3323,7 +3145,6 @@
       "categories": [
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/smtp_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3341,7 +3162,6 @@
       "categories": [
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/smtp_imap_round_trip_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3359,7 +3179,6 @@
       "categories": [
         "Mail server"
       ],
-      "documentation": "https://manuals.paessler.com/smtp_pop3_round_trip_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3378,7 +3197,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_apc_hardware_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -3398,7 +3216,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_buffalo_ts_system_health_sensor.htm",
       "versions": [
         "17.1.29"
       ],
@@ -3417,7 +3234,6 @@
         "Bandwidth monitoring",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_adsl_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -3435,7 +3251,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_connections_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -3454,7 +3269,6 @@
         "Bandwidth monitoring",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_traffic_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -3472,7 +3286,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_asa_vpn_users_sensor.htm",
       "versions": [
         "12.x.5"
       ],
@@ -3491,7 +3304,6 @@
         "SNMP",
         "VoIP and QoS"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_cbqos_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -3510,7 +3322,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_system_health_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -3529,7 +3340,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_blade_sensor.htm",
       "versions": [
         "15.x.14"
       ],
@@ -3548,7 +3358,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_chassis_sensor.htm",
       "versions": [
         "14.x.8"
       ],
@@ -3568,7 +3377,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_physical_disk_sensor.htm",
       "versions": [
         "14.2.10"
       ],
@@ -3587,7 +3395,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cisco_ucs_system_health_sensor.htm",
       "versions": [
         "14.1.8"
       ],
@@ -3606,7 +3413,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cpu_load_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -3627,7 +3433,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_cpu_usage_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -3646,7 +3451,6 @@
         "Custom",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3665,7 +3469,6 @@
         "Custom",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_advanced_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -3684,7 +3487,6 @@
         "Custom",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_string_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -3703,7 +3505,6 @@
         "Custom",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_lookup_sensor.htm",
       "versions": [
         "14.x.14"
       ],
@@ -3724,7 +3525,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_string_v2_sensor.htm",
       "versions": [
         "26.2.120"
       ],
@@ -3743,7 +3543,6 @@
         "Custom",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_table_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -3763,7 +3562,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_custom_v2_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -3783,7 +3581,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_logical_disk_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -3803,7 +3600,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_member_health_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -3823,7 +3619,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_equallogic_physical_disk_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -3842,7 +3637,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_hardware_sensor.htm",
       "versions": [
         "7"
       ],
@@ -3862,7 +3656,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_poweredge_physical_disk_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -3881,7 +3674,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_dell_poweredge_system_health_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -3900,7 +3692,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_disk_free_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -3919,7 +3710,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_disk_free_v2_sensor.htm",
       "versions": [
         "24.3.101"
       ],
@@ -3938,7 +3728,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_fujitsu_system_health_v2_sensor.htm",
       "versions": [
         "19.x.53"
       ],
@@ -3957,7 +3746,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hardware_status_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -3976,7 +3764,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_laserjet_hardware_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -3995,7 +3782,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_bladesystem_server_blade_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -4014,7 +3800,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_bladesystem_system_health_sensor.htm",
       "versions": [
         "15.x.18"
       ],
@@ -4034,7 +3819,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_logical_disk_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -4053,7 +3837,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_memory_controller_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -4073,7 +3856,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_network_interface_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -4093,7 +3875,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_physical_disk_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -4112,7 +3893,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_hp_proliant_system_health_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -4132,7 +3912,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_logical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4152,7 +3931,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_physical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4171,7 +3949,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_physical_memory_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4190,7 +3967,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_ibm_systemx_system_health_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4209,7 +3985,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_interseptor_pro_environment_sensor.htm",
       "versions": [
         "14.1.10"
       ],
@@ -4228,7 +4003,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_juniper_system_health_sensor.htm",
       "versions": [
         "15.2.16"
       ],
@@ -4248,7 +4022,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_lenovoemc_physical_disk_sensor.htm",
       "versions": [
         "13.x.8"
       ],
@@ -4268,7 +4041,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_lenovoemc_system_health_sensor.htm",
       "versions": [
         "13.x.8"
       ],
@@ -4288,7 +4060,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_library_sensor.htm",
       "versions": [
         "7"
       ],
@@ -4308,7 +4079,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_block_device_io_sensor.htm",
       "versions": [
         "25.x.109"
       ],
@@ -4328,7 +4098,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_disk_free_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -4349,7 +4118,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_disk_free_v2_sensor.htm",
       "versions": [
         "25.3.111"
       ],
@@ -4368,7 +4136,6 @@
         "Linux/Unix/macOS",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_load_average_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -4388,7 +4155,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_load_average_v2_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -4407,7 +4173,6 @@
         "Linux/Unix/macOS",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_meminfo_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -4427,7 +4192,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_meminfo_v2_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -4447,7 +4211,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_linux_physical_disk_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -4466,7 +4229,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_memory_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -4485,7 +4247,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_memory_v2_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -4504,7 +4265,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_disk_free_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -4524,7 +4284,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_enclosure_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -4544,7 +4303,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_io_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -4563,7 +4321,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_license_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -4583,7 +4340,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_logical_unit_sensor.htm",
       "versions": [
         "13.x.7"
       ],
@@ -4604,7 +4360,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_network_interface_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -4624,7 +4379,6 @@
         "SNMP",
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_netapp_system_health_sensor.htm",
       "versions": [
         "12.x.3"
       ],
@@ -4643,7 +4397,6 @@
         "SNMP",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_nutanix_cluster_health_sensor.htm",
       "versions": [
         "20.1.55"
       ],
@@ -4662,7 +4415,6 @@
         "SNMP",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_nutanix_hypervisor_sensor.htm",
       "versions": [
         "20.1.55"
       ],
@@ -4680,7 +4432,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_poseidon_environment_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -4698,7 +4449,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_printer_sensor.htm",
       "versions": [
         "14.x.11"
       ],
@@ -4717,7 +4467,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_printer_v2_sensor.htm",
       "versions": [
         "26.2.120"
       ],
@@ -4736,7 +4485,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_qnap_logical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4755,7 +4503,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_qnap_physical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4774,7 +4521,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_qnap_system_health_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4794,7 +4540,6 @@
         "IoT and IIoT",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_rittal_cmc_iii_hardware_status_sensor.htm",
       "versions": [
         "22.x.76"
       ],
@@ -4813,7 +4558,6 @@
         "Bandwidth monitoring",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_rmon_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -4833,7 +4577,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_rmon_v2_sensor.htm",
       "versions": [
         "26.2.119"
       ],
@@ -4852,7 +4595,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_sonicwall_system_health_sensor.htm",
       "versions": [
         "13.x.5"
       ],
@@ -4872,7 +4614,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_sonicwall_vpn_traffic_sensor.htm",
       "versions": [
         "13.x.6"
       ],
@@ -4891,7 +4632,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_synology_logical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4910,7 +4650,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_synology_physical_disk_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4929,7 +4668,6 @@
         "Hardware parameter",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_synology_system_health_sensor.htm",
       "versions": [
         "13.x.4"
       ],
@@ -4947,7 +4685,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_uptime_sensor.htm",
       "versions": [
         "7"
       ],
@@ -4967,7 +4704,6 @@
         "Bandwidth monitoring",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_traffic_sensor.htm",
       "versions": [
         "7"
       ],
@@ -4988,7 +4724,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_traffic_v2_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -5007,7 +4742,6 @@
         "SNMP",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_trap_receiver_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5026,7 +4760,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_ups_status_sensor.htm",
       "versions": [
         "25.2.107"
       ],
@@ -5045,7 +4778,6 @@
         "Linux/Unix/macOS",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_uptime_v2_sensor.htm",
       "versions": [
         "23.2.84"
       ],
@@ -5063,7 +4795,6 @@
       "categories": [
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_windows_service_sensor.htm",
       "versions": [
         "13.x.8"
       ],
@@ -5082,7 +4813,6 @@
         "New sensors",
         "SNMP"
       ],
-      "documentation": "https://manuals.paessler.com/snmp_windows_service_v2_sensor.htm",
       "versions": [
         "26.1.117"
       ],
@@ -5100,7 +4830,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/sntp_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5120,7 +4849,6 @@
         "New sensors",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/sntp_v2_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -5138,7 +4866,6 @@
       "categories": [
         "eHealth"
       ],
-      "documentation": "https://manuals.paessler.com/soffico_orchestra_channel_health_sensor.htm",
       "versions": [
         "20.4.63"
       ],
@@ -5156,7 +4883,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/soffico_orchestra_scenario_sensor.htm",
       "versions": [
         "23.3.88"
       ],
@@ -5174,7 +4900,6 @@
       "categories": [
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_disk_free_v2_sensor.htm",
       "versions": [
         "25.2.108"
       ],
@@ -5192,7 +4917,6 @@
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_inodes_free_v2_sensor.htm",
       "versions": [
         "25.1.104"
       ],
@@ -5210,7 +4934,6 @@
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_load_average_v2_sensor.htm",
       "versions": [
         "25.2.107"
       ],
@@ -5228,7 +4951,6 @@
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_meminfo_v2_sensor.htm",
       "versions": [
         "25.2.107"
       ],
@@ -5246,7 +4968,6 @@
       "categories": [
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_remote_ping_v2_sensor.htm",
       "versions": [
         "25.2.107"
       ],
@@ -5265,7 +4986,6 @@
         "Hardware parameter",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_san_enclosure_sensor.htm",
       "versions": [
         "14.x.12"
       ],
@@ -5284,7 +5004,6 @@
         "Hardware parameter",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_san_logical_disk_sensor.htm",
       "versions": [
         "14.1.9"
       ],
@@ -5303,7 +5022,6 @@
         "Hardware parameter",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_san_physical_disk_sensor.htm",
       "versions": [
         "14.1.9"
       ],
@@ -5322,7 +5040,6 @@
         "Hardware parameter",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_san_system_health_sensor.htm",
       "versions": [
         "14.1.9"
       ],
@@ -5341,7 +5058,6 @@
         "Custom",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_script_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -5360,7 +5076,6 @@
         "Custom",
         "Linux/Unix/macOS"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_script_advanced_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -5380,7 +5095,6 @@
         "Linux/Unix/macOS",
         "New sensors"
       ],
-      "documentation": "https://manuals.paessler.com/ssh_script_v2_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -5399,7 +5113,6 @@
         "Popular / Overview",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/ssl_certificate_sensor.htm",
       "versions": [
         "15.x.19"
       ],
@@ -5420,7 +5133,6 @@
         "Various server",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/ssl_security_check_sensor.htm",
       "versions": [
         "14.x.12"
       ],
@@ -5439,7 +5151,6 @@
         "New sensors",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/ssl_tls_certificate_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -5458,7 +5169,6 @@
         "New sensors",
         "Web server (HTTP)"
       ],
-      "documentation": "https://manuals.paessler.com/ssl_tls_security_check_sensor.htm",
       "versions": [
         "26.2.121"
       ],
@@ -5476,7 +5186,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/syslog_receiver_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5492,9 +5201,8 @@
       "id": "system_health",
       "name": "System Health",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/system_health_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -5510,9 +5218,8 @@
       "id": "system_health_v2",
       "name": "System Health v2",
       "categories": [
-        "PRTG internal"
+        "Internal monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/system_health_v2_sensor.htm",
       "versions": [
         "24.1.92"
       ],
@@ -5530,7 +5237,6 @@
       "categories": [
         "Storage and file server"
       ],
-      "documentation": "https://manuals.paessler.com/tftp_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5548,7 +5254,6 @@
       "categories": [
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/traceroute_hop_count_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -5567,7 +5272,6 @@
         "New sensors",
         "Various server"
       ],
-      "documentation": "https://manuals.paessler.com/traceroute_hop_count_v2_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -5585,7 +5289,6 @@
       "categories": [
         "Backup and replication monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/veeam_backup_job_status_sensor.htm",
       "versions": [
         "20.4.64"
       ],
@@ -5603,7 +5306,6 @@
       "categories": [
         "Backup and replication monitoring"
       ],
-      "documentation": "https://manuals.paessler.com/veeam_backup_job_status_advanced_sensor.htm",
       "versions": [
         "21.x.69"
       ],
@@ -5622,7 +5324,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_datastore_rest_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -5640,7 +5341,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_datastore_soap_sensor.htm",
       "versions": [
         "15.x.19"
       ],
@@ -5658,7 +5358,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_host_hardware_wbem_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5676,7 +5375,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_host_hardware_status_soap_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -5696,7 +5394,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_host_performance_rest_vi_json_sensor.htm",
       "versions": [
         "26.3.125"
       ],
@@ -5714,7 +5411,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_host_performance_soap_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -5734,7 +5430,6 @@
         "New sensors",
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_virtual_machine_rest_vi_json_sensor.htm",
       "versions": [
         "26.4.126"
       ],
@@ -5752,7 +5447,6 @@
       "categories": [
         "Virtual server"
       ],
-      "documentation": "https://manuals.paessler.com/vmware_virtual_machine_soap_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5770,7 +5464,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_cpu_load_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5789,7 +5482,6 @@
         "Web server (HTTP)",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_iis_application_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -5807,7 +5499,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/windows_msmq_queue_length_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -5827,7 +5518,6 @@
         "Bandwidth monitoring",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_network_card_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5845,7 +5535,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_pagefile_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -5864,7 +5553,6 @@
         "Hardware parameter",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/windows_physical_disk_io_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -5882,7 +5570,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/windows_print_queue_sensor.htm",
       "versions": [
         "8.3.0"
       ],
@@ -5900,7 +5587,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_process_sensor.htm",
       "versions": [
         "7"
       ],
@@ -5919,7 +5605,6 @@
         "Mail server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_iis_6_0_smtp_received_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5938,7 +5623,6 @@
         "Mail server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_iis_6_0_smtp_sent_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5956,7 +5640,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_uptime_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -5974,7 +5657,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/windows_update_info_sensor.htm",
       "versions": [
         "13.x.6"
       ],
@@ -5993,7 +5675,6 @@
         "Hardware parameter",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_battery_sensor.htm",
       "versions": [
         "19.x.52"
       ],
@@ -6012,7 +5693,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_cpu_load_v2_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -6030,7 +5710,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_custom_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6048,7 +5727,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_custom_string_sensor.htm",
       "versions": [
         "12.x.4"
       ],
@@ -6067,7 +5745,6 @@
         "Hardware parameter",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_disk_health.htm",
       "versions": [
         "19.4.54"
       ],
@@ -6085,7 +5762,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_event_log_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6104,7 +5780,6 @@
         "Mail server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_exchange_server_sensor.htm",
       "versions": [
         "9"
       ],
@@ -6123,7 +5798,6 @@
         "Mail server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_exchange_transport_queue_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -6141,7 +5815,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_file_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6159,7 +5832,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_free_disk_space_multi_drive.htm",
       "versions": [
         "7"
       ],
@@ -6178,7 +5850,6 @@
         "Hardware parameter",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_hdd_health_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -6197,7 +5868,6 @@
         "Storage and file server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_logical_disk_io_sensor.htm",
       "versions": [
         "16.x.24"
       ],
@@ -6217,7 +5887,6 @@
         "Storage and file server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_logical_disk_io_v2_sensor.htm",
       "versions": [
         "26.3.125"
       ],
@@ -6235,7 +5904,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_memory_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6254,7 +5922,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_memory_v2_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -6273,7 +5940,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_iis_application_v2_sensor.htm",
       "versions": [
         "26.4.126"
       ],
@@ -6293,7 +5959,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -6312,7 +5977,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_sql_server_2005_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -6331,7 +5995,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/microsoft_sql_server_2008_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -6350,7 +6013,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2012_sensor.htm",
       "versions": [
         "12.x.6"
       ],
@@ -6369,7 +6031,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2014_sensor.htm",
       "versions": [
         "14.x.13"
       ],
@@ -6388,7 +6049,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2016_sensor.htm",
       "versions": [
         "16.x.26"
       ],
@@ -6407,7 +6067,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2017_sensor.htm",
       "versions": [
         "18.x.42"
       ],
@@ -6426,7 +6085,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2019_sensor.htm",
       "versions": [
         "20.3.62"
       ],
@@ -6445,7 +6103,6 @@
         "Database server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_microsoft_sql_server_2022_sensor.htm",
       "versions": [
         "24.4.101"
       ],
@@ -6466,7 +6123,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_network_card_v2_sensor.htm",
       "versions": [
         "26.3.124"
       ],
@@ -6485,7 +6141,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_pagefile_v2_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -6505,7 +6160,6 @@
         "Storage and file server",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_physical_disk_io_v2_sensor.htm",
       "versions": [
         "26.3.125"
       ],
@@ -6524,7 +6178,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_print_queue_v2_sensor.htm",
       "versions": [
         "26.3.124"
       ],
@@ -6542,7 +6195,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_remote_ping_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -6560,7 +6212,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_security_center_sensor.htm",
       "versions": [
         "9"
       ],
@@ -6578,7 +6229,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_service_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6597,7 +6247,6 @@
         "Beta sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_service_v2_sensor.htm",
       "versions": [
         "N/A",
         "26.2.121"
@@ -6616,7 +6265,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_share_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -6634,7 +6282,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_sharepoint_process_sensor.htm",
       "versions": [
         "12.x.1"
       ],
@@ -6652,7 +6299,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_storage_pool_sensor.htm",
       "versions": [
         "19.4.54"
       ],
@@ -6671,7 +6317,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_system_uptime_v2_sensor.htm",
       "versions": [
         "26.3.123"
       ],
@@ -6689,7 +6334,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_terminal_services_sensor_2008.htm",
       "versions": [
         "8.1.0"
       ],
@@ -6707,7 +6351,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_terminal_services_sensor.htm",
       "versions": [
         "8.1.0"
       ],
@@ -6725,7 +6368,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_utc_time_sensor.htm",
       "versions": [
         "9.2.0"
       ],
@@ -6744,7 +6386,6 @@
         "Hardware parameter",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_vital_system_data_v2_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6762,7 +6403,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_volume_sensor.htm",
       "versions": [
         "7"
       ],
@@ -6781,7 +6421,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_volume_v2_sensor.htm",
       "versions": [
         "26.3.122"
       ],
@@ -6800,7 +6439,6 @@
         "New sensors",
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wmi_windows_security_sensor.htm",
       "versions": [
         "26.3.124"
       ],
@@ -6818,7 +6456,6 @@
       "categories": [
         "Windows"
       ],
-      "documentation": "https://manuals.paessler.com/wsus_statistics_sensor.htm",
       "versions": [
         "9.1.0"
       ],
@@ -6836,7 +6473,6 @@
       "categories": [
         "Cloud service"
       ],
-      "documentation": "https://manuals.paessler.com/zoom_service_status_sensor.htm",
       "versions": [
         "20.3.61"
       ],

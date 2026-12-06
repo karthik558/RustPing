@@ -5,3 +5,4 @@ rustPing_running.log
 node_modules
 rustping_enterprise.db
 *.db
+/audit/

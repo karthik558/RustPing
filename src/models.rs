@@ -1,5 +1,5 @@
 // src/models.rs
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum SensorType {
@@ -35,7 +35,7 @@ pub struct Device {
     pub http_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub snmp_community: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_device: Option<String>,

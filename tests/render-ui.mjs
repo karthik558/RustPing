@@ -1,0 +1,30 @@
+// Exercise Vue's render functions without opening a network listener.
+import { build } from 'vite'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { resolve, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import assert from 'node:assert/strict'
+
+const dir = await mkdtemp(join(tmpdir(), 'rustping-ui-audit-'))
+const routes = ['home', 'login', 'dashboard', 'devices', 'sensors', 'map', 'reports', 'integrations', 'logs', 'statuspages', 'settings', 'users', 'discovery', 'system_health']
+try {
+  await build({ build: { ssr: 'web/App.vue', outDir: dir, emptyOutDir: false, copyPublicDir: false }, logLevel: 'error' })
+  await symlink(resolve('node_modules'), join(dir, 'node_modules'))
+  await writeFile(join(dir, 'package.json'), '{"type":"module"}')
+  const { default: App } = await import(pathToFileURL(join(dir, 'App.js')))
+  for (const theme of ['light', 'dark']) {
+    globalThis.localStorage = { getItem: key => key === 'rustping-theme' ? theme : null, removeItem() {} }
+    for (const route of routes) {
+      globalThis.window = { location: { hash: '#/' + route } }
+      const html = await renderToString(createSSRApp(App))
+      assert.ok(html.length > 1000, route)
+      assert.ok(!html.includes('NaN'), route)
+      console.log(theme, route, html.length)
+    }
+  }
+} finally {
+  await rm(dir, { recursive: true, force: true })
+}
