@@ -72,6 +72,7 @@ struct DeviceStatus {
     ws_status: Option<String>,
     last_update: DateTime<Local>,
     changed_at: DateTime<Local>,
+    was_down: bool,
 }
 
 impl DeviceStatus {
@@ -96,6 +97,7 @@ impl DeviceStatus {
             ws_status: None,
             last_update: now,
             changed_at: now,
+            was_down: false,
         }
     }
 
@@ -667,31 +669,141 @@ async fn create_maintenance_window(_auth: Auth, m_req: Json<CreateMaintenanceReq
 }
 
 // Email configuration REST APIs
+#[derive(Deserialize)]
+struct EmailConfigInput {
+    smtp_server: String,
+    #[serde(default)]
+    smtp_port: serde_json::Value,
+    #[serde(default)]
+    smtp_username: Option<String>,
+    #[serde(default)]
+    smtp_password: Option<String>,
+    #[serde(default)]
+    from_email: Option<String>,
+    #[serde(default)]
+    to_email: Option<String>,
+    #[serde(default)]
+    sender_email: Option<String>,
+    #[serde(default)]
+    sender_password: Option<String>,
+    #[serde(default)]
+    recipients: Option<Vec<String>>,
+    #[serde(default)]
+    email_subject: Option<String>,
+    #[serde(default)]
+    email_body: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct TestEmailInput {
+    #[serde(default)]
+    test_email: Option<String>,
+}
+
+fn parse_email_input(input: EmailConfigInput, existing: &email::EmailConfig) -> email::EmailConfig {
+    let port: u16 = match &input.smtp_port {
+        serde_json::Value::Number(n) => n.as_u64().unwrap_or(587) as u16,
+        serde_json::Value::String(s) => s.trim().parse().unwrap_or(587),
+        _ => 587,
+    };
+    let sender_email = input
+        .from_email
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| input.sender_email.filter(|s| !s.trim().is_empty()))
+        .or_else(|| input.smtp_username.clone().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| existing.sender_email.clone());
+    let smtp_username = input
+        .smtp_username
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| sender_email.clone());
+    let sender_password = input
+        .smtp_password
+        .filter(|s| !s.is_empty())
+        .or_else(|| input.sender_password.filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| existing.sender_password.clone());
+    let recipients = if let Some(recs) = input.recipients.filter(|r| !r.is_empty()) {
+        recs
+    } else if let Some(to) = input.to_email.filter(|s| !s.trim().is_empty()) {
+        to.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    } else {
+        existing.recipients.clone()
+    };
+
+    email::EmailConfig {
+        smtp_server: input.smtp_server.trim().to_string(),
+        smtp_port: port,
+        smtp_username,
+        sender_email,
+        sender_password,
+        recipients,
+        email_subject: input.email_subject.unwrap_or_else(|| existing.email_subject.clone()),
+        email_body: input.email_body.unwrap_or_else(|| existing.email_body.clone()),
+    }
+}
+
 #[get("/api/email/config")]
-async fn get_email_config(_auth: Auth, email_service: &State<EmailService>) -> Json<email::EmailConfig> {
+async fn get_email_config(_auth: Auth, email_service: &State<EmailService>) -> Json<serde_json::Value> {
     let config = email_service.get_config().await;
-    Json(config)
+    let username = if config.smtp_username.is_empty() {
+        config.sender_email.clone()
+    } else {
+        config.smtp_username.clone()
+    };
+    Json(json!({
+        "smtp_server": config.smtp_server,
+        "smtp_port": config.smtp_port.to_string(),
+        "smtp_username": username,
+        "smtp_password": config.sender_password,
+        "from_email": config.sender_email,
+        "to_email": config.recipients.join(", "),
+        "sender_email": config.sender_email,
+        "sender_password": config.sender_password,
+        "recipients": config.recipients,
+        "email_subject": config.email_subject,
+        "email_body": config.email_body
+    }))
 }
 
 #[post("/api/email/config", data = "<config>")]
-async fn update_email_config(_auth: Auth, config: Json<email::EmailConfig>, email_service: &State<EmailService>) -> Status {
-    match email_service.update_config(config.into_inner()).await {
-        Ok(_) => Status::Ok,
+async fn update_email_config_post(_auth: Auth, config: Json<EmailConfigInput>, email_service: &State<EmailService>) -> (Status, Json<serde_json::Value>) {
+    let existing = email_service.get_config().await;
+    let parsed = parse_email_input(config.into_inner(), &existing);
+    match email_service.update_config(parsed).await {
+        Ok(_) => (Status::Ok, Json(json!({ "ok": true, "message": "Email configuration saved" }))),
         Err(e) => {
             error!("Failed to update email config: {}", e);
-            Status::InternalServerError
+            (Status::BadRequest, Json(json!({ "ok": false, "error": e.to_string() })))
         }
     }
 }
 
-#[post("/api/email/config/test")]
-async fn send_test_email(_auth: Auth, email_service: &State<EmailService>) -> Status {
-    let test_addr = email_service.get_config().await.recipients.first().cloned().unwrap_or_else(|| "admin@rustping.local".to_string());
+#[put("/api/email/config", data = "<config>")]
+async fn update_email_config_put(_auth: Auth, config: Json<EmailConfigInput>, email_service: &State<EmailService>) -> (Status, Json<serde_json::Value>) {
+    let existing = email_service.get_config().await;
+    let parsed = parse_email_input(config.into_inner(), &existing);
+    match email_service.update_config(parsed).await {
+        Ok(_) => (Status::Ok, Json(json!({ "ok": true, "message": "Email configuration saved" }))),
+        Err(e) => {
+            error!("Failed to update email config: {}", e);
+            (Status::BadRequest, Json(json!({ "ok": false, "error": e.to_string() })))
+        }
+    }
+}
+
+#[post("/api/email/config/test", data = "<req>")]
+async fn send_test_email(_auth: Auth, req: Option<Json<TestEmailInput>>, email_service: &State<EmailService>) -> (Status, Json<serde_json::Value>) {
+    let cfg = email_service.get_config().await;
+    let requested = req.and_then(|r| r.into_inner().test_email).unwrap_or_default();
+    let test_addr = if !requested.trim().is_empty() {
+        requested.trim().to_string()
+    } else {
+        cfg.recipients.first().cloned().unwrap_or_default()
+    };
     match email_service.send_test_email(&test_addr).await {
-        Ok(_) => Status::Ok,
+        Ok(_) => (Status::Ok, Json(json!({ "ok": true, "message": format!("Test email sent to {}", test_addr) }))),
         Err(e) => {
             error!("Failed to send test email: {}", e);
-            Status::InternalServerError
+            (Status::BadRequest, Json(json!({ "ok": false, "error": e.to_string() })))
         }
     }
 }
@@ -947,92 +1059,225 @@ async fn get_system_info() -> Json<serde_json::Value> {
     }))
 }
 
-/// GET /scan_network?subnet=192.168.1.0/24  — scans real local network
+/// Cross-platform helper to detect local /24 subnet prefix (e.g., "192.168.1.")
+fn detect_local_subnet_prefix() -> String {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(std::net::SocketAddr::V4(addr)) = sock.local_addr() {
+                let octets = addr.ip().octets();
+                if octets[0] != 127 {
+                    return format!("{}.{}.{}.", octets[0], octets[1], octets[2]);
+                }
+            }
+        }
+    }
+    "192.168.1.".to_string()
+}
+
+/// GET /detect_subnet — returns detected local /24 CIDR
+#[get("/detect_subnet")]
+async fn detect_subnet() -> Json<serde_json::Value> {
+    let prefix = detect_local_subnet_prefix();
+    Json(json!({ "subnet": format!("{}0/24", prefix) }))
+}
+
+/// GET /scan_network?subnet=192.168.1.0/24  — scans real local network across Windows, Linux, and macOS
 #[get("/scan_network?<subnet>")]
 async fn scan_network(subnet: Option<&str>) -> Json<serde_json::Value> {
     use tokio::process::Command;
+    use tokio::sync::Semaphore;
 
-    let target_subnet = subnet.unwrap_or("192.168.1.0/24");
-    let mut found: Vec<serde_json::Value> = vec![];
-
-    // Parse subnet CIDR to get first 24 ips
-    let base_prefix = if let Some(slash) = target_subnet.find('/') {
-        let prefix = &target_subnet[..slash];
-        let parts: Vec<&str> = prefix.split('.').collect();
-        if parts.len() == 4 {
-            format!("{}.{}.{}.", parts[0], parts[1], parts[2])
-        } else { "192.168.1.".to_string() }
+    let raw_subnet = subnet.unwrap_or("").trim();
+    let base_prefix = if raw_subnet.is_empty() {
+        detect_local_subnet_prefix()
     } else {
-        // Try to get current gateway subnet automatically
-        let gw_out = Command::new("sh").arg("-c")
-            .arg("route -n get default 2>/dev/null | grep gateway | awk '{print $2}'")
-            .output().await;
-        let gw = gw_out.ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or_default().trim().to_string();
-        if gw.is_empty() { "192.168.1.".to_string() }
-        else {
-            let parts: Vec<&str> = gw.split('.').collect();
-            format!("{}.{}.{}.", parts.get(0).unwrap_or(&"192"), parts.get(1).unwrap_or(&"168"), parts.get(2).unwrap_or(&"1"))
+        let addr_part = raw_subnet.split('/').next().unwrap_or(raw_subnet).trim();
+        let parts: Vec<&str> = addr_part.split('.').collect();
+        if parts.len() >= 3
+            && parts[0].parse::<u8>().is_ok()
+            && parts[1].parse::<u8>().is_ok()
+            && parts[2].parse::<u8>().is_ok()
+        {
+            format!("{}.{}.{}.", parts[0], parts[1], parts[2])
+        } else {
+            detect_local_subnet_prefix()
         }
     };
 
-    // Scan first 30 IPs concurrently via ping  
-    let scan_range: Vec<u8> = (1..=30).collect();
-    let mut handles = vec![];
-    for i in scan_range {
+    let scanned_cidr = format!("{}0/24", base_prefix);
+    let semaphore = Arc::new(Semaphore::new(64));
+    let mut handles = Vec::with_capacity(254);
+
+    for i in 1..=254u8 {
         let ip = format!("{}{}", base_prefix, i);
+        let sem = semaphore.clone();
         handles.push(tokio::spawn(async move {
+            let _permit = sem.acquire_owned().await.ok()?;
+            let start = std::time::Instant::now();
+            let mut cmd = Command::new("ping");
+            if cfg!(target_os = "windows") {
+                cmd.args(["-n", "1", "-w", "700", &ip]);
+            } else if cfg!(target_os = "macos") {
+                cmd.args(["-c", "1", "-W", "700", &ip]);
+            } else {
+                cmd.args(["-c", "1", "-W", "1", &ip]);
+            }
+
             let out = tokio::time::timeout(
-                tokio::time::Duration::from_millis(800),
-                Command::new("ping").arg("-c").arg("1").arg("-t").arg("1").arg(&ip).output()
+                tokio::time::Duration::from_millis(1200),
+                cmd.output(),
             ).await;
+
             if out.ok().and_then(|r| r.ok()).map(|o| o.status.success()).unwrap_or(false) {
-                // Resolve hostname
-                let host_out = tokio::time::timeout(
-                    tokio::time::Duration::from_secs(1),
-                    Command::new("host").arg(&ip).output()
-                ).await;
-                let hostname = host_out.ok()
-                    .and_then(|r| r.ok())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-                    .and_then(|s| {
-                        s.lines().next()
-                            .and_then(|l| l.split_whitespace().last())
-                            .map(|h| h.trim_end_matches('.').to_string())
-                    })
-                    .filter(|h| !h.is_empty() && h != "3(NXDOMAIN)")
-                    .unwrap_or_else(|| ip.clone());
-                Some((ip, hostname))
-            } else { None }
+                let elapsed_ms = start.elapsed().as_millis().max(1);
+                Some((ip, elapsed_ms))
+            } else {
+                None
+            }
         }));
     }
 
+    let mut alive_hosts: Vec<(String, u128)> = Vec::new();
     for handle in handles {
-        if let Ok(Some((ip, hostname))) = handle.await {
-            // Detect open ports
-            let mut ports: Vec<String> = vec!["Ping".to_string()];
-            let common_ports: &[(u16, &str)] = &[(80, "HTTP/80"), (443, "HTTPS/443"), (22, "SSH/22"), (3306, "MySQL/3306"), (5432, "PostgreSQL/5432"), (27017, "MongoDB/27017")];
-            for (port, label) in common_ports {
-                let addr = format!("{}:{}", ip, port);
-                if tokio::time::timeout(
-                    tokio::time::Duration::from_millis(300),
-                    tokio::net::TcpStream::connect(&addr)
-                ).await.ok().and_then(|r| r.ok()).is_some() {
-                    ports.push(label.to_string());
-                }
-            }
-            found.push(json!({
-                "ip": ip,
-                "hostname": hostname,
-                "mac": "—",
-                "ports": ports,
-                "latency": "< 1ms"
-            }));
+        if let Ok(Some(item)) = handle.await {
+            alive_hosts.push(item);
         }
     }
 
-    Json(json!({ "hosts": found, "total": found.len() }))
+    // Collect ARP table for MAC addresses (cross-platform)
+    let mut arp_macs: HashMap<String, String> = HashMap::new();
+    if let Ok(Ok(arp_out)) = tokio::time::timeout(
+        tokio::time::Duration::from_secs(2),
+        Command::new("arp").arg("-a").output(),
+    ).await {
+        let arp_text = String::from_utf8_lossy(&arp_out.stdout);
+        for line in arp_text.lines() {
+            // macOS/Linux: "? (192.168.1.1) at aa:bb:cc:dd:ee:ff ..."
+            // Windows:     "  192.168.1.1           aa-bb-cc-dd-ee-ff     dynamic"
+            let mut found_ip: Option<String> = None;
+            let mut found_mac: Option<String> = None;
+            for tok in line.split_whitespace() {
+                let cleaned = tok.trim_matches(|c| c == '(' || c == ')');
+                if cleaned.split('.').count() == 4 && cleaned.parse::<std::net::Ipv4Addr>().is_ok() {
+                    found_ip = Some(cleaned.to_string());
+                } else {
+                    let norm = cleaned.replace('-', ":");
+                    let mac_parts: Vec<&str> = norm.split(':').collect();
+                    if mac_parts.len() == 6 && mac_parts.iter().all(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+                        let formatted: Vec<String> = mac_parts.iter().map(|p| format!("{:0>2}", p.to_uppercase())).collect();
+                        let mac = formatted.join(":");
+                        if mac != "FF:FF:FF:FF:FF:FF" {
+                            found_mac = Some(mac);
+                        }
+                    }
+                }
+            }
+            if let (Some(ip), Some(mac)) = (found_ip, found_mac) {
+                arp_macs.insert(ip, mac);
+            }
+        }
+    }
+
+    // Resolve hostnames & open ports concurrently for all alive hosts
+    let port_sem = Arc::new(Semaphore::new(32));
+    let mut detail_handles = Vec::with_capacity(alive_hosts.len());
+    for (ip, rtt_ms) in alive_hosts {
+        let mac = arp_macs.get(&ip).cloned().unwrap_or_else(|| "—".to_string());
+        let sem = port_sem.clone();
+        detail_handles.push(tokio::spawn(async move {
+            let _permit = sem.acquire_owned().await.ok();
+
+            // Cross-platform reverse lookup via nslookup/getent/host
+            let ip_for_dns = ip.clone();
+            let hostname = tokio::task::spawn_blocking(move || {
+                if let Ok(ip_addr) = ip_for_dns.parse::<std::net::IpAddr>() {
+                    // Try standard reverse lookup via nslookup / host
+                    let output = if cfg!(target_os = "windows") {
+                        std::process::Command::new("nslookup").arg(&ip_for_dns).output().ok()
+                    } else {
+                        std::process::Command::new("host").arg(&ip_for_dns).output().ok()
+                            .or_else(|| std::process::Command::new("getent").args(["hosts", &ip_for_dns]).output().ok())
+                    };
+                    if let Some(out) = output {
+                        let text = String::from_utf8_lossy(&out.stdout);
+                        for line in text.lines() {
+                            if line.contains("domain name pointer") {
+                                if let Some(name) = line.split_whitespace().last() {
+                                    let h = name.trim_end_matches('.').to_string();
+                                    if !h.is_empty() { return h; }
+                                }
+                            } else if line.trim_start().starts_with("Name:") {
+                                if let Some(name) = line.split(':').nth(1) {
+                                    let h = name.trim().trim_end_matches('.').to_string();
+                                    if !h.is_empty() { return h; }
+                                }
+                            } else if line.starts_with(&ip_addr.to_string()) {
+                                if let Some(name) = line.split_whitespace().nth(1) {
+                                    if !name.is_empty() { return name.to_string(); }
+                                }
+                            }
+                        }
+                    }
+                }
+                ip_for_dns
+            }).await.unwrap_or_else(|_| ip.clone());
+
+            let common_ports: &[(u16, &str)] = &[
+                (80, "HTTP/80"),
+                (443, "HTTPS/443"),
+                (22, "SSH/22"),
+                (21, "FTP/21"),
+                (25, "SMTP/25"),
+                (3306, "MySQL/3306"),
+                (5432, "PostgreSQL/5432"),
+                (6379, "Redis/6379"),
+                (27017, "MongoDB/27017"),
+            ];
+
+            let mut port_checks = Vec::with_capacity(common_ports.len());
+            for (port, label) in common_ports {
+                let addr = format!("{}:{}", ip, port);
+                let lbl = (*label).to_string();
+                port_checks.push(async move {
+                    let open = tokio::time::timeout(
+                        tokio::time::Duration::from_millis(300),
+                        tokio::net::TcpStream::connect(&addr),
+                    ).await.ok().and_then(|r| r.ok()).is_some();
+                    if open { Some(lbl) } else { None }
+                });
+            }
+            let port_results = futures::future::join_all(port_checks).await;
+            let mut ports: Vec<String> = vec!["Ping".to_string()];
+            for p in port_results.into_iter().flatten() {
+                ports.push(p);
+            }
+
+            json!({
+                "ip": ip,
+                "hostname": hostname,
+                "mac": mac,
+                "ports": ports,
+                "latency": format!("{} ms", rtt_ms)
+            })
+        }));
+    }
+
+    let mut found: Vec<serde_json::Value> = Vec::new();
+    for h in detail_handles {
+        if let Ok(entry) = h.await {
+            found.push(entry);
+        }
+    }
+
+    // Sort by last octet numerically
+    found.sort_by_key(|v| {
+        v["ip"].as_str()
+            .and_then(|s| s.rsplit('.').next())
+            .and_then(|n| n.parse::<u16>().ok())
+            .unwrap_or(999)
+    });
+
+    Json(json!({ "hosts": found, "total": found.len(), "subnet": scanned_cidr }))
 }
 
 #[tokio::main]
@@ -1063,7 +1308,8 @@ async fn main() {
             delete_web_device,
             update_device,
             get_email_config,
-            update_email_config,
+            update_email_config_post,
+            update_email_config_put,
             send_test_email,
             get_users,
             create_user,
@@ -1079,6 +1325,7 @@ async fn main() {
             get_maintenance_windows,
             create_maintenance_window,
             get_system_info,
+            detect_subnet,
             scan_network,
         ])
         .mount("/static", FileServer::from(relative!("static")))
@@ -1101,8 +1348,6 @@ async fn main() {
                 let locked = devices_clone.lock().await;
                 locked.clone()
             };
-
-            let mut status_changed = false;
 
             let parent_statuses: HashMap<String, String> = {
                 let locked = devices_clone.lock().await;
@@ -1180,72 +1425,6 @@ async fn main() {
                             None
                         };
 
-                        // 1. SSH Server Probe
-                        if dev.sensors.contains(&SensorType::Ssh) {
-                            let p = dev.port.unwrap_or(22);
-                            let res = monitor_ssh(&dev.ip, p).await;
-                            debug!("SSH check for {}: {}", dev.name, res);
-                        }
-
-                        // 2. SMTP Mail Probe
-                        if dev.sensors.contains(&SensorType::Smtp) {
-                            let p = dev.port.unwrap_or(25);
-                            let res = monitor_smtp(&dev.ip, p).await;
-                            debug!("SMTP check for {}: {}", dev.name, res);
-                        }
-
-                        // 3. NTP Time Probe
-                        if dev.sensors.contains(&SensorType::Ntp) {
-                            let res = monitor_ntp(&dev.ip).await;
-                            debug!("NTP check for {}: {}", dev.name, res);
-                        }
-
-                        // 4. FTP Probe
-                        if dev.sensors.contains(&SensorType::Ftp) {
-                            let p = dev.port.unwrap_or(21);
-                            let res = monitor_ftp(&dev.ip, p).await;
-                            debug!("FTP check for {}: {}", dev.name, res);
-                        }
-
-                        // 5. Jitter Probe
-                        if dev.sensors.contains(&SensorType::Jitter) {
-                            let res = monitor_jitter(&dev.ip).await;
-                            debug!("Jitter check for {}: {}", dev.name, res);
-                        }
-
-                        // 6. HTTP Latency TTFB Probe
-                        if dev.sensors.contains(&SensorType::HttpLatency) {
-                            let target_url = dev.http_path.as_deref().unwrap_or(&dev.ip);
-                            let res = monitor_http_latency(target_url).await;
-                            debug!("HTTP TTFB check for {}: {}", dev.name, res);
-                        }
-
-                        // 7. Packet Loss Probe
-                        if dev.sensors.contains(&SensorType::PacketLoss) {
-                            let res = monitor_packet_loss(&dev.ip).await;
-                            debug!("Packet loss check for {}: {}", dev.name, res);
-                        }
-
-                        // 8. CPU & Memory Load Probe
-                        if dev.sensors.contains(&SensorType::CpuLoad) {
-                            let res = monitor_cpu_load(&dev.ip).await;
-                            debug!("CPU Load check for {}: {}", dev.name, res);
-                        }
-
-                        // 9. Disk Space Storage Probe
-                        if dev.sensors.contains(&SensorType::DiskSpace) {
-                            let res = monitor_disk_space(&dev.ip).await;
-                            debug!("Disk space check for {}: {}", dev.name, res);
-                        }
-
-                        // 10. WebSocket Endpoint Probe
-                        if dev.sensors.contains(&SensorType::WebSocket) {
-                            let target_url = dev.http_path.as_deref().unwrap_or(&dev.ip);
-                            let res = monitor_websocket(target_url).await;
-                            debug!("WebSocket check for {}: {}", dev.name, res);
-                        }
-
-                        // Add all new results to tuple
                         let ssh_status = if dev.sensors.contains(&SensorType::Ssh) { Some(monitor_ssh(&dev.ip, dev.port.unwrap_or(22)).await) } else { None };
                         let smtp_status = if dev.sensors.contains(&SensorType::Smtp) { Some(monitor_smtp(&dev.ip, dev.port.unwrap_or(25)).await) } else { None };
                         let ntp_status = if dev.sensors.contains(&SensorType::Ntp) { Some(monitor_ntp(&dev.ip).await) } else { None };
@@ -1262,18 +1441,25 @@ async fn main() {
                 })
             ).await;
 
+            let mut alerted_transitions: HashMap<String, bool> = HashMap::new();
             let mut devices_locked = devices_clone.lock().await;
             for (dev, ping_result, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status) in check_results {
                 let status = device_statuses.entry(dev.ip.clone()).or_insert_with(DeviceStatus::new);
-                
-                if status.update_ping(ping_result.clone()) {
-                    status_changed = true;
+                status.update_ping(ping_result.clone());
+                status.http_status = http_status.clone();
+
+                let is_down_now = ping_result == "Down"
+                    || ping_result == "Unreachable"
+                    || http_status.as_deref() == Some("Down");
+
+                if is_down_now && !status.was_down {
+                    status.was_down = true;
+                    alerted_transitions.insert(dev.ip.clone(), true);
+                } else if !is_down_now && status.was_down {
+                    status.was_down = false;
                 }
 
                 if let Some(device) = devices_locked.iter_mut().find(|d| d.ip == dev.ip) {
-                    if device.ping_status != Some(ping_result.clone()) || device.http_status != http_status {
-                        status_changed = true;
-                    }
                     device.ping_status = Some(ping_result.clone());
                     device.http_status = http_status.clone();
                     device.bandwidth_usage = bandwidth_usage;
@@ -1319,23 +1505,23 @@ async fn main() {
 
             if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(LOG_FILE) {
                 let devices_locked = devices_clone.lock().await;
-                
+
                 for dev in devices_locked.iter() {
                     let status = device_statuses.get(&dev.ip).cloned().unwrap_or_else(DeviceStatus::new);
                     let http_status = if dev.sensors.contains(&SensorType::Http) || dev.sensors.contains(&SensorType::Https) {
-                        dev.http_status.as_deref().unwrap_or("FAIL")
+                        dev.http_status.as_deref().unwrap_or("Down")
                     } else {
                         "N/A"
                     };
-                    
+
                     let bandwidth = if (dev.sensors.contains(&SensorType::Http) || dev.sensors.contains(&SensorType::Https) || dev.sensors.contains(&SensorType::Snmp)) && dev.ping_status.as_deref() == Some("Up") {
                         dev.bandwidth_usage.map_or("N/A".to_string(), |b| format!("{:.2} Mbps", b))
                     } else {
                         "N/A".to_string()
                     };
-                    
+
                     let ping_status_str = status.ping_status.as_deref().unwrap_or("N/A");
-                    
+
                     let log_entry = format!(
                         "{} - {} ({}): Ping: {}, HTTP: {}, Bandwidth: {}\n",
                         ts_str,
@@ -1345,27 +1531,29 @@ async fn main() {
                         http_status,
                         bandwidth
                     );
-                    
+
                     if let Err(e) = file.write_all(log_entry.as_bytes()) {
                         error!("Failed to write log entry: {}", e);
                     }
 
                     let _ = db_clone.add_sensor_log(&dev.name, &dev.ip, ping_status_str, http_status, &bandwidth, &ts_str);
-                    
-                    if status_changed && (ping_status_str == "FAIL" || http_status == "FAIL") {
+
+                    if alerted_transitions.get(&dev.ip).copied().unwrap_or(false) {
                         let log_data = email::LogData {
+                            device_ip: dev.ip.clone(),
+                            category: dev.category.clone(),
                             date: now.format("%Y-%m-%d").to_string(),
                             time: now.format("%H:%M:%S").to_string(),
                             ping_status: ping_status_str.to_string(),
                             http_status: http_status.to_string(),
                             bandwidth: bandwidth.clone(),
                         };
-                        
+
                         let device_name = dev.name.clone();
                         let email_service_clone = email_service_clone.clone();
                         tokio::spawn(async move {
                             if let Err(e) = email_service_clone.send_email(&device_name, &log_data).await {
-                                error!("Failed to send email notification: {}", e);
+                                debug!("Alert email skipped/failed for {}: {}", device_name, e);
                             }
                         });
                     }

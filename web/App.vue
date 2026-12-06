@@ -13,7 +13,9 @@ const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.png'
 const route = ref(window.location.hash.replace('#/', '') || 'login')
 const sidebarCollapsed = ref(localStorage.getItem('rustping-sidebar-collapsed') === 'true')
-const theme = ref(localStorage.getItem('rustping-theme') || 'dark')
+const theme = ref(localStorage.getItem('rustping-theme') || 'light')
+const settingsSection = ref('all')
+const webhookUrl = ref(localStorage.getItem('rustping-webhook-url') || '')
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   localStorage.setItem('rustping-sidebar-collapsed', sidebarCollapsed.value)
@@ -176,18 +178,38 @@ const hoverTooltip = reactive({ visible: false, x: 0, y: 0, title: '', val: '', 
 
 // Auto Network Discovery State
 const scanningNetwork = ref(false)
-const scanSubnet = ref('192.168.1.0/24')
+const scanSubnet = ref('')
 const discoveredDevices = ref([])
+const hasScannedNetwork = ref(false)
+
+async function detectLocalSubnet() {
+  try {
+    const res = await fetch('/detect_subnet')
+    if (res.ok) {
+      const data = await res.json()
+      if (data.subnet && !scanSubnet.value) {
+        scanSubnet.value = data.subnet
+      }
+    }
+  } catch {
+    if (!scanSubnet.value) scanSubnet.value = '192.168.1.0/24'
+  }
+}
 
 async function runNetworkScan() {
   scanningNetwork.value = true
+  hasScannedNetwork.value = true
   discoveredDevices.value = []
-  flash('Scanning subnet ' + scanSubnet.value + ' for active targets...')
+  const target = (scanSubnet.value || '').trim()
+  flash(target ? `Scanning subnet ${target} (1–254)...` : 'Detecting local subnet and scanning (1–254)...')
   try {
-    const subnet = encodeURIComponent(scanSubnet.value)
+    const subnet = encodeURIComponent(target)
     const res = await fetch(`/scan_network?subnet=${subnet}`)
     if (res.ok) {
       const data = await res.json()
+      if (data.subnet && !scanSubnet.value) {
+        scanSubnet.value = data.subnet
+      }
       discoveredDevices.value = (data.hosts || []).map(h => ({...h, added: false}))
       flash(`Network scan complete. ${discoveredDevices.value.length} active device${discoveredDevices.value.length !== 1 ? 's' : ''} discovered.`)
     } else {
@@ -234,17 +256,58 @@ async function loadSystemInfo() {
 function importDiscoveredDevice(dev) {
   dev.added = true
   openAddDeviceModal()
-  deviceForm.name = dev.hostname !== dev.ip ? dev.hostname : dev.ip
+  deviceForm.name = dev.hostname && dev.hostname !== dev.ip ? dev.hostname : dev.ip
   deviceForm.ip = dev.ip
   const hn = (dev.hostname || '').toLowerCase()
+  const ports = Array.isArray(dev.ports) ? dev.ports : []
+  const portNames = ports.map(p => p.split('/')[0].toUpperCase())
+
+  const sensors = new Set(['Ping'])
+  if (portNames.includes('HTTP')) {
+    sensors.add('Http')
+    deviceForm.http_path = `http://${dev.ip}`
+  }
+  if (portNames.includes('HTTPS')) {
+    sensors.add('Https')
+    deviceForm.http_path = `https://${dev.ip}`
+  }
+  if (portNames.includes('SSH')) {
+    sensors.add('Ssh')
+    deviceForm.port = 22
+  }
+  if (portNames.includes('FTP')) {
+    sensors.add('Ftp')
+    deviceForm.port = 21
+  }
+  if (portNames.includes('SMTP')) {
+    sensors.add('Smtp')
+    deviceForm.port = 25
+  }
+  if (portNames.includes('POSTGRESQL')) {
+    sensors.add('Database')
+    deviceForm.db_type = 'PostgreSQL'
+    deviceForm.port = 5432
+  } else if (portNames.includes('MYSQL')) {
+    sensors.add('Database')
+    deviceForm.db_type = 'MySQL'
+    deviceForm.port = 3306
+  } else if (portNames.includes('REDIS')) {
+    sensors.add('Database')
+    deviceForm.db_type = 'Redis'
+    deviceForm.port = 6379
+  } else if (portNames.includes('MONGODB')) {
+    sensors.add('Database')
+    deviceForm.db_type = 'MongoDB'
+    deviceForm.port = 27017
+  }
+
   deviceForm.category = hn.includes('nas') || hn.includes('storage') ? 'Storage'
-    : hn.includes('api') || hn.includes('web') ? 'Services'
-    : hn.includes('db') || hn.includes('sql') || hn.includes('mongo') ? 'Database'
+    : sensors.has('Database') || hn.includes('db') || hn.includes('sql') || hn.includes('mongo') ? 'Database'
+    : sensors.has('Http') || sensors.has('Https') || hn.includes('api') || hn.includes('web') ? 'Services'
     : hn.includes('router') || hn.includes('gateway') || hn.includes('gw') ? 'Network'
     : 'Network'
-  const knownSensors = ['Ping','Http','Https','Port','Snmp','SslCert','Dns','Database','Ssh','Smtp','Ntp','Ftp','Jitter','HttpLatency','PacketLoss','CpuLoad','DiskSpace','WebSocket']
-  deviceForm.sensors = (dev.ports || []).map(p => p.split('/')[0]).filter(p => knownSensors.includes(p))
-  if (!deviceForm.sensors.length) deviceForm.sensors = ['Ping']
+
+  deviceForm.sensors = Array.from(sensors)
 }
 
 function showGraphHover(e, title, val, sub) {
@@ -268,7 +331,7 @@ function handleGraphMouseMove(e, dataset, titlePrefix, unit, subInfo) {
   const timestamp = chartTimestamps.value[index] || new Date().toLocaleTimeString('en-US', { hour12: false })
 
   let displayVal = val
-  if (typeof val === 'number' && unit === 'Mbps') displayVal = `${(val * 10.2).toFixed(1)} Mbps`
+  if (typeof val === 'number' && unit === 'Mbps') displayVal = `${val.toFixed(1)} Mbps`
   else if (typeof val === 'number' && unit === 'ms') displayVal = `${val} ms`
   else if (typeof val === 'boolean') displayVal = val ? '100% Operational' : 'Incident Logged'
 
@@ -314,8 +377,8 @@ const emailForm = reactive({
   from_email: '', to_email: '', test_email: ''
 })
 const defaultSettings = {
-  theme: 'Dark',
-  graphStyle: 'Bar',
+  theme: 'Light',
+  graphStyle: 'Area',
   density: 'Comfortable',
   refreshRate: 5000,
   timeFormat: '24h'
@@ -336,22 +399,72 @@ const chartAxisLabels = computed(() => {
   return [ts[0], ts[Math.floor(ts.length * 0.33)], ts[Math.floor(ts.length * 0.66)], ts[ts.length - 1]]
 })
 
-const throughputData = ref([22,31,27,46,39,58,51,72,64,81,70,88,77,91,83,96,86,92,79,89,72,84,68,76])
-const polylinePoints = computed(() => throughputData.value.map((n, i) => `${(i / (throughputData.value.length - 1)) * 1000},${100 - n}`).join(' '))
-const polygonPoints = computed(() => `0,100 ${polylinePoints.value} 1000,100`)
+const throughputData = ref([24,29,27,36,34,44,41,52,48,58,54,63,59,68,64,72,67,71,62,69,58,64,55,61])
+const throughputMax = computed(() => {
+  const max = Math.max(...throughputData.value, 10)
+  return Math.ceil(max / 20) * 20
+})
+const polylinePoints = computed(() => {
+  const max = throughputMax.value
+  return throughputData.value.map((n, i) => {
+    const x = 44 + (i / (throughputData.value.length - 1)) * 504
+    const y = 148 - (Math.min(n, max) / max) * 132
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+})
+const polygonPoints = computed(() => `44,148 ${polylinePoints.value} 548,148`)
 
-const latencyData = ref([12,15,14,18,22,25,20,19,15,14,12,18,35,42,30,22,18,15,14,16,14,15,13,12])
-const latencyPolyline = computed(() => latencyData.value.map((n, i) => `${(i / (latencyData.value.length - 1)) * 1000},${100 - Math.min(95, n * 2)}`).join(' '))
-const latencyPolygon = computed(() => `0,100 ${latencyPolyline.value} 1000,100`)
+const latencyData = ref([14,16,15,18,21,23,19,17,15,14,13,17,28,32,25,20,17,15,14,16,15,16,14,13])
+const latencyMax = computed(() => {
+  const max = Math.max(...latencyData.value, 20)
+  return Math.ceil(max / 20) * 20
+})
+const latencyPolyline = computed(() => {
+  const max = latencyMax.value
+  return latencyData.value.map((n, i) => {
+    const x = 44 + (i / (latencyData.value.length - 1)) * 504
+    const y = 148 - (Math.min(n, max) / max) * 132
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+})
+const latencyPolygon = computed(() => `44,148 ${latencyPolyline.value} 548,148`)
 
-const uptimeHistory = ref(Array.from({length: 90}, (_, i) => Math.random() > 0.05))
+const uptimeHistory = ref(Array.from({length: 48}, (_, i) => i !== 19))
 
-const trafficIngress = ref([42,51,47,66,59,78,71,92,84,101,90,108,97,111,103,116,106,112,99,109,92,104,88,96])
-const trafficEgress = ref([22,31,27,46,39,58,51,72,64,81,70,88,77,91,83,96,86,92,79,89,72,84,68,76])
-const ingressPolyline = computed(() => trafficIngress.value.map((n, i) => `${(i / (trafficIngress.value.length - 1)) * 100},${100 - Math.min(95, n * 0.8)}`).join(' '))
-const ingressPolygon = computed(() => `0,100 ${ingressPolyline.value} 100,100`)
-const egressPolyline = computed(() => trafficEgress.value.map((n, i) => `${(i / (trafficEgress.value.length - 1)) * 100},${100 - Math.min(95, n * 0.8)}`).join(' '))
-const egressPolygon = computed(() => `0,100 ${egressPolyline.value} 100,100`)
+const trafficIngress = ref([32,38,35,44,41,52,48,60,55,65,59,70,64,74,69,77,72,76,66,73,62,68,58,64])
+const trafficEgress = ref([18,22,20,27,25,33,30,39,35,43,38,47,42,50,46,53,48,51,43,49,40,45,37,42])
+const trafficMax = computed(() => {
+  const max = Math.max(...trafficIngress.value, ...trafficEgress.value, 20)
+  return Math.ceil(max / 20) * 20
+})
+const ingressPolyline = computed(() => {
+  const max = trafficMax.value
+  return trafficIngress.value.map((n, i) => {
+    const x = 36 + (i / (trafficIngress.value.length - 1)) * 316
+    const y = 138 - (Math.min(n, max) / max) * 122
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+})
+const ingressPolygon = computed(() => `36,138 ${ingressPolyline.value} 352,138`)
+const egressPolyline = computed(() => {
+  const max = trafficMax.value
+  return trafficEgress.value.map((n, i) => {
+    const x = 36 + (i / (trafficEgress.value.length - 1)) * 316
+    const y = 138 - (Math.min(n, max) / max) * 122
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+})
+const egressPolygon = computed(() => `36,138 ${egressPolyline.value} 352,138`)
+
+const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] || 0)
+const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] || 0)
+const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] || 0)
+const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] || 0)
+const uptimePercent = computed(() => {
+  if (!uptimeHistory.value.length) return '100.0'
+  const ok = uptimeHistory.value.filter(Boolean).length
+  return ((ok / uptimeHistory.value.length) * 100).toFixed(1)
+})
 
 function updateChartMetrics() {
   if (!devices.value.length) return
@@ -368,26 +481,32 @@ function updateChartMetrics() {
       totalBw += bwVal
       bwCount++
     }
-    const latVal = parseFloat(d.response_time || d.last_ping_ms || d.latency || 0)
+    const rawLat = d.response_time || d.last_ping_ms || d.latency
+      || (d.http_latency && (d.http_latency.match(/(\d+)\s*ms/i) || [])[1])
+      || (d.dns_status && (d.dns_status.match(/(\d+)\s*ms/i) || [])[1])
+      || (d.db_status && (d.db_status.match(/(\d+)\s*ms/i) || [])[1])
+      || 0
+    const latVal = parseFloat(rawLat)
     if (!isNaN(latVal) && latVal > 0) {
       totalLatency += latVal
       latencyCount++
     }
   })
 
-  const avgBw = bwCount > 0 ? (totalBw / bwCount) : (Math.random() * 30 + 55)
-  const chartBw = Math.min(95, Math.max(10, Math.round(avgBw > 100 ? (avgBw / 10) : avgBw)))
+  const prevBw = throughputData.value[throughputData.value.length - 1] || 50
+  const avgBw = bwCount > 0 ? Math.min(100, Math.max(8, Math.round(totalBw / bwCount / 10))) : Math.min(92, Math.max(18, Math.round(prevBw + (Math.random() * 10 - 5))))
 
   throughputData.value.shift()
-  throughputData.value.push(chartBw)
+  throughputData.value.push(avgBw)
 
   trafficEgress.value.shift()
-  trafficEgress.value.push(chartBw)
+  trafficEgress.value.push(Math.max(6, Math.round(avgBw * 0.65)))
 
   trafficIngress.value.shift()
-  trafficIngress.value.push(Math.min(100, Math.round(chartBw * 1.2)))
+  trafficIngress.value.push(Math.min(120, Math.round(avgBw * 1.12)))
 
-  const avgLat = latencyCount > 0 ? Math.round(totalLatency / latencyCount) : Math.round(Math.random() * 12 + 11)
+  const prevLat = latencyData.value[latencyData.value.length - 1] || 15
+  const avgLat = latencyCount > 0 ? Math.max(1, Math.round(totalLatency / latencyCount)) : Math.max(5, Math.min(60, Math.round(prevLat + (Math.random() * 6 - 3))))
   latencyData.value.shift()
   latencyData.value.push(avgLat)
 
@@ -397,28 +516,48 @@ function updateChartMetrics() {
 }
 
 const categoryStats = computed(() => {
-  const counts = devices.value.reduce((acc, d) => { acc[d.category] = (acc[d.category] || 0) + 1; return acc; }, {})
-  return Object.entries(counts).map(([name, count]) => ({ name, count, percent: Math.round((count / devices.value.length) * 100) })).sort((a,b) => b.count - a.count)
+  const source = route.value === 'reports' ? reportFilteredDevices.value : devices.value
+  if (!source.length) return []
+  const counts = source.reduce((acc, d) => {
+    const cat = d.category || 'Uncategorized'
+    if (!acc[cat]) acc[cat] = { count: 0, online: 0 }
+    acc[cat].count += 1
+    if (d.ping_status === 'Up' || d.ping_status === true) acc[cat].online += 1
+    return acc
+  }, {})
+  return Object.entries(counts)
+    .map(([name, info]) => ({
+      name,
+      count: info.count,
+      online: info.online,
+      healthPct: Math.round((info.online / info.count) * 100),
+      percent: Math.round((info.count / source.length) * 100)
+    }))
+    .sort((a, b) => b.count - a.count)
 })
 
 const sensorStats = computed(() => {
-  let ping = 0, http = 0;
+  let ping = 0, http = 0, infra = 0, telemetry = 0
   devices.value.forEach(d => {
-    if (d.sensors.includes('Ping')) ping++;
-    if (d.sensors.includes('Http') || d.sensors.includes('Https')) http++;
+    const s = Array.isArray(d.sensors) ? d.sensors : []
+    if (s.includes('Ping') || s.includes('Jitter') || s.includes('PacketLoss') || s.includes('Dns')) ping++
+    if (s.includes('Http') || s.includes('Https') || s.includes('HttpLatency') || s.includes('SslCert') || s.includes('WebSocket')) http++
+    if (s.includes('Port') || s.includes('Database') || s.includes('Ssh') || s.includes('Smtp') || s.includes('Ftp') || s.includes('Ntp') || s.includes('Snmp')) infra++
+    if (s.includes('CpuLoad') || s.includes('DiskSpace') || s.includes('Bandwidth')) telemetry++
   })
-  return { ping, http, total: ping + http }
+  const total = ping + http + infra + telemetry
+  return { ping, http, infra, telemetry, total }
 })
 
 let refreshTimer
 let inactivityTimer
 
 const sampleDevices = [
-  { name: 'Core Gateway', ip: '10.0.0.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: true, http_status: true, bandwidth_usage: 84.2 },
-  { name: 'Production API', ip: '10.0.1.22', category: 'Services', sensors: ['Ping', 'Https'], ping_status: true, http_status: true, bandwidth_usage: 61.8 },
-  { name: 'Primary NAS', ip: '10.0.2.14', category: 'Storage', sensors: ['Ping'], ping_status: true, http_status: null, bandwidth_usage: 46.4 },
-  { name: 'Office Gateway', ip: '10.0.3.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: false, http_status: false, bandwidth_usage: 12.1 },
-  { name: 'Cloudflare DNS', ip: '1.1.1.1', category: 'External', sensors: ['Ping', 'Https'], ping_status: true, http_status: true, bandwidth_usage: 32.8 },
+  { name: 'Core Gateway', ip: '10.0.0.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 84.2 },
+  { name: 'Production API', ip: '10.0.1.22', category: 'Services', sensors: ['Ping', 'Https'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 61.8 },
+  { name: 'Primary NAS', ip: '10.0.2.14', category: 'Storage', sensors: ['Ping'], ping_status: 'Up', http_status: null, bandwidth_usage: 46.4 },
+  { name: 'Office Gateway', ip: '10.0.3.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: 'Down', http_status: 'Down', bandwidth_usage: 12.1 },
+  { name: 'Cloudflare DNS', ip: '1.1.1.1', category: 'External', sensors: ['Ping', 'Https'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 32.8 },
 ]
 
 const features = [
@@ -1041,11 +1180,20 @@ async function saveEmailConfig(test = false) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     })
-    if (!response.ok) throw new Error()
-    flash(test ? 'Test notification sent.' : 'Alert configuration saved.')
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      flash(data.error || 'Failed to update alert settings.')
+      return
+    }
+    flash(test ? (data.message || 'Test alert email sent.') : 'SMTP alert configuration saved.')
   } catch {
     flash('Start the Rust service to update alert settings.')
   }
+}
+
+function saveWebhookConfig() {
+  localStorage.setItem('rustping-webhook-url', webhookUrl.value.trim())
+  flash(webhookUrl.value.trim() ? 'Webhook URL saved.' : 'Webhook URL cleared.')
 }
 
 function formatStatus(device) {
@@ -1064,14 +1212,17 @@ function handleHash() {
 
 async function refreshData() {
   await loadDevices()
-  if (route.value === 'logs') await loadLogs()
+  if (route.value === 'logs' || route.value === 'dashboard') await loadLogs()
+  if (route.value === 'system_health') await loadSystemInfo()
 }
 
 watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
-  if (next === 'logs') await loadLogs()
+  if (next === 'logs' || next === 'dashboard') await loadLogs()
+  if (next === 'system_health') await loadSystemInfo()
   if (next === 'settings') await loadEmailConfig()
+  if (next === 'discovery') await detectLocalSubnet()
 })
 
 watch(userSettings, (val) => {
@@ -1138,7 +1289,10 @@ onBeforeUnmount(() => {
 
     <template v-if="route === 'home'">
       <header class="site-nav shell">
-        <button class="brand" aria-label="RustPing home" @click="go('home')"><img :src="brandLogo" alt="RustPing" /></button>
+        <button class="brand brand-lockup" aria-label="RustPing home" @click="go('home')">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+          <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
+        </button>
         <nav class="desktop-nav" aria-label="Primary navigation">
           <a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a>
         </nav>
@@ -1227,12 +1381,22 @@ onBeforeUnmount(() => {
 
         <section class="cta-section"><div class="shell"><div><small>READY TO GO LIVE?</small><h2>Put your network<br />on speaking terms.</h2></div><button class="dark-button" @click="go(isAuthenticated ? 'dashboard' : 'login')">Deploy RustPing <ArrowRight :size="15" /></button></div></section>
       </main>
-      <footer class="site-footer shell"><img :src="brandLogo" alt="RustPing" /><div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div><small>© 2026 RustPing. Open source under MIT.</small></footer>
+      <footer class="site-footer shell">
+        <span class="brand-lockup">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+          <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
+        </span>
+        <div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div>
+        <small>© 2026 RustPing. Open source under MIT.</small>
+      </footer>
     </template>
 
     <template v-else-if="route === 'login'">
       <main class="auth-page">
-        <button class="auth-brand" @click="go('home')"><img :src="brandLogo" alt="RustPing" /></button>
+        <button class="auth-brand brand-lockup" @click="go('home')">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+          <span class="brand-wordmark auth-wordmark"><b>RUST</b><em>PING</em></span>
+        </button>
         <section class="auth-copy"><div class="eyebrow"><span></span> Secure network console</div><h1>Signal is waiting.<br /><em>Step inside.</em></h1><p>One protected surface for the health, history, and control of your network.</p><div class="auth-metric"><span><Signal :size="18" /></span><div><small>SERVICE STATUS</small><strong>Monitoring engine ready</strong></div><i class="live-dot"></i></div></section>
         <section class="login-panel"><div><small>AUTHENTICATION / 01</small><h2>Welcome back.</h2><p>Use your RustPing operator credentials.</p></div><form @submit.prevent="login"><label>Username<input v-model="loginForm.username" autocomplete="username" placeholder="Operator ID" /></label><label>Password<input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="••••••••" /></label><p v-if="loginForm.error" class="form-error">{{ loginForm.error }}</p><button class="signal-button" type="submit">Enter console <ArrowRight :size="16" /></button></form></section>
       </main>
@@ -1243,8 +1407,9 @@ onBeforeUnmount(() => {
         <div v-if="mobileMenu" class="sidebar-backdrop" @click="mobileMenu = false"></div>
         <aside :class="['app-sidebar', {open: mobileMenu, collapsed: sidebarCollapsed}]">
           <div class="side-brand-wrap">
-            <button class="side-brand" aria-label="RustPing console" @click="go('dashboard')">
-              <img :src="sidebarCollapsed ? brandIcon : brandLogo" :style="sidebarCollapsed ? 'height:28px;width:28px;' : 'height:34px;width:auto;max-width:145px;'" alt="RustPing" />
+            <button class="side-brand brand-lockup" aria-label="RustPing console" @click="go('dashboard')">
+              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <span v-if="!sidebarCollapsed" class="brand-wordmark"><b>RUST</b><em>PING</em></span>
             </button>
             <button class="sidebar-collapse-btn" title="Toggle Compact Sidebar" @click="toggleSidebar">
               <PanelLeftClose v-if="!sidebarCollapsed" :size="16" />
@@ -1277,7 +1442,6 @@ onBeforeUnmount(() => {
             <button class="mobile-toggle" aria-label="Toggle navigation" @click="mobileMenu = !mobileMenu"><Menu :size="20" /></button>
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ route }}</b></div>
             <div class="top-actions">
-              <span class="engine-status"><i></i> Engine online</span>
               <button aria-label="Refresh data" @click="refreshData"><RefreshCw :class="{spin: loading}" :size="17" /></button>
               <button aria-label="Notifications" @click="showNotificationWindow = !showNotificationWindow">
                 <Bell :size="17" /><i v-if="offlineCount"></i>
@@ -1324,102 +1488,199 @@ onBeforeUnmount(() => {
           </header>
           <main class="app-content">
             <template v-if="route === 'dashboard'">
-              <div class="page-title"><div><small>LIVE OPERATIONS</small><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div><button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="showDeviceModal = true"><Plus :size="15" /> Add device</button></div>
+              <div class="page-title">
+                <div><small>LIVE OPERATIONS</small><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button v-if="currentUser?.permissions?.manage_settings" class="outline-button compact" @click="go('settings'); settingsSection = 'smtp'"><Bell :size="14" /> SMTP Alerts</button>
+                  <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button>
+                </div>
+              </div>
               <section class="metric-grid">
-                <article :title="`Total monitored targets: ${devices.length}`"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="19" /></span><p><b>+{{ devices.length }}</b> active monitors</p></article>
-                <article :title="`Operational devices: ${onlineCount} (${health}% healthy)`"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="19" /></span><p><b>{{ health }}%</b> network health</p></article>
-                <article :title="`Active incidents: ${offlineCount} offline`"><div><small>INCIDENTS</small><strong>{{ offlineCount.toString().padStart(2,'0') }}</strong></div><span class="warn"><Bell :size="19" /></span><p :class="{danger: offlineCount}">{{ offlineCount ? 'Requires attention' : 'No active incidents' }}</p></article>
-                <article :title="`30-day rolling uptime: 99.9%`"><div><small>UPTIME</small><strong>99.9<sup>%</sup></strong></div><span><CircleGauge :size="19" /></span><p><b>30D</b> rolling average</p></article>
+                <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
+                <article :title="`Operational devices: ${onlineCount} (${health}% healthy)`" @click="go('devices'); statusFilter = 'online'"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="18" /></span><p><b>{{ health }}%</b> network health</p></article>
+                <article :title="`Active incidents: ${offlineCount} offline`" @click="go('devices'); statusFilter = 'offline'"><div><small>INCIDENTS</small><strong>{{ offlineCount.toString().padStart(2,'0') }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: offlineCount}">{{ offlineCount ? 'Requires attention' : 'No active incidents' }}</p></article>
+                <article :title="`Rolling uptime: ${uptimePercent}%`"><div><small>UPTIME</small><strong>{{ uptimePercent }}<sup>%</sup></strong></div><span><CircleGauge :size="18" /></span><p><b>{{ sensorStats.total }}</b> active probes</p></article>
               </section>
               <section class="dashboard-grid">
-                <article class="panel throughput-panel"><div class="panel-title"><div><small>NETWORK LOAD</small><h2>Throughput</h2></div><span>LAST 12 HOURS</span></div>
-                  <div class="large-bars" :class="(userSettings.graphStyle || 'Bar').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load | Optimal')" @mouseleave="hideGraphHover">
+                <!-- Row 1: Balanced 6 + 6 Time-Series Charts -->
+                <article class="panel span-6">
+                  <div class="panel-title">
+                    <div><small>NETWORK LOAD</small><h2>Throughput</h2></div>
+                    <span>{{ latestThroughput }} Mbps</span>
+                  </div>
+                  <div class="chart-box" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load | Optimal')" @mouseleave="hideGraphHover">
                     <template v-if="userSettings.graphStyle === 'Bar'">
-                      <i v-for="(n,index) in throughputData" :key="index" :style="{height:`${n}%`}"></i>
+                      <div class="y-scale"><span>{{ throughputMax }}</span><span>{{ Math.round(throughputMax / 2) }}</span><span>0</span></div>
+                      <div class="bar-plot">
+                        <i v-for="(n,index) in throughputData" :key="index" :style="{height:`${Math.min(100, Math.round((n / throughputMax) * 100))}%`}"></i>
+                      </div>
                     </template>
-                    <template v-else-if="userSettings.graphStyle === 'Line'">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polyline :points="polylinePoints" fill="none" stroke="var(--lime)" stroke-width="2" vector-effect="non-scaling-stroke" />
-                        <circle v-for="(n, index) in throughputData" :key="index" :cx="(index / (throughputData.length - 1)) * 1000" :cy="100 - n" r="3" fill="var(--lime)" style="cursor:pointer">
-                        </circle>
-                      </svg>
-                    </template>
-                    <template v-else-if="userSettings.graphStyle === 'Area'">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polygon :points="polygonPoints" fill="rgba(207, 255, 51, 0.18)" />
-                        <polyline :points="polylinePoints" fill="none" stroke="var(--lime)" stroke-width="2" vector-effect="non-scaling-stroke" />
-                        <circle v-for="(n, index) in throughputData" :key="index" :cx="(index / (throughputData.length - 1)) * 1000" :cy="100 - n" r="3" fill="var(--lime)" style="cursor:pointer">
-                        </circle>
+                    <template v-else>
+                      <svg viewBox="0 0 560 164" class="svg-chart">
+                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                        <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
+                        <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
+                        <text x="36" y="151" class="chart-y-label">0</text>
+                        <polygon v-if="userSettings.graphStyle === 'Area'" :points="polygonPoints" class="chart-area-primary" />
+                        <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
                       </svg>
                     </template>
                   </div>
-                  <div class="axis"><span v-for="(lbl, idx) in chartAxisLabels" :key="idx">{{ lbl }}</span></div></article>
-                  
-                <article class="panel health-panel"><div class="panel-title"><div><small>FLEET STATE</small><h2>Overall health</h2></div><span>LIVE</span></div><div class="health-donut" :style="{'--health': `${health * 3.6}deg`}" @mouseenter="showGraphHover($event, 'FLEET HEALTH', `${health}% OPERATIONAL`, `${onlineCount} Online · ${offlineCount} Offline`)" @mouseleave="hideGraphHover"><div><strong>{{ health }}<sup>%</sup></strong><small>HEALTHY</small></div></div><div class="health-legend"><span><i></i>Online <b>{{ onlineCount }}</b></span><span><i></i>Offline <b>{{ offlineCount }}</b></span></div></article>
-                
-                <article class="panel throughput-panel"><div class="panel-title"><div><small>PERFORMANCE</small><h2>Global Latency</h2></div><span>24 HOURS</span></div>
-                  <div class="large-bars" :class="(userSettings.graphStyle || 'Bar').toLowerCase()" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
+                  <div class="axis"><span v-for="(lbl, idx) in chartAxisLabels" :key="idx">{{ lbl }}</span></div>
+                </article>
+
+                <article class="panel span-6">
+                  <div class="panel-title">
+                    <div><small>PERFORMANCE</small><h2>Global Latency</h2></div>
+                    <span>{{ latestLatency }} ms avg</span>
+                  </div>
+                  <div class="chart-box" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
                     <template v-if="userSettings.graphStyle === 'Bar'">
-                      <i v-for="(n,index) in latencyData" :key="index" :style="{height:`${n * 2}%`}"></i>
+                      <div class="y-scale"><span>{{ latencyMax }}ms</span><span>{{ Math.round(latencyMax / 2) }}ms</span><span>0</span></div>
+                      <div class="bar-plot">
+                        <i v-for="(n,index) in latencyData" :key="index" class="bar-blue" :style="{height:`${Math.min(100, Math.round((n / latencyMax) * 100))}%`}"></i>
+                      </div>
                     </template>
-                    <template v-else-if="userSettings.graphStyle === 'Line'">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polyline :points="latencyPolyline" fill="none" stroke="var(--lime)" stroke-width="2" vector-effect="non-scaling-stroke" />
-                        <circle v-for="(n, index) in latencyData" :key="index" :cx="(index / (latencyData.length - 1)) * 1000" :cy="100 - (n * 2)" r="3" fill="var(--lime)" style="cursor:pointer">
-                        </circle>
-                      </svg>
-                    </template>
-                    <template v-else-if="userSettings.graphStyle === 'Area'">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polygon :points="latencyPolygon" fill="rgba(207, 255, 51, 0.18)" />
-                        <polyline :points="latencyPolyline" fill="none" stroke="var(--lime)" stroke-width="2" vector-effect="non-scaling-stroke" />
-                        <circle v-for="(n, index) in latencyData" :key="index" :cx="(index / (latencyData.length - 1)) * 1000" :cy="100 - (n * 2)" r="3" fill="var(--lime)" style="cursor:pointer">
-                        </circle>
+                    <template v-else>
+                      <svg viewBox="0 0 560 164" class="svg-chart">
+                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                        <text x="36" y="20" class="chart-y-label">{{ latencyMax }}</text>
+                        <text x="36" y="86" class="chart-y-label">{{ Math.round(latencyMax / 2) }}</text>
+                        <text x="36" y="151" class="chart-y-label">0</text>
+                        <polygon v-if="userSettings.graphStyle === 'Area'" :points="latencyPolygon" class="chart-area-blue" />
+                        <polyline :points="latencyPolyline" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
                       </svg>
                     </template>
                   </div>
-                  <div class="axis"><span v-for="(lbl, idx) in chartAxisLabels" :key="idx">{{ lbl }}</span></div></article>
-                
-                <article class="panel traffic-panel"><div class="panel-title"><div><small>BANDWIDTH</small><h2>Network Traffic</h2></div><span>LIVE</span></div>
-                  <div class="traffic-bars" @mousemove="handleGraphMouseMove($event, [15,22,38,45,60,78,92,85,74,68,54,42], 'BANDWIDTH', 'Mbps', 'Real-time Gateway Aggregation')" @mouseleave="hideGraphHover">
-                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="svg-graph">
-                      <polygon :points="egressPolygon" fill="rgba(207, 255, 51, 0.15)" />
-                      <polyline :points="egressPolyline" fill="none" stroke="var(--lime)" stroke-width="2" />
-                      <polygon :points="ingressPolygon" fill="rgba(167, 195, 72, 0.2)" />
-                      <polyline :points="ingressPolyline" fill="none" stroke="var(--lime)" stroke-width="2.5" />
+                  <div class="axis"><span v-for="(lbl, idx) in chartAxisLabels" :key="idx">{{ lbl }}</span></div>
+                </article>
+
+                <!-- Row 2: 4 + 4 + 4 Operational Breakdown -->
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>FLEET STATE</small><h2>Overall Health</h2></div><span>LIVE</span></div>
+                  <div class="health-donut" :style="{'--health': `${health * 3.6}deg`}" @mouseenter="showGraphHover($event, 'FLEET HEALTH', `${health}% OPERATIONAL`, `${onlineCount} Online · ${offlineCount} Offline`)" @mouseleave="hideGraphHover">
+                    <div><strong>{{ health }}<sup>%</sup></strong><small>HEALTHY</small></div>
+                  </div>
+                  <div class="health-legend">
+                    <span><i></i>Online <b>{{ onlineCount }}</b></span>
+                    <span><i></i>Offline <b>{{ offlineCount }}</b></span>
+                  </div>
+                </article>
+
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>BANDWIDTH</small><h2>Network Traffic</h2></div><span>LIVE</span></div>
+                  <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Egress: ${latestEgress} Mbps`)" @mouseleave="hideGraphHover">
+                    <svg viewBox="0 0 364 152" class="svg-chart">
+                      <line x1="36" y1="16" x2="352" y2="16" class="chart-grid-line" />
+                      <line x1="36" y1="77" x2="352" y2="77" class="chart-grid-line" />
+                      <line x1="36" y1="138" x2="352" y2="138" class="chart-axis-line" />
+                      <text x="30" y="20" class="chart-y-label">{{ trafficMax }}</text>
+                      <text x="30" y="81" class="chart-y-label">{{ Math.round(trafficMax / 2) }}</text>
+                      <text x="30" y="141" class="chart-y-label">0</text>
+                      <polygon :points="ingressPolygon" class="chart-area-primary" />
+                      <polyline :points="ingressPolyline" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
+                      <polygon :points="egressPolygon" class="chart-area-blue" />
+                      <polyline :points="egressPolyline" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />
                     </svg>
                   </div>
-                  <div class="health-legend"><span><i></i>Ingress <b>4.2GB</b></span><span><i style="background:var(--lime-muted)"></i>Egress <b>1.8GB</b></span></div>
+                  <div class="health-legend">
+                    <span><i></i>Ingress <b>{{ latestIngress }} Mbps</b></span>
+                    <span><i style="background:var(--blue)"></i>Egress <b>{{ latestEgress }} Mbps</b></span>
+                  </div>
                 </article>
 
-                <article class="panel uptime-panel">
-                  <div class="panel-title"><div><small>RELIABILITY</small><h2>Uptime History</h2></div><span>90 DAYS</span></div>
-                  <div class="uptime-heatmap" @mousemove="handleGraphMouseMove($event, uptimeHistory, 'UPTIME', 'day', '90-Day Rolling Log')" @mouseleave="hideGraphHover">
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>CAPABILITIES</small><h2>Sensors Active</h2></div><span>{{ sensorStats.total }} TOTAL</span></div>
+                  <div class="sensor-bars-wrap">
+                    <div class="cat-row">
+                      <div class="cat-label"><strong>Network (Ping / DNS / Jitter)</strong><span>{{ sensorStats.ping }}</span></div>
+                      <div class="cat-bar"><i :style="{ width: `${sensorStats.total ? Math.round((sensorStats.ping / sensorStats.total) * 100) : 0}%` }"></i></div>
+                    </div>
+                    <div class="cat-row">
+                      <div class="cat-label"><strong>Web &amp; SSL (HTTP / HTTPS / WS)</strong><span>{{ sensorStats.http }}</span></div>
+                      <div class="cat-bar"><i class="bar-blue" :style="{ width: `${sensorStats.total ? Math.round((sensorStats.http / sensorStats.total) * 100) : 0}%` }"></i></div>
+                    </div>
+                    <div class="cat-row">
+                      <div class="cat-label"><strong>Ports &amp; Infra (DB / SSH / SMTP)</strong><span>{{ sensorStats.infra }}</span></div>
+                      <div class="cat-bar"><i class="bar-amber" :style="{ width: `${sensorStats.total ? Math.round((sensorStats.infra / sensorStats.total) * 100) : 0}%` }"></i></div>
+                    </div>
+                    <div class="cat-row">
+                      <div class="cat-label"><strong>Host Telemetry (CPU / Disk / BW)</strong><span>{{ sensorStats.telemetry }}</span></div>
+                      <div class="cat-bar"><i :style="{ width: `${sensorStats.total ? Math.round((sensorStats.telemetry / sensorStats.total) * 100) : 0}%` }"></i></div>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Row 3: Added Overview Graphs (6 + 6) -->
+                <article class="panel span-6">
+                  <div class="panel-title"><div><small>HEALTH BY TIER</small><h2>Category Availability</h2></div><span>{{ categoryStats.length }} GROUPS</span></div>
+                  <div class="category-health-bars">
+                    <div v-for="cat in categoryStats.slice(0, 5)" :key="cat.name" class="cat-health-item">
+                      <div class="cat-label">
+                        <strong>{{ cat.name }}</strong>
+                        <span>{{ cat.online }}/{{ cat.count }} online ({{ cat.healthPct }}%)</span>
+                      </div>
+                      <div class="cat-bar">
+                        <i :style="{ width: `${cat.healthPct}%`, background: cat.healthPct === 100 ? 'var(--accent)' : cat.healthPct >= 50 ? '#f59e0b' : 'var(--danger)' }"></i>
+                      </div>
+                    </div>
+                    <div v-if="!categoryStats.length" class="empty-inline">No categories configured yet.</div>
+                  </div>
+                </article>
+
+                <article class="panel span-6">
+                  <div class="panel-title"><div><small>RELIABILITY</small><h2>Check Availability Timeline</h2></div><span>{{ uptimePercent }}%</span></div>
+                  <div class="uptime-summary-strip">
+                    <div><small>PASSING CHECKS</small><strong>{{ uptimeHistory.filter(Boolean).length }}/{{ uptimeHistory.length }}</strong></div>
+                    <div><small>INCIDENTS</small><strong :class="{danger: uptimeHistory.filter(x => !x).length > 0}">{{ uptimeHistory.filter(x => !x).length }}</strong></div>
+                    <div><small>POLL RATE</small><strong>{{ Math.round(userSettings.refreshRate / 1000) }}s</strong></div>
+                  </div>
+                  <div class="uptime-heatmap" @mousemove="handleGraphMouseMove($event, uptimeHistory, 'AVAILABILITY', 'check', 'Rolling Check Status')" @mouseleave="hideGraphHover">
                     <div v-for="(up, index) in uptimeHistory" :key="index" :class="['uptime-block', { down: !up }]"></div>
                   </div>
-                  <div class="axis"><span>90 days ago</span><span>Today</span></div>
+                  <div class="axis"><span>Earlier checks</span><span>Latest check</span></div>
                 </article>
 
-                <article class="panel donut-panel">
-                  <div class="panel-title"><div><small>CAPABILITIES</small><h2>Sensors Active</h2></div></div>
-                  <div class="health-donut" :style="{'--health': `${(sensorStats.ping / sensorStats.total) * 360 || 0}deg`}">
-                    <div><strong>{{ sensorStats.total }}</strong><small>PROBES</small></div>
-                  </div>
-                  <div class="health-legend"><span><i></i>ICMP Ping <b>{{ sensorStats.ping }}</b></span><span><i style="background:var(--danger)"></i>HTTP/S <b>{{ sensorStats.http }}</b></span></div>
-                </article>
-
-                <article class="panel category-panel">
-                  <div class="panel-title"><div><small>INVENTORY</small><h2>Categories</h2></div></div>
+                <!-- Row 4: 4 + 4 + 4 Inventory & Events -->
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>INVENTORY</small><h2>Categories</h2></div><span>{{ devices.length }} HOSTS</span></div>
                   <div class="category-list">
-                    <div v-for="cat in categoryStats" :key="cat.name">
+                    <div v-for="cat in categoryStats" :key="cat.name" @click="selectedCategoryFilter = cat.name; go('devices')">
                       <div class="cat-label"><strong>{{ cat.name }}</strong><span>{{ cat.count }}</span></div>
                       <div class="cat-bar"><i :style="{ width: `${cat.percent}%` }"></i></div>
                     </div>
                   </div>
                 </article>
 
-                <article class="panel device-panel"><div class="panel-title"><div><small>PRIORITY VIEW</small><h2>Device status</h2></div><button @click="go('devices')">View all <ArrowRight :size="13" /></button></div><div class="device-list"><div v-for="device in devices.slice(0,5)" :key="device.name"><span class="device-icon"><Router :size="17" /></span><div><strong>{{ device.name }}</strong><small>{{ device.ip }} · {{ device.category }}</small></div><span :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</span></div></div></article>
-                <article class="panel events-panel"><div class="panel-title"><div><small>ACTIVITY</small><h2>Recent events</h2></div><button @click="go('logs')">Open stream <ArrowRight :size="13" /></button></div><div class="event-list"><div><span><Check :size="14" /></span><p><b>Health check completed</b><small>All probes responded · just now</small></p></div><div v-if="offlineCount"><span class="error"><X :size="14" /></span><p><b>{{ offlineCount }} device{{ offlineCount > 1 ? 's' : '' }} unreachable</b><small>Escalation policy active · 2m ago</small></p></div><div><span><RefreshCw :size="14" /></span><p><b>Device registry synced</b><small>{{ devices.length }} records verified · 5m ago</small></p></div></div></article>
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>PRIORITY VIEW</small><h2>Device Status</h2></div><button @click="go('devices')">View all <ArrowRight :size="13" /></button></div>
+                  <div class="device-list">
+                    <div v-for="device in devices.slice(0,5)" :key="device.name" @click="editDevice(device)">
+                      <span class="device-icon"><Router :size="16" /></span>
+                      <div><strong>{{ device.name }}</strong><small>{{ device.ip }} · {{ device.category }}</small></div>
+                      <span :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</span>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="panel span-4">
+                  <div class="panel-title"><div><small>ACTIVITY</small><h2>Recent Events</h2></div><button @click="go('logs')">Open stream <ArrowRight :size="13" /></button></div>
+                  <div class="event-list">
+                    <div v-for="(ev, idx) in logs.slice(-4).reverse()" :key="idx" @click="go('logs')">
+                      <span :class="{error: ev.down}"><X v-if="ev.down" :size="14" /><Check v-else :size="14" /></span>
+                      <p><b>{{ ev.device }} — {{ ev.down ? 'Failed' : 'Operational' }}</b><small>PING: {{ ev.ping || 'N/A' }} · {{ ev.timestamp }}</small></p>
+                    </div>
+                    <template v-if="!logs.length">
+                      <div><span><Check :size="14" /></span><p><b>Health check completed</b><small>{{ onlineCount }}/{{ devices.length }} targets online</small></p></div>
+                      <div v-if="offlineCount"><span class="error"><X :size="14" /></span><p><b>{{ offlineCount }} device{{ offlineCount > 1 ? 's' : '' }} unreachable</b><small>Alert notifications active</small></p></div>
+                      <div><span><RefreshCw :size="14" /></span><p><b>Device registry synced</b><small>{{ devices.length }} monitored targets</small></p></div>
+                    </template>
+                  </div>
+                </article>
               </section>
             </template>
 
@@ -1447,8 +1708,8 @@ onBeforeUnmount(() => {
               </div>
 
               <section class="table-tools">
-                <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.168.1.0/24)" /></label>
-                <div><button class="active" @click="runNetworkScan">Run Scan</button></div>
+                <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.168.1.0/24 — leave blank to auto-detect)" /></label>
+                <div><button class="active" :disabled="scanningNetwork" @click="runNetworkScan">{{ scanningNetwork ? 'Scanning...' : 'Run Scan' }}</button></div>
               </section>
 
               <section class="data-table">
@@ -1464,6 +1725,16 @@ onBeforeUnmount(() => {
                     <span v-else class="status-pill"><Check :size="12" /> Added</span>
                   </span>
                 </div>
+                <div v-if="scanningNetwork" class="empty-state">
+                  <RefreshCw :size="24" class="spin" />
+                  <strong>Scanning subnet {{ scanSubnet || 'local network' }}...</strong>
+                  <span>Probing 254 addresses and checking open service ports.</span>
+                </div>
+                <div v-else-if="!discoveredDevices.length" class="empty-state">
+                  <Search :size="24" />
+                  <strong>{{ hasScannedNetwork ? 'No active hosts found' : 'Ready to scan your network' }}</strong>
+                  <span>{{ hasScannedNetwork ? 'Verify the CIDR subnet (e.g. 192.168.1.0/24) and try again.' : 'Click "Scan Subnet" above to discover devices and open ports.' }}</span>
+                </div>
               </section>
             </template>
 
@@ -1473,13 +1744,13 @@ onBeforeUnmount(() => {
                 <button class="outline-button compact" @click="refreshData"><RefreshCw :size="14" /> Refresh Host</button>
               </div>
               <!-- OS Identity Row -->
-              <section class="dashboard-grid" style="margin-top:0;margin-bottom:20px">
-                <article class="panel" style="grid-column: span 3; padding: 20px 24px">
-                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:24px;align-items:start">
+              <section class="dashboard-grid" style="margin-top:0;margin-bottom:16px">
+                <article class="panel span-12" style="padding: 20px 24px">
+                  <div class="host-identity-grid">
                     <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">HOSTNAME</small><strong style="font-size:16px">{{ systemTelemetry.hostname }}</strong></div>
-                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">OPERATING SYSTEM</small><strong style="font-size:14px">{{ systemTelemetry.os_name }}</strong><div style="font-size:10px;color:#7e877f;margin-top:3px">{{ systemTelemetry.os_type }} · {{ systemTelemetry.os_version }}</div></div>
-                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">PROCESSOR</small><strong style="font-size:11px;word-break:break-word">{{ systemTelemetry.cpu_brand }}</strong></div>
-                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">SYSTEM UPTIME</small><strong style="font-size:11px">{{ systemTelemetry.uptime || '—' }}</strong></div>
+                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">OPERATING SYSTEM</small><strong style="font-size:14px">{{ systemTelemetry.os_name }}</strong><div style="font-size:11px;color:var(--muted);margin-top:3px">{{ systemTelemetry.os_type }} · {{ systemTelemetry.os_version }}</div></div>
+                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">PROCESSOR</small><strong style="font-size:12px;word-break:break-word">{{ systemTelemetry.cpu_brand }}</strong></div>
+                    <div><small style="color:var(--lime);font:8px 'DM Mono',monospace;display:block;margin-bottom:6px">SYSTEM UPTIME</small><strong style="font-size:12px">{{ systemTelemetry.uptime || '—' }}</strong></div>
                   </div>
                 </article>
               </section>
@@ -1489,24 +1760,25 @@ onBeforeUnmount(() => {
                 <article><div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : '—' }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div><span><Thermometer :size="19" /></span><p>Status: <b>{{ systemTelemetry.thermal_status }}</b></p></article>
                 <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb.toFixed(1) }} <sup>GB used</sup></strong></div><span><Activity :size="19" /></span><p>Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GB</b> ({{ systemTelemetry.ram_percent }}% used)</p></article>
                 <article v-if="systemTelemetry.disks && systemTelemetry.disks[0]"><div><small>PRIMARY DISK</small><strong>{{ systemTelemetry.disks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ systemTelemetry.disks[0].total }}</b> on <b>{{ systemTelemetry.disks[0].mount }}</b></p></article>
+                <article v-else><div><small>PRIMARY DISK</small><strong>—</strong></div><span><HardDrive :size="19" /></span><p>Checking volumes...</p></article>
               </section>
 
-              <section class="dashboard-grid" style="margin-top:20px">
-                <article class="panel throughput-panel">
+              <section class="dashboard-grid" style="margin-top:16px">
+                <article class="panel span-6">
                   <div class="panel-title"><div><small>STORAGE PARTITIONS</small><h2>Filesystems &amp; Disk Volumes</h2></div><span>LOCAL AGENT</span></div>
-                  <div class="category-list" style="margin-top:20px">
-                    <div v-if="!systemTelemetry.disks || !systemTelemetry.disks.length" style="padding:20px;color:#5f675f;text-align:center">Loading disk data...</div>
-                    <div v-for="disk in systemTelemetry.disks" :key="disk.mount" style="padding: 12px 0">
+                  <div class="category-list" style="margin-top:12px">
+                    <div v-if="!systemTelemetry.disks || !systemTelemetry.disks.length" style="padding:20px;color:var(--muted);text-align:center">Loading disk data...</div>
+                    <div v-for="disk in systemTelemetry.disks" :key="disk.mount" style="padding: 8px 0">
                       <div class="cat-label"><strong>{{ disk.mount }}</strong><b>{{ disk.used }} / {{ disk.total }} ({{ disk.percent }}%)</b></div>
                       <div class="cat-bar"><i :style="{width: `${disk.percent}%`, background: disk.percent > 90 ? 'var(--danger)' : disk.percent > 70 ? '#f5a623' : 'var(--lime)'}"></i></div>
                     </div>
                   </div>
                 </article>
 
-                <article class="panel traffic-panel">
+                <article class="panel span-6">
                   <div class="panel-title"><div><small>INTERFACES</small><h2>Network Adapters</h2></div><span>HW STATE</span></div>
-                  <div class="device-list" style="margin-top:15px">
-                    <div v-if="!systemTelemetry.network_interfaces || !systemTelemetry.network_interfaces.length" style="padding:20px;color:#5f675f;text-align:center">Loading interface data...</div>
+                  <div class="device-list" style="margin-top:8px">
+                    <div v-if="!systemTelemetry.network_interfaces || !systemTelemetry.network_interfaces.length" style="padding:20px;color:var(--muted);text-align:center">Loading interface data...</div>
                     <div v-for="iface in systemTelemetry.network_interfaces" :key="iface.name">
                       <div class="device-icon"><Network :size="16" /></div>
                       <div><strong>{{ iface.name }} · {{ iface.ip }}</strong><small>MAC: {{ iface.mac || '—' }}</small></div>
@@ -1527,8 +1799,8 @@ onBeforeUnmount(() => {
                   <button :class="{active: mapView === 'tree'}" @click="mapView = 'tree'">Tree</button>
                 </div>
               </div>
-              <section class="dashboard-grid" style="margin-top: 20px">
-                <article class="panel report-panel topology-canvas-panel" style="grid-column: span 3; height: 560px; position: relative; overflow: hidden; padding: 0;">
+              <section class="dashboard-grid" style="margin-top: 16px">
+                <article class="panel span-12 report-panel topology-canvas-panel" style="height: 580px; position: relative; overflow: hidden; padding: 0;">
                   <!-- Interactive Grid Background -->
                   <div class="topo-grid-overlay"></div>
 
@@ -1637,38 +1909,50 @@ onBeforeUnmount(() => {
               </div>
 
               <div id="print-area">
-                <div class="print-header" style="display: none; padding: 20px; align-items: center; gap: 15px; border-bottom: 1px solid var(--border); margin-bottom: 20px;">
-                   <img :src="brandLogo" style="height: 40px" />
-                   <div><h2 style="margin: 0; font-size: 24px; color: var(--text)">RustPing Network Report</h2><p style="margin: 0; color: var(--muted); font-size: 12px;">Generated: {{ new Date().toLocaleString() }}</p></div>
+                <div class="print-header" style="display: none; padding: 20px; align-items: center; gap: 15px; border-bottom: 1px solid var(--line); margin-bottom: 20px;">
+                   <img :src="brandIcon" style="height: 34px" />
+                   <div><h2 style="margin: 0; font-size: 24px; color: #0f172a">RustPing Network Report</h2><p style="margin: 0; color: var(--muted); font-size: 12px;">Generated: {{ new Date().toLocaleString() }}</p></div>
                 </div>
                 <section class="dashboard-grid" style="margin-top: 20px">
-                  <article class="panel uptime-panel report-panel" style="grid-column: span 3">
-                    <div class="panel-title"><div><small>RELIABILITY</small><h2>Service Level Agreement (30 Days)</h2></div><span>99.9%</span></div>
+                  <article class="panel span-12 report-panel">
+                    <div class="panel-title"><div><small>RELIABILITY</small><h2>Service Level Agreement ({{ reportTimeframe.toUpperCase() }})</h2></div><span>{{ uptimePercent }}%</span></div>
                     <div class="uptime-heatmap">
                       <div v-for="(up, index) in uptimeHistory" :key="index" :class="['uptime-block', { down: !up }]"></div>
                     </div>
-                    <div class="axis"><span>30 days ago</span><span>Today</span></div>
+                    <div class="axis"><span>Period start</span><span>Today</span></div>
                   </article>
-                  <article class="panel report-panel">
-                    <div class="panel-title"><div><small>NETWORK LATENCY</small><h2>Global Ping Response</h2></div></div>
-                    <div class="chart-container">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polygon :points="latencyPolygon" fill="url(#latencyGrad)" opacity="0.3" />
-                        <polyline :points="latencyPolyline" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke" />
+                  <article class="panel span-4 report-panel">
+                    <div class="panel-title"><div><small>NETWORK LATENCY</small><h2>Global Ping Response</h2></div><span>{{ latestLatency }} ms</span></div>
+                    <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
+                      <svg viewBox="0 0 560 164" class="svg-chart">
+                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                        <text x="36" y="20" class="chart-y-label">{{ latencyMax }}</text>
+                        <text x="36" y="86" class="chart-y-label">{{ Math.round(latencyMax / 2) }}</text>
+                        <text x="36" y="151" class="chart-y-label">0</text>
+                        <polygon :points="latencyPolygon" class="chart-area-blue" />
+                        <polyline :points="latencyPolyline" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
                       </svg>
                     </div>
                   </article>
-                  <article class="panel report-panel">
-                    <div class="panel-title"><div><small>BANDWIDTH</small><h2>Aggregated Throughput</h2></div></div>
-                    <div class="chart-container">
-                      <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="svg-graph">
-                        <polygon :points="polygonPoints" fill="url(#chartGrad)" opacity="0.3" />
-                        <polyline :points="polylinePoints" fill="none" stroke="var(--blue)" stroke-width="2" vector-effect="non-scaling-stroke" />
+                  <article class="panel span-4 report-panel">
+                    <div class="panel-title"><div><small>BANDWIDTH</small><h2>Aggregated Throughput</h2></div><span>{{ latestThroughput }} Mbps</span></div>
+                    <div class="chart-box compact" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load')" @mouseleave="hideGraphHover">
+                      <svg viewBox="0 0 560 164" class="svg-chart">
+                        <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
+                        <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
+                        <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
+                        <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
+                        <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
+                        <text x="36" y="151" class="chart-y-label">0</text>
+                        <polygon :points="polygonPoints" class="chart-area-primary" />
+                        <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
                       </svg>
                     </div>
                   </article>
-                  <article class="panel report-panel">
-                    <div class="panel-title"><div><small>INVENTORY</small><h2>Category Distribution</h2></div></div>
+                  <article class="panel span-4 report-panel">
+                    <div class="panel-title"><div><small>INVENTORY</small><h2>Category Distribution</h2></div><span>{{ reportFilteredDevices.length }} HOSTS</span></div>
                     <div class="stat-list">
                       <div v-for="cat in categoryStats" :key="cat.name" class="stat-row">
                         <span>{{ cat.name }}</span>
@@ -1682,14 +1966,21 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'integrations'">
-              <div class="page-title"><div><small>EXTERNAL SERVICES</small><h1>Integrations</h1><p>Manage webhooks and external alert dispatching.</p></div></div>
+              <div class="page-title"><div><small>EXTERNAL SERVICES</small><h1>Integrations</h1><p>Manage email alerting, webhooks, and external alert dispatching.</p></div></div>
               <section class="settings-grid" style="margin-top: 20px">
+                <article class="panel settings-card full-width">
+                  <div class="settings-title"><span><Bell :size="19" /></span><div><h2>SMTP Email Alerts</h2><p>Receive RustPing-styled HTML down alerts directly in your inbox when any monitored host goes offline.</p></div></div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+                    <span class="mono" style="font-size:12px;">{{ emailForm.smtp_server ? `Gateway: ${emailForm.smtp_server}:${emailForm.smtp_port}` : 'Configure your SMTP server in Settings to enable instant email alerts.' }}</span>
+                    <button class="signal-button compact" @click="go('settings'); settingsSection = 'smtp'">Open SMTP Configuration <ArrowRight :size="14" /></button>
+                  </div>
+                </article>
                 <article class="panel settings-card full-width">
                   <div class="settings-title"><span><Webhook :size="19" /></span><div><h2>Alert Webhooks</h2><p>Send JSON payloads to external services (Slack, Teams, PagerDuty).</p></div></div>
                   <div class="field-grid">
-                    <label style="grid-column: span 2">Webhook URL<input placeholder="https://example.com/api/webhook" /></label>
+                    <label style="grid-column: span 2">Webhook URL<input v-model="webhookUrl" placeholder="https://example.com/api/webhook" /></label>
                   </div>
-                  <div style="margin-top: 20px"><button class="signal-button compact">Save webhook</button></div>
+                  <div style="margin-top: 20px"><button class="signal-button compact" @click="saveWebhookConfig">Save webhook</button></div>
                 </article>
               </section>
             </template>
@@ -1715,11 +2006,43 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'settings'">
-              <div class="page-title"><div><small>PREFERENCES</small><h1>Settings</h1><p>Configure interface options and alert routing.</p></div><button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="saveEmailConfig(false)">Save configuration <Check :size="15" /></button></div>
+              <div class="page-title">
+                <div><small>PREFERENCES &amp; ALERTS</small><h1>Settings &amp; SMTP</h1><p>Configure interface options, SMTP email alerts, and operator security.</p></div>
+                <button v-if="currentUser?.permissions?.manage_settings" class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP configuration <Check :size="15" /></button>
+              </div>
+              <div class="view-switch-bar" style="margin-bottom: 18px;">
+                <button :class="{active: settingsSection === 'all'}" @click="settingsSection = 'all'">All Settings</button>
+                <button :class="{active: settingsSection === 'smtp'}" @click="settingsSection = 'smtp'">SMTP &amp; Email Alerts</button>
+                <button :class="{active: settingsSection === 'appearance'}" @click="settingsSection = 'appearance'">Appearance &amp; Polling</button>
+                <button :class="{active: settingsSection === 'security'}" @click="settingsSection = 'security'">Security</button>
+              </div>
               <section class="settings-grid">
+                <!-- Email Alerts (SMTP) -->
+                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel settings-card">
+                  <div class="settings-title"><span><CloudCog :size="19" /></span><div><h2>SMTP Gateway</h2><p>Mail server credentials used to send RustPing HTML down-host alerts.</p></div></div>
+                  <div class="field-grid">
+                    <label>SMTP server<input v-model="emailForm.smtp_server" placeholder="smtp.gmail.com" /></label>
+                    <label>Port<input v-model="emailForm.smtp_port" inputmode="numeric" placeholder="587" /></label>
+                    <label>Username<input v-model="emailForm.smtp_username" autocomplete="username" placeholder="alerts@gmail.com" /></label>
+                    <label>App Password<input v-model="emailForm.smtp_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+                  </div>
+                  <div style="margin-top: 16px; display:flex; justify-content:flex-end;">
+                    <button class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP Settings <Check :size="14" /></button>
+                  </div>
+                </article>
+                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel settings-card">
+                  <div class="settings-title"><span><Bell :size="19" /></span><div><h2>Alert Delivery Route</h2><p>Receive a RustPing-styled alert email whenever a host goes down.</p></div></div>
+                  <div class="field-grid one">
+                    <label>From address<input v-model="emailForm.from_email" type="email" placeholder="alerts@gmail.com" /></label>
+                    <label>Alert recipient(s)<input v-model="emailForm.to_email" type="email" placeholder="you@example.com, team@example.com" /></label>
+                    <label>Test recipient<input v-model="emailForm.test_email" type="email" placeholder="you@example.com" /></label>
+                    <button class="outline-button" @click="saveEmailConfig(true)">Send test alert email <ArrowRight :size="14" /></button>
+                  </div>
+                </article>
+
                 <!-- Appearance Settings -->
-                <article class="panel settings-card full-width">
-                  <div class="settings-title"><span><Sliders :size="19" /></span><div><h2>Interface & Appearance</h2><p>Customize visualization modes and spatial density.</p></div></div>
+                <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel settings-card full-width">
+                  <div class="settings-title"><span><Sliders :size="19" /></span><div><h2>Interface &amp; Appearance</h2><p>Customize visualization modes and spatial density.</p></div></div>
                   <div class="settings-row">
                     <div class="setting-item">
                       <label>Graph Style</label>
@@ -1744,7 +2067,7 @@ onBeforeUnmount(() => {
                 </article>
 
                 <!-- Behavior Settings -->
-                <article class="panel settings-card full-width">
+                <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel settings-card full-width">
                   <div class="settings-title"><span><Sliders :size="19" /></span><div><h2>Monitoring Behavior</h2><p>Data polling and formatting preferences.</p></div></div>
                   <div class="settings-row">
                     <div class="setting-item">
@@ -1767,8 +2090,8 @@ onBeforeUnmount(() => {
                 </article>
 
                 <!-- Change Password -->
-                <article class="panel settings-card full-width">
-                  <div class="settings-title"><span><ShieldCheck :size="19" /></span><div><h2>Account & Password Security</h2><p>Change your operator password stored securely in SQLite database.</p></div></div>
+                <article v-if="settingsSection === 'all' || settingsSection === 'security'" class="panel settings-card full-width">
+                  <div class="settings-title"><span><ShieldCheck :size="19" /></span><div><h2>Account &amp; Password Security</h2><p>Change your operator password stored securely in SQLite database.</p></div></div>
                   <div class="field-grid">
                     <label>Current Password<input v-model="changePasswordForm.old_password" type="password" placeholder="••••••••" /></label>
                     <label>New Password<input v-model="changePasswordForm.new_password" type="password" placeholder="••••••••" /></label>
@@ -1776,26 +2099,6 @@ onBeforeUnmount(() => {
                   </div>
                   <div style="margin-top: 15px; display: flex; align-items: center; justify-content: flex-end;">
                     <button class="signal-button compact" @click="changeUserPassword">Update Password <ArrowRight :size="14" /></button>
-                  </div>
-                </article>
-                
-                <!-- Email Alerts -->
-                <article class="panel settings-card">
-                  <div class="settings-title"><span><CloudCog :size="19" /></span><div><h2>SMTP Gateway</h2><p>Credentials used to deliver alerts.</p></div></div>
-                  <div class="field-grid">
-                    <label>SMTP server<input v-model="emailForm.smtp_server" placeholder="smtp.example.com" /></label>
-                    <label>Port<input v-model="emailForm.smtp_port" inputmode="numeric" placeholder="587" /></label>
-                    <label>Username<input v-model="emailForm.smtp_username" autocomplete="username" placeholder="alerts@example.com" /></label>
-                    <label>Password<input v-model="emailForm.smtp_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
-                  </div>
-                </article>
-                <article class="panel settings-card">
-                  <div class="settings-title"><span><Bell :size="19" /></span><div><h2>Delivery Route</h2><p>Sender and recipient for incidents.</p></div></div>
-                  <div class="field-grid one">
-                    <label>From address<input v-model="emailForm.from_email" type="email" placeholder="rustping@example.com" /></label>
-                    <label>Primary recipient<input v-model="emailForm.to_email" type="email" placeholder="ops@example.com" /></label>
-                    <label>Test recipient<input v-model="emailForm.test_email" type="email" placeholder="you@example.com" /></label>
-                    <button class="outline-button" @click="saveEmailConfig(true)">Send test alert <ArrowRight :size="14" /></button>
                   </div>
                 </article>
               </section>
