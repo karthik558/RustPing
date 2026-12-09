@@ -22,6 +22,26 @@ const appRoutes = ['dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cl
 const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.svg'
 const informationRoutes = ['terms', 'privacy', 'help', '404']
+const pageTitles = {
+  dashboard: 'Overview',
+  devices: 'Devices',
+  sensors: 'Sensors',
+  boards: 'Custom Boards',
+  alerts: 'Alert Rules',
+  ha_cluster: 'HA & Probes',
+  map: 'Topology Map',
+  reports: 'Reports',
+  integrations: 'Integrations',
+  logs: 'Event Stream',
+  settings: 'Settings',
+  users: 'Operators',
+  discovery: 'Auto Discovery',
+  system_health: 'Host System',
+  terms: 'Terms & Conditions',
+  privacy: 'Privacy',
+  help: 'Help & License',
+  404: 'Page Not Found',
+}
 function readPageRoute() {
   const { hash, pathname } = window.location
   const page = hash.startsWith('#/') ? hash.slice(2) || 'home'
@@ -39,6 +59,11 @@ const sidebarCollapsed = ref(window.sessionStorage?.getItem(sidebarStateKey) ===
 const sidebarLogo = ref(null)
 const theme = ref(localStorage.getItem('rustping-theme') || 'light')
 const settingsSection = ref('all')
+watch([route, settingsSection, verifyingSession], ([page, section, verifying]) => {
+  if (typeof document === 'undefined' || verifying) return
+  const title = page === 'settings' && section === 'smtp' ? 'SMTP Alerts' : pageTitles[page]
+  document.title = title ? `RustPing - ${title}` : 'RustPing'
+}, { immediate: true })
 const webhookUrl = ref('')
 const webhookConfigured = ref(null)
 localStorage.removeItem('rustping-webhook-url')
