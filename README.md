@@ -324,7 +324,7 @@ Devices are managed via the Web UI or by editing `devices.json` at the project r
 
 ## REST API Reference
 
-All API endpoints require authentication (session cookie) except `/login` and `/status/<slug>`.
+The console uses session-cookie authentication. Login, public display settings, and explicitly published status pages are accessible without a session.
 
 ### Device Management
 
@@ -332,8 +332,11 @@ All API endpoints require authentication (session cookie) except `/login` and `/
 | :--- | :--- | :--- |
 | `GET` | `/devices` | List all monitored devices with current status |
 | `POST` | `/devices` | Add a new device to the monitoring inventory |
-| `PUT` | `/devices/<index>` | Update a device's configuration |
-| `DELETE` | `/devices/<index>` | Remove a device from monitoring |
+| `PUT` | `/devices/<id>` | Update a device's configuration |
+| `DELETE` | `/devices/<id>` | Remove a device from monitoring |
+| `POST` | `/devices/<id>/probe` | Run the device’s manual probes |
+| `PUT` | `/devices/<id>/sensors/<key>` | Save optional settings for one attached sensor |
+| `DELETE` | `/devices/<id>/sensors/<key>` | Remove one sensor from a device |
 
 ### Log & Event Management
 
@@ -373,7 +376,8 @@ All API endpoints require authentication (session cookie) except `/login` and `/
 | `GET` / `POST` | `/api/users` | List or create operator accounts |
 | `DELETE` | `/api/users/<username>` | Remove an operator account |
 | `POST` | `/api/user/change-password` | Update current operator password |
-| `GET` / `POST` | `/api/status-pages` | List or create public status pages |
+| `GET` / `POST` | `/api/status-pages` | List or create status pages with settings permission |
+| `PUT` | `/api/status-pages/<id>` | Edit, publish, or unpublish a status page |
 | `GET` | `/status/<slug>` | Render a public status page (no auth required) |
 | `GET` / `POST` | `/api/maintenance` | List or create maintenance windows |
 
@@ -382,8 +386,9 @@ All API endpoints require authentication (session cookie) except `/login` and `/
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/report` | Query SLA & incident report data (`start_date`, `end_date`, `category`, `device`) |
-| `GET` | `/api/settings` | Retrieve global site settings |
-| `POST` | `/api/settings` | Save site settings |
+| `GET` | `/api/settings` | Retrieve public display settings |
+| `GET` | `/api/settings/integrations` | Read alert settings and webhook configuration status with settings permission |
+| `POST` | `/api/settings` | Update supplied settings fields. Send a null webhook URL to clear it. |
 | `GET` | `/api/audit-logs` | Retrieve system audit trail |
 | `GET` | `/system_info` | Real-time host OS, CPU, RAM, disk, and network info |
 | `GET` | `/detect_subnet` | Auto-detect local host IPv4 CIDR subnet |
@@ -440,8 +445,8 @@ Navigate to **Host System** to view real-time metrics for the machine running Ru
 Create public-facing status pages for your services under **Settings → Status Pages**:
 
 - Each page has a unique **slug** (e.g., `/status/my-service`)
-- Accessible without authentication at `http://your-server:8000/status/<slug>`
-- Shows a summary of selected device health states
+- Keep a page as a draft while choosing which devices to display. Operators with settings permission can preview drafts. Pages created before public sharing was enabled migrate as drafts.
+- Publishing makes the selected device names and health states visible at `http://your-server:8000/status/<slug>`. Unpublish the page to revoke public access.
 
 ---
 
@@ -529,7 +534,7 @@ npm run build
 cargo test
 ```
 
-All **7 Rust test suites** pass across consecutive runs (`pass1_*`, `pass2_*`, and `e2e_sensors_api_requires_auth_and_executes_probes`), and `static/app/` build outputs are excluded cleanly via `.gitignore`.
+Protocol emulator tests require local TCP and UDP sockets. CI also runs the database recovery check after building the release binary.
 
 ---
 

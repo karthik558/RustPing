@@ -14,12 +14,18 @@ import {
 
 const appRoutes = ['dashboard', 'devices', 'sensors', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
-const brandIcon = '/static/app/favicon.png'
+const brandIcon = '/static/app/favicon.svg'
 const route = ref(window.location.hash.replace('#/', '') || 'login')
 const sidebarCollapsed = ref(localStorage.getItem('rustping-sidebar-collapsed') === 'true')
 const theme = ref(localStorage.getItem('rustping-theme') || 'light')
 const settingsSection = ref('all')
-const webhookUrl = ref(localStorage.getItem('rustping-webhook-url') || '')
+const webhookUrl = ref('')
+const webhookConfigured = ref(null)
+localStorage.removeItem('rustping-webhook-url')
+const statusPages = ref([])
+const statusPagesError = ref('')
+const statusPageBusy = ref(false)
+const statusPageForm = reactive({ id: null, title: '', slug: '', description: '', is_public: false, device_ids: [] })
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   localStorage.setItem('rustping-sidebar-collapsed', sidebarCollapsed.value)
@@ -28,6 +34,9 @@ const currentUser = ref(null)
 const devices = ref([])
 const logs = ref([])
 const loading = ref(false)
+const deviceReadError = ref(false)
+const lastDeviceRead = ref(null)
+let deviceReadRequest = 0
 const notice = ref('')
 const search = ref('')
 const statusFilter = ref('all')
@@ -90,7 +99,7 @@ function onCustomDateChange() {
 const reportFilteredDevices = computed(() => {
   return devices.value.filter(d => {
     const matchesCat = selectedReportCategory.value === 'all' || d.category === selectedReportCategory.value
-    const matchesDev = selectedReportDevice.value === 'all' || d.name === selectedReportDevice.value
+    const matchesDev = selectedReportDevice.value === 'all' || d.id === selectedReportDevice.value
     return matchesCat && matchesDev
   })
 })
@@ -416,15 +425,18 @@ function deviceSensorSummaryBadges(device) {
   return [...core, ...prtg]
 }
 const isEditingDevice = ref(false)
-const editingDeviceIndex = ref(-1)
+const editingDeviceId = ref(null)
 
 const deviceGroups = ref([])
 const showGroupForm = ref(false)
 const groupForm = reactive({ name: '', description: '', parent_group: 'Root' })
 const expandedGroups = ref(Object.create(null))
 const expandedDevices = ref(Object.create(null))
-const selectedDeviceIp = ref(null)
+const selectedDeviceId = ref(null)
 const selectedSensorKey = ref(null)
+const sensorEditOpen = ref(false)
+const sensorSaving = ref(false)
+const sensorEditForm = reactive({ label: '', target: '', port: '', param: '', community: '', inheritCommunity: false, paused: false })
 const activeDeviceTab = ref('overview')
 const deviceGraphRange = ref('live')
 const deviceScanLoading = ref(false)
@@ -507,9 +519,10 @@ async function deleteDeviceGroup(group) {
 }
 
 function getDeviceSensorStatus(device, sensorName, kind) {
-  if (device.paused || device.ping_status === 'Paused') return { state: 'paused', label: 'Paused', reading: 'Paused' }
-  const cached = deviceProbeResults.value[device.ip]?.results?.find(r => r.sensor_id === sensorName || r.sensor_name === sensorName)
-  if (cached) {
+  const attachmentKey = `${kind}:${sensorName}`
+  if (device.sensor_settings?.[attachmentKey]?.paused || deviceAggregateState(device) === 'paused') return { state: 'paused', label: 'Paused', reading: 'Paused' }
+  const cached = deviceProbeResults.value[device.id]?.results?.find(r => r.attachment_key === attachmentKey)
+  if (cached && kind !== 'core') {
     const state = cached.status === 'Down' ? 'down' : (cached.status === 'Warning' || cached.status === 'Blocked') ? 'warning' : 'up'
     const firstCh = cached.channels && cached.channels.length ? `${cached.channels[0].value} ${cached.channels[0].unit || ''}`.trim() : cached.status
     return { state, label: cached.status, reading: firstCh }
@@ -517,6 +530,8 @@ function getDeviceSensorStatus(device, sensorName, kind) {
   if (kind === 'core') {
     const rawMap = {
       Ping: device.ping_status,
+      Port: device.port_status,
+      Snmp: device.bandwidth_usage != null ? `${device.bandwidth_usage} Mbps` : null,
       Http: device.http_status,
       Https: device.http_status,
       SslCert: device.ssl_status,
@@ -534,24 +549,17 @@ function getDeviceSensorStatus(device, sensorName, kind) {
       WebSocket: device.ws_status,
       Bandwidth: device.bandwidth_usage != null ? `${Number(device.bandwidth_usage).toFixed(1)} Mbps` : null
     }
-    const raw = rawMap[sensorName]
-    if (!raw) {
-      if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') return { state: 'down', label: device.ping_status, reading: device.ping_status }
-      return { state: 'up', label: 'Monitoring', reading: device.ping_status || 'Up' }
-    }
-    const lower = String(raw).toLowerCase()
-    if (lower.includes('down') || lower.includes('fail') || lower.includes('expired') || lower.includes('unreachable') || lower.includes('error')) {
+    const raw = device.sensor_readings?.[attachmentKey] ?? rawMap[sensorName]
+    if (!raw) return { state: 'warning', label: 'No reading', reading: '—' }
+    if (/^(down|fail|expired|offline|timeout|100(?:\.0+)?% packet loss)\b/i.test(raw)) {
       return { state: 'down', label: 'Down', reading: String(raw) }
     }
-    if (lower.includes('warn') || lower.includes('expir') || lower.includes('paused')) {
+    if (/^(warn|expiring|agent)\b|unavailable/i.test(raw)) {
       return { state: 'warning', label: 'Warning', reading: String(raw) }
     }
     return { state: 'up', label: 'Up', reading: String(raw) }
   }
-  if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') {
-    return { state: 'down', label: 'Host Down', reading: 'Host Down' }
-  }
-  return { state: 'up', label: 'Attached', reading: 'Ready' }
+  return { state: 'warning', label: 'Awaiting manual probe', reading: '—' }
 }
 
 function getDeviceAttachedSensors(device) {
@@ -565,7 +573,8 @@ function getDeviceAttachedSensors(device) {
     items.push({
       uid: `core:${key}`,
       key,
-      name: spec ? spec.name : key,
+      name: device.sensor_settings?.[`core:${key}`]?.label || spec?.name || key,
+      defaultName: spec?.name || key,
       kind: 'core',
       adapter: spec ? spec.adapter : 'probe',
       group: spec ? spec.group : 'Core Monitor',
@@ -579,7 +588,9 @@ function getDeviceAttachedSensors(device) {
     items.push({
       uid: `prtg:${id}`,
       key: id,
-      name: meta ? meta.name : id,
+      name: device.sensor_settings?.[`prtg:${id}`]?.label || meta?.name || id,
+      defaultName: meta?.name || id,
+      fields: meta?.config_fields || [],
       kind: 'prtg',
       adapter: meta ? meta.adapter : 'collector',
       group: meta && meta.categories?.length ? meta.categories.join(', ') : 'PRTG Catalog',
@@ -591,12 +602,9 @@ function getDeviceAttachedSensors(device) {
 }
 
 function deviceAggregateState(device) {
-  if (device.paused || device.ping_status === 'Paused') return 'paused'
-  if (device.ping_status === 'Down' || device.ping_status === 'Unreachable') return 'down'
-  const sensors = getDeviceAttachedSensors(device)
-  if (sensors.some(s => s.state === 'down')) return 'down'
-  if (sensors.some(s => s.state === 'warning')) return 'warning'
-  return 'up'
+  if (device.paused) return 'paused'
+  return { Up: 'up', Down: 'down', Warning: 'warning', Paused: 'paused',
+    'Paused (Dependency)': 'paused' }[device.health_status] || 'checking'
 }
 
 const deviceStatusCounts = computed(() => {
@@ -606,7 +614,7 @@ const deviceStatusCounts = computed(() => {
     if (st === 'paused') counts.paused++
     else if (st === 'down') counts.down++
     else if (st === 'warning') counts.warn++
-    else counts.up++
+    else if (st === 'up') counts.up++
   })
   return counts
 })
@@ -1251,31 +1259,32 @@ function syncDraftFromActive() {
 }
 
 async function saveInterfaceSettings() {
-  theme.value = draftSettings.theme === 'Dark' ? 'dark' : 'light'
-  userSettings.theme = draftSettings.theme
-  userSettings.graphStyle = draftSettings.graphStyle
-  userSettings.density = draftSettings.density
-  userSettings.refreshRate = Number(draftSettings.refreshRate)
-  userSettings.timeFormat = draftSettings.timeFormat
+  const next = { ...draftSettings, refreshRate: Number(draftSettings.refreshRate) }
+  try {
+    await saveSettingsUpdate({
+      graph_style: next.graphStyle,
+      density: next.density,
+      refresh_rate: next.refreshRate,
+      time_format: next.timeFormat
+    })
+  } catch {
+    flash('Could not save display and monitoring preferences.')
+    return
+  }
+  theme.value = next.theme === 'Dark' ? 'dark' : 'light'
+  Object.assign(userSettings, next)
   localStorage.setItem('rustping-theme', theme.value)
   localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
-  try {
-    await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        graph_style: userSettings.graphStyle,
-        density: userSettings.density,
-        refresh_rate: Number(userSettings.refreshRate),
-        time_format: userSettings.timeFormat,
-        site_name: 'RustPing Console',
-        alert_emails_enabled: true,
-        webhook_url: webhookUrl.value.trim() || null,
-        escalation_minutes: 0
-      })
-    })
-  } catch { /* fallback localStorage */ }
-  flash('Display & monitoring preferences saved and applied.')
+  flash('Display and monitoring preferences saved.')
+}
+
+async function saveSettingsUpdate(fields) {
+  const response = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields)
+  })
+  if (!response.ok) throw new Error('Settings update failed')
 }
 
 function formatClockTime(ts) {
@@ -1461,7 +1470,7 @@ function updateChartMetrics() {
   append(latencyData, currentLat)
   if (latencyData.value.length === 1) latencyData.value.push(currentLat)
 
-  const allUp = devices.value.every(d => d.ping_status === 'Up' || d.ping_status === true)
+  const allUp = devices.value.every(d => deviceAggregateState(d) === 'up')
   append(uptimeHistory, allUp)
 }
 
@@ -1472,7 +1481,7 @@ const categoryStats = computed(() => {
     const cat = d.category || 'Uncategorized'
     if (!acc[cat]) acc[cat] = { count: 0, online: 0 }
     acc[cat].count += 1
-    if (d.ping_status === 'Up' || d.ping_status === true) acc[cat].online += 1
+    if (deviceAggregateState(d) === 'up') acc[cat].online += 1
     return acc
   }, {})
   return Object.entries(counts)
@@ -1528,8 +1537,8 @@ const faqs = [
 
 const isAuthenticated = computed(() => Boolean(currentUser.value))
 const isApp = computed(() => appRoutes.includes(route.value))
-const onlineCount = computed(() => devices.value.filter(d => d.ping_status === 'Up').length)
-const offlineCount = computed(() => devices.value.filter(d => d.ping_status === 'Down' || d.ping_status === 'Unreachable').length)
+const onlineCount = computed(() => devices.value.filter(d => !d.paused && d.health_status === 'Up').length)
+const offlineCount = computed(() => devices.value.filter(d => !d.paused && d.health_status === 'Down').length)
 const health = computed(() => devices.value.length ? Math.round((onlineCount.value / devices.value.length) * 100) : null)
 const filteredDevices = computed(() => {
   return devices.value.filter(d => {
@@ -1605,8 +1614,8 @@ const groupedDeviceTree = computed(() => {
 })
 
 const selectedDevice = computed(() => {
-  if (selectedDeviceIp.value) {
-    const found = devices.value.find(d => d.ip === selectedDeviceIp.value)
+  if (selectedDeviceId.value) {
+    const found = devices.value.find(d => d.id === selectedDeviceId.value)
     if (found) return found
   }
   return filteredDevices.value[0] || devices.value[0] || null
@@ -1618,14 +1627,96 @@ const selectedSensorObj = computed(() => {
   return selectedDeviceSensors.value.find(s => s.uid === selectedSensorKey.value) || null
 })
 
+const selectedSensorFieldKeys = computed(() => {
+  const sensor = selectedSensorObj.value
+  if (!sensor) return []
+  if (sensor.kind === 'core') {
+    if (sensor.adapter === 'tcp') return ['port']
+    if (sensor.adapter === 'snmp') return ['community']
+    return []
+  }
+  return sensor.fields.map(field => field.key)
+})
+
+const selectedSensorDefaultTarget = computed(() => {
+  const device = selectedDevice.value
+  const sensor = selectedSensorObj.value
+  if (!device || !sensor) return ''
+  const usesEndpoint = sensor.kind === 'core' ? ['http', 'ws'].includes(sensor.adapter)
+    : sensor.key.startsWith('http') || sensor.key.includes('ssl')
+  return (usesEndpoint && device.http_path) || device.ip
+})
+
+const selectedSensorTargetLabel = computed(() => {
+  return selectedSensorObj.value?.fields?.find(field => field.key === 'target')?.label || 'Target Host / IP / URL'
+})
+
+watch([selectedDeviceId, selectedSensorKey], () => {
+  sensorEditOpen.value = false
+  sensorEditForm.community = ''
+  sensorEditForm.inheritCommunity = false
+})
+
+function editSelectedSensor() {
+  const sensor = selectedSensorObj.value
+  const device = selectedDevice.value
+  if (!sensor || !device) return
+  const settings = device.sensor_settings?.[sensor.uid] || {}
+  Object.assign(sensorEditForm, {
+    label: settings.label || '',
+    target: settings.target || '',
+    port: settings.port ?? '',
+    param: settings.param || '',
+    community: '',
+    inheritCommunity: false,
+    paused: Boolean(settings.paused)
+  })
+  sensorEditOpen.value = true
+}
+
+async function changeSelectedSensor(remove = false) {
+  const device = selectedDevice.value
+  const sensor = selectedSensorObj.value
+  if (!device?.id || !sensor || sensorSaving.value) return
+  if (remove && !window.confirm(`Remove the sensor “${sensor.name}” from ${device.name}?`)) return
+  const body = {
+    label: sensorEditForm.label.trim() || null,
+    target: sensorEditForm.target.trim() || null,
+    port: sensorEditForm.port === '' ? null : Number(sensorEditForm.port),
+    param: sensorEditForm.param.trim() || null,
+    community: sensorEditForm.inheritCommunity ? '' : sensorEditForm.community.trim() || null,
+    paused: sensorEditForm.paused
+  }
+  sensorSaving.value = true
+  try {
+    const response = await fetch(`/devices/${encodeURIComponent(device.id)}/sensors/${encodeURIComponent(sensor.uid)}`, remove
+      ? { method: 'DELETE' }
+      : { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!response.ok) throw new Error()
+    const previousScan = deviceProbeResults.value[device.id]
+    if (previousScan) previousScan.results = previousScan.results.filter(result => result.attachment_key !== sensor.uid)
+    if (selectedDeviceId.value === device.id && selectedSensorKey.value === sensor.uid) {
+      sensorEditOpen.value = false
+      sensorEditForm.community = ''
+      if (remove) selectedSensorKey.value = null
+    }
+    await loadDevices()
+    flash(remove ? `Removed ${sensor.name} from ${device.name}.` : 'Sensor settings saved.')
+  } catch {
+    flash(remove ? 'Could not remove this sensor.' : 'Could not save this sensor.')
+  } finally {
+    sensorSaving.value = false
+  }
+}
+
 const selectedDeviceChannels = computed(() => {
   const dev = selectedDevice.value
   if (!dev) return []
   const channels = []
-  const probeRes = deviceProbeResults.value[dev.ip]
+  const probeRes = deviceProbeResults.value[dev.id]
   if (probeRes && Array.isArray(probeRes.results)) {
     probeRes.results.forEach(r => {
-      if (selectedSensorObj.value && r.sensor_id !== selectedSensorObj.value.key && r.sensor_name !== selectedSensorObj.value.key) return
+      if (selectedSensorObj.value && r.attachment_key !== selectedSensorObj.value.uid) return
       ;(r.channels || []).forEach(ch => {
         const valStr = String(ch.value ?? '').trim()
         const unitStr = String(ch.unit || '').trim()
@@ -1666,7 +1757,7 @@ const selectedDeviceChannels = computed(() => {
   if (dev.bandwidth_usage != null && !channels.some(c => c.name === 'Bandwidth Throughput')) {
     channels.push({ name: 'Bandwidth Throughput', sensor: 'SNMP / Interface', value: dev.bandwidth_usage, unit: 'Mbps', display: `${Number(dev.bandwidth_usage).toFixed(1)} Mbps`, status: dev.paused ? 'Paused' : 'Up', pct: Math.min(100, Math.round((Number(dev.bandwidth_usage) || 0) / 10)), min: '0 Mbps', max: '1000 Mbps' })
   }
-  if (dev.ping_status && !channels.some(c => c.name === 'ICMP Reachability')) {
+  if (dev.sensors?.includes('Ping') && dev.ping_status && !channels.some(c => c.name === 'ICMP Reachability')) {
     channels.push({ name: 'ICMP Reachability', sensor: 'Ping', value: dev.ping_status === 'Up' ? 100 : 0, unit: '%', display: dev.ping_status, status: dev.ping_status, pct: dev.ping_status === 'Up' ? 100 : 0, min: '0%', max: '100%' })
   }
   if (dev.http_status && !channels.some(c => c.name === 'HTTP Availability')) {
@@ -1702,7 +1793,7 @@ const selectedDeviceLogs = computed(() => {
 
 const selectedDeviceUptimePct = computed(() => {
   const devLogs = selectedDeviceLogs.value
-  if (!devLogs.length) return selectedDevice.value?.ping_status === 'Up' ? '100.0%' : '—'
+  if (!devLogs.length) return selectedDevice.value?.health_status === 'Up' ? '100.0%' : '—'
   const ok = devLogs.filter(l => !l.down).length
   return `${((ok / devLogs.length) * 100).toFixed(1)}%`
 })
@@ -1717,7 +1808,7 @@ const selectedDeviceGraphPoints = computed(() => {
     const baseBw = Number(dev.bandwidth_usage) || 12
     return {
       bw: Array.from({ length: 12 }, (_, i) => Math.max(1, Math.round((baseBw + (i % 3) * 2) * 10) / 10)),
-      up: Array.from({ length: 12 }, () => dev.ping_status === 'Down' ? 0 : 100)
+      up: Array.from({ length: 12 }, () => deviceAggregateState(dev) === 'down' ? 0 : 100)
     }
   }
   return {
@@ -1739,10 +1830,10 @@ function buildMiniPolyline(vals, maxVal) {
 }
 
 function selectTreeDevice(device, sensorUid = null) {
-  selectedDeviceIp.value = device.ip
+  selectedDeviceId.value = device.id
   selectedSensorKey.value = sensorUid
   expandedGroups.value[device.category || 'Network'] = true
-  if (sensorUid) expandedDevices.value[device.ip] = true
+  if (sensorUid) expandedDevices.value[device.id] = true
 }
 
 function toggleGroupExpand(name) {
@@ -1777,8 +1868,7 @@ watch(selectedDevice, (dev) => {
 }, { immediate: true })
 
 async function togglePauseDevice(device) {
-  const idx = devices.value.indexOf(device)
-  if (idx < 0) return
+  if (!device.id) return
   try {
     const nextPaused = !device.paused
     const payload = {
@@ -1793,7 +1883,7 @@ async function togglePauseDevice(device) {
       snmp_community: device.snmp_community || null,
       parent_device: device.parent_device || null
     }
-    const res = await fetch(`/devices/${idx}`, {
+    const res = await fetch(`/devices/${encodeURIComponent(device.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1807,16 +1897,15 @@ async function togglePauseDevice(device) {
 }
 
 async function scanDeviceNow(device) {
-  const idx = devices.value.indexOf(device)
-  if (idx < 0) return
+  if (!device.id) return
   deviceScanLoading.value = true
   try {
-    const res = await fetch(`/devices/${idx}/probe`, { method: 'POST' })
+    const res = await fetch(`/devices/${encodeURIComponent(device.id)}/probe`, { method: 'POST' })
     if (!res.ok) throw new Error()
     const body = await res.json()
     deviceProbeResults.value = {
       ...deviceProbeResults.value,
-      [device.ip]: { results: body.results || [], scannedAt: new Date().toLocaleTimeString() }
+      [device.id]: { results: body.results || [], scannedAt: new Date().toLocaleTimeString() }
     }
     await loadDevices()
     await loadLogs()
@@ -1832,8 +1921,7 @@ async function scanDeviceNow(device) {
 async function saveInlineDeviceSettings() {
   const dev = selectedDevice.value
   if (!dev) return
-  const idx = devices.value.indexOf(dev)
-  if (idx < 0) return
+  if (!dev.id) return
   try {
     const payload = {
       name: inlineSettingsForm.name.trim() || dev.name,
@@ -1847,13 +1935,12 @@ async function saveInlineDeviceSettings() {
       snmp_community: inlineSettingsForm.snmp_community.trim() || null,
       parent_device: inlineSettingsForm.parent_device.trim() || null
     }
-    const res = await fetch(`/devices/${idx}`, {
+    const res = await fetch(`/devices/${encodeURIComponent(dev.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     })
     if (!res.ok) throw new Error()
-    selectedDeviceIp.value = payload.ip
     await loadDevices()
     await loadDeviceGroups()
     flash(`Saved settings for ${payload.name}.`)
@@ -1982,14 +2069,14 @@ const mappedTopologyNodes = computed(() => {
     })
     const links = nodes.map((n, i) => {
       const next = nodes[(i + 1) % total]
-      const isUp = n.ping_status === 'Up' && next.ping_status === 'Up'
+      const isUp = deviceAggregateState(n) === 'up' && deviceAggregateState(next) === 'up'
       return {
         id: `ring-${i}`,
         fromIp: n.ip,
         toIp: next.ip,
         d: makeCurvedPath(n.x, n.y, next.x, next.y, 18),
         active: isUp,
-        down: n.ping_status === 'Down' || next.ping_status === 'Down'
+        down: deviceAggregateState(n) === 'down' || deviceAggregateState(next) === 'down'
       }
     })
     return {
@@ -2009,8 +2096,8 @@ const mappedTopologyNodes = computed(() => {
       fromIp: 'HUB',
       toIp: n.ip,
       d: makeCurvedPath(cx, cy, n.x, n.y, (i % 2 === 0 ? 1 : -1) * 16),
-      active: n.ping_status === 'Up',
-      down: n.ping_status === 'Down'
+      active: deviceAggregateState(n) === 'up',
+      down: deviceAggregateState(n) === 'down'
     }))
     return {
       nodes,
@@ -2039,8 +2126,8 @@ const mappedTopologyNodes = computed(() => {
           fromIp: n.ip,
           toIp: next.ip,
           d: makeCurvedPath(n.x, n.y, next.x, next.y, 0),
-          active: n.ping_status === 'Up' && next.ping_status === 'Up',
-          down: n.ping_status === 'Down' || next.ping_status === 'Down'
+          active: deviceAggregateState(n) === 'up' && deviceAggregateState(next) === 'up',
+          down: deviceAggregateState(n) === 'down' || deviceAggregateState(next) === 'down'
         })
       }
       if (i + cols < total) {
@@ -2050,8 +2137,8 @@ const mappedTopologyNodes = computed(() => {
           fromIp: n.ip,
           toIp: below.ip,
           d: makeCurvedPath(n.x, n.y, below.x, below.y, 0),
-          active: n.ping_status === 'Up' && below.ping_status === 'Up',
-          down: n.ping_status === 'Down' || below.ping_status === 'Down'
+          active: deviceAggregateState(n) === 'up' && deviceAggregateState(below) === 'up',
+          down: deviceAggregateState(n) === 'down' || deviceAggregateState(below) === 'down'
         })
       }
     })
@@ -2079,8 +2166,8 @@ const mappedTopologyNodes = computed(() => {
           fromIp: 'HUB',
           toIp: d.ip,
           d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 160, ${rx} 150, ${rx} ${ry - 24}`,
-          active: d.ping_status === 'Up',
-          down: d.ping_status === 'Down'
+          active: deviceAggregateState(d) === 'up',
+          down: deviceAggregateState(d) === 'down'
         })
       })
       const cStep = Math.min(240, (width - 140) / Math.max(children.length, 1))
@@ -2096,8 +2183,8 @@ const mappedTopologyNodes = computed(() => {
             fromIp: parentNode.ip,
             toIp: child.ip,
             d: `M ${parentNode.x} ${parentNode.y + 28} C ${parentNode.x} 355, ${x} 355, ${x} ${y - 28}`,
-            active: child.ping_status === 'Up' && parentNode.ping_status === 'Up',
-            down: child.ping_status === 'Down'
+            active: deviceAggregateState(child) === 'up' && deviceAggregateState(parentNode) === 'up',
+            down: deviceAggregateState(child) === 'down'
           })
         }
       })
@@ -2114,8 +2201,8 @@ const mappedTopologyNodes = computed(() => {
           fromIp: 'HUB',
           toIp: `CAT-${cat}`,
           d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 155, ${catX} 145, ${catX} ${catY}`,
-          active: groupDevs.some(d => d.ping_status === 'Up'),
-          down: groupDevs.every(d => d.ping_status === 'Down')
+          active: groupDevs.some(d => deviceAggregateState(d) === 'up'),
+          down: groupDevs.every(d => deviceAggregateState(d) === 'down')
         })
         groupDevs.forEach((dev, di) => {
           const offsetX = groupDevs.length === 1 ? 0 : (di - (groupDevs.length - 1) / 2) * Math.min(200, catStep / Math.max(groupDevs.length * 0.85, 1))
@@ -2127,8 +2214,8 @@ const mappedTopologyNodes = computed(() => {
             fromIp: `CAT-${cat}`,
             toIp: dev.ip,
             d: `M ${catX} ${catY + 14} C ${catX} 310, ${dx} 310, ${dx} ${dy - 26}`,
-            active: dev.ping_status === 'Up',
-            down: dev.ping_status === 'Down'
+            active: deviceAggregateState(dev) === 'up',
+            down: deviceAggregateState(dev) === 'down'
           })
         })
       })
@@ -2174,19 +2261,23 @@ function flash(message) {
 
 async function loadDevices() {
   if (!isAuthenticated.value) return
+  const request = ++deviceReadRequest
+  const user = currentUser.value
+  const isCurrent = () => request === deviceReadRequest && currentUser.value === user
   loading.value = true
   try {
     const response = await fetch('/devices', { headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error()
     const data = await response.json()
+    if (!isCurrent()) return
     devices.value = data
+    deviceReadError.value = false
+    lastDeviceRead.value = new Date()
     updateChartMetrics()
   } catch {
-    devices.value = []
-    flash('Device readings are unavailable.')
-    updateChartMetrics()
+    if (isCurrent()) deviceReadError.value = true
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -2270,6 +2361,15 @@ async function logout() {
     return
   }
   currentUser.value = null
+  selectedDeviceId.value = null
+  deviceProbeResults.value = Object.create(null)
+  lastDeviceRead.value = null
+  deviceReadError.value = false
+  loading.value = false
+  webhookUrl.value = ''
+  webhookConfigured.value = null
+  statusPages.value = []
+  editStatusPage()
   appUsers.value = []
   devices.value = []
   logs.value = []
@@ -2304,7 +2404,7 @@ async function addDevice() {
   if (!deviceForm.category) {
     deviceForm.category = 'Network'
   }
-  if ((!deviceForm.sensors || !deviceForm.sensors.length) && (!deviceForm.prtg_sensors || !deviceForm.prtg_sensors.length)) {
+  if (!isEditingDevice.value && (!deviceForm.sensors || !deviceForm.sensors.length) && (!deviceForm.prtg_sensors || !deviceForm.prtg_sensors.length)) {
     deviceForm.sensors = deviceForm.http_path ? ['Http', 'Https'] : ['Ping']
   }
 
@@ -2316,7 +2416,7 @@ async function addDevice() {
     ...deviceForm, 
     sensors: [...deviceForm.sensors],
     prtg_sensors: [...(deviceForm.prtg_sensors || [])],
-    paused: isEditingDevice.value && editingDeviceIndex.value >= 0 ? Boolean(devices.value[editingDeviceIndex.value]?.paused) : false,
+    paused: Boolean(devices.value.find(device => device.id === editingDeviceId.value)?.paused),
     port: deviceForm.port ? Number(deviceForm.port) : null,
     snmp_community: deviceForm.snmp_community || null,
     parent_device: deviceForm.parent_device || null,
@@ -2324,8 +2424,8 @@ async function addDevice() {
   }
   
   try {
-    if (isEditingDevice.value && editingDeviceIndex.value >= 0) {
-      const response = await fetch(`/devices/${editingDeviceIndex.value}`, {
+    if (isEditingDevice.value && editingDeviceId.value) {
+      const response = await fetch(`/devices/${encodeURIComponent(editingDeviceId.value)}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       })
       if (!response.ok) throw new Error()
@@ -2335,10 +2435,12 @@ async function addDevice() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       })
       if (!response.ok) throw new Error()
-      selectedDeviceIp.value = payload.ip
       flash(`${payload.name} is now being monitored.`)
     }
     await loadDevices()
+    if (!isEditingDevice.value) {
+      selectedDeviceId.value = devices.value.find(device => device.name === payload.name)?.id ?? null
+    }
     await loadDeviceGroups()
   } catch {
     flash('Could not save this device.')
@@ -2349,7 +2451,7 @@ async function addDevice() {
 
 async function openAddDeviceModal() {
   isEditingDevice.value = false
-  editingDeviceIndex.value = -1
+  editingDeviceId.value = null
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
@@ -2358,8 +2460,9 @@ async function openAddDeviceModal() {
 }
 
 async function editDevice(device) {
+  if (!device?.id) return
   isEditingDevice.value = true
-  editingDeviceIndex.value = devices.value.indexOf(device)
+  editingDeviceId.value = device.id
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
@@ -2385,13 +2488,13 @@ function closeDeviceModal() {
 }
 
 async function deleteDevice(device) {
-  const sourceIndex = devices.value.indexOf(device)
-  if (sourceIndex < 0 || !window.confirm(`Stop monitoring ${device.name}?`)) return
+  if (selectedSensorObj.value || !device.id || !window.confirm(`Delete the device profile for ${device.name} and remove all its attached sensors?`)) return
   try {
-    const response = await fetch(`/devices/${sourceIndex}`, { method: 'DELETE' })
+    const response = await fetch(`/devices/${encodeURIComponent(device.id)}`, { method: 'DELETE' })
     if (!response.ok) throw new Error()
   } catch { flash('Device removal failed.'); return }
-  devices.value.splice(sourceIndex, 1)
+  devices.value = devices.value.filter(current => current.id !== device.id)
+  await loadDevices()
   flash(`${device.name} removed from monitoring.`)
 }
 
@@ -2520,31 +2623,76 @@ async function saveEmailConfig(test = false) {
   }
 }
 
-async function saveWebhookConfig() {
-  const cleanUrl = webhookUrl.value.trim()
-  localStorage.setItem('rustping-webhook-url', cleanUrl)
+async function loadWebhookConfig() {
   try {
-    await fetch('/api/settings', {
-      method: 'POST',
+    const response = await fetch('/api/settings/integrations')
+    if (!response.ok) throw new Error()
+    webhookConfigured.value = (await response.json()).webhook_configured
+  } catch {
+    webhookConfigured.value = null
+  }
+}
+
+async function saveWebhookConfig(clear = false) {
+  const url = webhookUrl.value.trim()
+  if (!clear && !url) return
+  try {
+    await saveSettingsUpdate({ webhook_url: clear ? null : url })
+    webhookConfigured.value = !clear
+    webhookUrl.value = ''
+    flash(clear ? 'Webhook URL cleared.' : 'Webhook URL saved.')
+  } catch {
+    flash('Could not save webhook settings.')
+  }
+}
+
+async function loadStatusPages() {
+  try {
+    const response = await fetch('/api/status-pages')
+    if (!response.ok) throw new Error()
+    statusPages.value = await response.json()
+    statusPagesError.value = ''
+  } catch {
+    statusPagesError.value = 'Could not load status pages.'
+  }
+}
+
+function editStatusPage(page) {
+  Object.assign(statusPageForm, page ? {
+    id: page.id, title: page.title, slug: page.slug, description: page.description,
+    is_public: page.is_public, device_ids: page.device_ids.filter(id => devices.value.some(device => device.id === id))
+  } : { id: null, title: '', slug: '', description: '', is_public: false, device_ids: [] })
+}
+
+async function saveStatusPage() {
+  const { id, ...fields } = statusPageForm
+  statusPageBusy.value = true
+  try {
+    const response = await fetch(id ? `/api/status-pages/${encodeURIComponent(id)}` : '/api/status-pages', {
+      method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        graph_style: userSettings.graphStyle || 'Area',
-        density: userSettings.density || 'Comfortable',
-        refresh_rate: Number(userSettings.refreshRate || 5000),
-        time_format: userSettings.timeFormat || '24h',
-        site_name: 'RustPing Console',
-        alert_emails_enabled: true,
-        webhook_url: cleanUrl || null,
-        escalation_minutes: 0
-      })
+      body: JSON.stringify({ ...fields, title: fields.title.trim(), slug: fields.slug.trim() })
     })
-  } catch { /* fallback localStorage */ }
-  flash(cleanUrl ? 'Webhook URL persisted to database & active alerts.' : 'Webhook URL cleared.')
+    if (response.status === 409) {
+      flash('That status page URL is already in use.')
+      return
+    }
+    if (!response.ok) throw new Error()
+    editStatusPage(await response.json())
+    await loadStatusPages()
+    flash('Status page saved.')
+  } catch {
+    flash('Could not save the status page.')
+  } finally {
+    statusPageBusy.value = false
+  }
 }
 
 function formatStatus(device) {
-  if (device.ping_status === 'Paused (Dependency)') return 'Paused (Dep)'
-  return device.ping_status === 'Down' ? 'Offline' : device.ping_status === 'Unreachable' ? 'Unreachable' : device.ping_status === 'Up' ? 'Operational' : 'Checking'
+  if (device.paused) return 'Paused'
+  if (!device.sensors?.length && !device.prtg_sensors?.length) return 'No sensors attached'
+  return { Up: 'Operational', Down: 'Offline', Warning: 'Degraded', Paused: 'Paused',
+    'Paused (Dependency)': 'Paused (Dep)' }[device.health_status] || 'Checking'
 }
 
 function exportLogs() {
@@ -2579,8 +2727,8 @@ watch(route, async next => {
   if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
   if (next === 'devices') { await loadDeviceGroups(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
-  if (next === 'integrations') await loadRemoteProbes()
-  if (next === 'settings') { await loadEmailConfig(); syncDraftFromActive() }
+  if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig()])
+  if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages()]); syncDraftFromActive() }
   if (next === 'discovery') await detectLocalSubnet()
 })
 
@@ -2658,7 +2806,7 @@ onBeforeUnmount(() => {
     <template v-if="route === 'home'">
       <header class="site-nav shell">
         <button class="brand brand-lockup" aria-label="RustPing home" @click="go('home')">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+          <img class="brand-mark" :src="brandIcon" alt="" />
           <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
         </button>
         <nav class="desktop-nav" aria-label="Primary navigation">
@@ -2751,7 +2899,7 @@ onBeforeUnmount(() => {
       </main>
       <footer class="site-footer shell">
         <span class="brand-lockup">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+          <img class="brand-mark" :src="brandIcon" alt="" />
           <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
         </span>
         <div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div>
@@ -2764,7 +2912,7 @@ onBeforeUnmount(() => {
         <div class="auth-center">
           <section class="login-card">
             <div class="login-card-brand">
-              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <img class="brand-mark" :src="brandIcon" alt="" />
               <span class="brand-wordmark login-wordmark"><b>RUST</b><em>PING</em></span>
             </div>
             <h2>Sign in</h2>
@@ -2798,7 +2946,7 @@ onBeforeUnmount(() => {
         <aside :class="['app-sidebar', {open: mobileMenu, collapsed: sidebarCollapsed}]">
           <div class="side-brand-wrap">
             <button class="side-brand brand-lockup" aria-label="RustPing console" @click="go('dashboard')">
-              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <img class="brand-mark" :src="brandIcon" alt="" />
               <span v-if="!sidebarCollapsed" class="brand-wordmark"><b>RUST</b><em>PING</em></span>
             </button>
             <button class="sidebar-collapse-btn" title="Toggle Compact Sidebar" @click="toggleSidebar">
@@ -2833,6 +2981,9 @@ onBeforeUnmount(() => {
           <header class="app-topbar">
             <button class="mobile-toggle" aria-label="Toggle navigation" @click="mobileMenu = !mobileMenu"><Menu :size="20" /></button>
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ route }}</b></div>
+            <span v-if="deviceReadError" class="status-pill offline" role="status">
+              {{ lastDeviceRead ? `Stale device readings · ${lastDeviceRead.toLocaleTimeString()}` : 'Device readings unavailable' }}
+            </span>
             <div ref="notifArea" class="top-actions">
               <button aria-label="Refresh data" @click="refreshData"><RefreshCw :class="{spin: loading}" :size="17" /></button>
               <button aria-label="Notifications" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
@@ -3070,7 +3221,7 @@ onBeforeUnmount(() => {
                     <div v-for="device in devices.slice(0,5)" :key="device.name" @click="editDevice(device)">
                       <span class="device-icon"><Router :size="16" /></span>
                       <div><strong>{{ device.name }}</strong><small>{{ device.ip }} · {{ device.category }}</small></div>
-                      <span :class="['status-pill', {offline: device.ping_status === 'Down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</span>
+                      <span :class="['status-pill', {offline: deviceAggregateState(device) === 'down', unreachable: device.ping_status === 'Unreachable'}]"><i></i>{{ formatStatus(device) }}</span>
                     </div>
                   </div>
                 </article>
@@ -3181,8 +3332,8 @@ onBeforeUnmount(() => {
                         </div>
                         <div
                           v-for="entry in grp.devices"
-                          :key="entry.device.ip"
-                          :class="['prtg-device-node', {selected: selectedDevice?.ip === entry.device.ip}]"
+                          :key="entry.device.id"
+                          :class="['prtg-device-node', {selected: selectedDevice?.id === entry.device.id}]"
                         >
                           <div class="prtg-device-head" @click="selectTreeDevice(entry.device)">
                             <button
@@ -3190,9 +3341,9 @@ onBeforeUnmount(() => {
                               class="icon-button"
                               style="width:22px;height:22px"
                               :aria-label="`Toggle ${entry.device.name} sensors`"
-                              @click.stop="toggleDeviceExpand(entry.device.ip)"
+                              @click.stop="toggleDeviceExpand(entry.device.id)"
                             >
-                              <ChevronDown v-if="isDeviceExpanded(entry.device.ip)" :size="12" />
+                              <ChevronDown v-if="isDeviceExpanded(entry.device.id)" :size="12" />
                               <ChevronRight v-else :size="12" />
                             </button>
                             <Server :size="14" style="color:var(--muted)" />
@@ -3208,12 +3359,13 @@ onBeforeUnmount(() => {
                             </div>
                           </div>
 
-                          <div v-if="isDeviceExpanded(entry.device.ip)" class="prtg-sensor-tiles">
+                          <div v-if="isDeviceExpanded(entry.device.id)" class="prtg-sensor-tiles">
+                            <small v-if="!entry.sensors.length">No sensors attached</small>
                             <button
                               v-for="s in entry.sensors"
                               :key="s.uid"
                               type="button"
-                              :class="['prtg-sensor-tile', s.state, {selected: selectedDevice?.ip === entry.device.ip && selectedSensorKey === s.uid}]"
+                              :class="['prtg-sensor-tile', s.state, {selected: selectedDevice?.id === entry.device.id && selectedSensorKey === s.uid}]"
                               @click="selectTreeDevice(entry.device, s.uid)"
                             >
                               <b>{{ s.name }}</b>
@@ -3244,51 +3396,39 @@ onBeforeUnmount(() => {
                         <Activity v-if="selectedSensorObj" :size="19" style="color:var(--lime)" />
                         <Server v-else :size="19" style="color:var(--lime)" />
                         <h2>{{ selectedSensorObj ? selectedSensorObj.name : selectedDevice.name }}</h2>
-                        <span :class="['status-pill', {offline: deviceAggregateState(selectedDevice) === 'down'}]">
-                          <i></i>{{ selectedDevice.paused ? 'Paused' : formatStatus(selectedDevice) }}
+                        <span :class="['status-pill', {offline: selectedSensorObj ? selectedSensorObj.state === 'down' : deviceAggregateState(selectedDevice) === 'down'}]">
+                          <i></i>{{ selectedSensorObj?.label || formatStatus(selectedDevice) }}
                         </span>
                       </div>
                     </div>
                     <div class="prtg-detail-actions">
-                      <button v-if="selectedSensorObj" class="outline-button compact" style="min-height:32px;padding:0 10px" @click="selectedSensorKey = null">
-                        All Sensors
-                      </button>
-                      <button
-                        v-if="currentUser?.permissions?.manage_devices"
-                        class="outline-button compact"
-                        style="min-height:32px;padding:0 10px"
-                        :disabled="deviceScanLoading"
-                        @click="scanDeviceNow(selectedDevice)"
-                      >
-                        <RefreshCw :class="{spin: deviceScanLoading}" :size="13" /> Scan Now
-                      </button>
-                      <button
-                        v-if="currentUser?.permissions?.manage_devices"
-                        class="outline-button compact"
-                        style="min-height:32px;padding:0 10px"
-                        @click="togglePauseDevice(selectedDevice)"
-                      >
-                        <Play v-if="selectedDevice.paused" :size="13" />
-                        <Pause v-else :size="13" />
-                        {{ selectedDevice.paused ? 'Resume' : 'Pause' }}
-                      </button>
-                      <button
-                        v-if="currentUser?.permissions?.manage_devices"
-                        class="outline-button compact"
-                        style="min-height:32px;padding:0 10px"
-                        @click="editDevice(selectedDevice)"
-                      >
-                        <Pencil :size="13" /> Edit Sensors
-                      </button>
-                      <button
-                        v-if="currentUser?.permissions?.manage_devices"
-                        class="icon-button danger-button"
-                        style="width:32px;height:32px"
-                        :aria-label="`Delete ${selectedDevice.name}`"
-                        @click="deleteDevice(selectedDevice)"
-                      >
-                        <Trash2 :size="14" />
-                      </button>
+                      <template v-if="selectedSensorObj">
+                        <button type="button" class="outline-button compact" @click="selectedSensorKey = null">Back to Device</button>
+                        <template v-if="currentUser?.permissions?.manage_devices">
+                          <button type="button" class="outline-button compact" :disabled="sensorSaving" @click="editSelectedSensor">
+                            <Pencil :size="13" /> Edit Sensor
+                          </button>
+                          <button type="button" class="outline-button compact danger-button" :disabled="sensorSaving" @click="changeSelectedSensor(true)">
+                            <Trash2 :size="14" /> Remove Sensor
+                          </button>
+                        </template>
+                      </template>
+                      <template v-else-if="currentUser?.permissions?.manage_devices">
+                        <button class="outline-button compact" :disabled="deviceScanLoading" @click="scanDeviceNow(selectedDevice)">
+                          <RefreshCw :class="{spin: deviceScanLoading}" :size="13" /> Scan Device
+                        </button>
+                        <button class="outline-button compact" @click="togglePauseDevice(selectedDevice)">
+                          <Play v-if="selectedDevice.paused" :size="13" />
+                          <Pause v-else :size="13" />
+                          {{ selectedDevice.paused ? 'Resume Device' : 'Pause Device' }}
+                        </button>
+                        <button class="outline-button compact" @click="editDevice(selectedDevice)">
+                          <Pencil :size="13" /> Edit Device
+                        </button>
+                        <button class="outline-button compact danger-button" @click="deleteDevice(selectedDevice)">
+                          <Trash2 :size="14" /> Delete Device
+                        </button>
+                      </template>
                     </div>
                   </header>
 
@@ -3305,10 +3445,42 @@ onBeforeUnmount(() => {
                       </template>
                     </span>
                     <span>
-                      {{ deviceProbeResults[selectedDevice.ip]?.scannedAt ? `Scanned ${deviceProbeResults[selectedDevice.ip].scannedAt}` : 'Engine polling: 30s interval' }}
+                      {{ deviceProbeResults[selectedDevice.id]?.scannedAt ? `Scanned ${deviceProbeResults[selectedDevice.id].scannedAt}` : 'Scheduled monitoring' }}
                     </span>
                   </div>
 
+                  <div v-if="selectedSensorObj" class="prtg-tab-body">
+                    <form v-if="sensorEditOpen && currentUser?.permissions?.manage_devices" @submit.prevent="changeSelectedSensor()">
+                      <div class="prtg-settings-form">
+                        <label>Display Name <input v-model="sensorEditForm.label" :placeholder="selectedSensorObj.defaultName" /></label>
+                        <label>{{ selectedSensorTargetLabel }} <input v-model="sensorEditForm.target"  :placeholder="selectedSensorDefaultTarget" /></label>
+                        <label v-if="selectedSensorFieldKeys.includes('port')">Target Port
+                          <input v-model="sensorEditForm.port" type="number" min="1" max="65535" placeholder="Use device or sensor default" />
+                        </label>
+                        <label v-if="selectedSensorFieldKeys.includes('param')">
+                          {{ selectedSensorObj.fields.find(field => field.key === 'param')?.label }}
+                          <input v-model="sensorEditForm.param" :placeholder="selectedSensorObj.fields.find(field => field.key === 'param')?.placeholder" />
+                        </label>
+                        <template v-if="selectedSensorFieldKeys.includes('community')">
+                          <label>SNMP Community
+                            <input v-model="sensorEditForm.community" type="password" placeholder="Enter a replacement" autocomplete="new-password" :disabled="sensorEditForm.inheritCommunity" />
+                          </label>
+                          <label><span><input v-model="sensorEditForm.inheritCommunity" type="checkbox" /> Use device community</span></label>
+                        </template>
+                        <label><span><input v-model="sensorEditForm.paused" type="checkbox" /> Pause this sensor</span></label>
+                      </div>
+                      <div class="prtg-detail-actions" style="margin-top: 16px">
+                        <button class="signal-button compact" :disabled="sensorSaving">Save Sensor</button>
+                        <button type="button" class="outline-button compact" :disabled="sensorSaving" @click="sensorEditOpen = false; sensorEditForm.community = ''">Cancel</button>
+                      </div>
+                    </form>
+                    <div v-else class="prtg-meta-strip">
+                      <div><small>SENSOR TYPE</small><strong>{{ selectedSensorObj.defaultName }}</strong></div>
+                      <div><small>TARGET</small><strong>{{ selectedDevice.sensor_settings?.[selectedSensorObj.uid]?.target || selectedSensorDefaultTarget }}</strong></div>
+                      <div><small>READING</small><strong>{{ selectedSensorObj.reading }}</strong></div>
+                    </div>
+                  </div>
+                  <template v-else>
                   <!-- 7 Requested Tabs -->
                   <nav class="prtg-tabs" aria-label="Device inspector tabs">
                     <button
@@ -3548,6 +3720,7 @@ onBeforeUnmount(() => {
                       </div>
                     </template>
                   </div>
+                  </template>
                 </section>
 
                 <section v-else class="prtg-detail-pane">
@@ -3940,7 +4113,7 @@ onBeforeUnmount(() => {
                         :class="[
                           'topo-rich-card',
                           {
-                            down: node.ping_status === 'Down' || node.ping_status === false,
+                            down: deviceAggregateState(node) === 'down' || node.ping_status === false,
                             selected: selectedTopoNode?.ip === node.ip,
                             dimmed: !node.highlighted
                           }
@@ -3952,7 +4125,7 @@ onBeforeUnmount(() => {
                             <strong>{{ node.name }}</strong>
                             <small>{{ node.ip }}</small>
                           </div>
-                          <span :class="['topo-dot', { down: node.ping_status === 'Down', unreachable: node.ping_status === 'Unreachable' }]"></span>
+                          <span :class="['topo-dot', { down: deviceAggregateState(node) === 'down', unreachable: node.ping_status === 'Unreachable' }]"></span>
                         </div>
                         <div class="topo-rich-meta">
                           <span>{{ node.category }}</span>
@@ -4058,7 +4231,7 @@ onBeforeUnmount(() => {
                       v-model="selectedReportDevice"
                       compact
                       min-width="175px"
-                      :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.name }))]"
+                      :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.id }))]"
                       @change="loadReportData"
                     />
                   </div>
@@ -4238,9 +4411,12 @@ onBeforeUnmount(() => {
                 <article class="panel settings-card full-width">
                   <div class="settings-title"><span><Webhook :size="19" /></span><div><h2>Alert Webhooks</h2><p>Send JSON payloads to external services (Slack, Teams, PagerDuty).</p></div></div>
                   <div class="field-grid">
-                    <label style="grid-column: span 2">Webhook URL<input v-model="webhookUrl" placeholder="https://example.com/api/webhook" /></label>
+                    <label style="grid-column: span 2">Webhook URL<input v-model="webhookUrl" type="password" autocomplete="new-password" :placeholder="webhookConfigured ? 'Enter a replacement URL' : 'https://example.com/api/webhook'" /></label>
                   </div>
-                  <div style="margin-top: 20px"><button class="signal-button compact" @click="saveWebhookConfig">Save webhook</button></div>
+                  <div style="margin-top: 20px">
+                    <button class="signal-button compact" :disabled="!webhookUrl.trim()" @click="saveWebhookConfig()">Save webhook</button>
+                    <button v-if="webhookConfigured" class="outline-button compact" @click="saveWebhookConfig(true)">Clear webhook</button>
+                  </div>
                 </article>
                 <article class="panel settings-card full-width">
                   <div class="settings-title"><span><Server :size="19" /></span><div><h2>Distributed &amp; Edge Probes</h2><p>Monitor remote collector heartbeats across branch offices, VPCs, or DMZ segments.</p></div></div>
@@ -4329,9 +4505,36 @@ onBeforeUnmount(() => {
                 <button :class="{active: settingsSection === 'all'}" @click="settingsSection = 'all'">All Settings</button>
                 <button :class="{active: settingsSection === 'smtp'}" @click="settingsSection = 'smtp'">SMTP &amp; Email Alerts</button>
                 <button :class="{active: settingsSection === 'appearance'}" @click="settingsSection = 'appearance'">Appearance &amp; Polling</button>
+                <button v-if="currentUser?.permissions?.manage_settings" :class="{active: settingsSection === 'status-pages'}" @click="settingsSection = 'status-pages'">Status Pages</button>
                 <button :class="{active: settingsSection === 'security'}" @click="settingsSection = 'security'">Security</button>
               </div>
               <section class="settings-grid">
+                <article v-if="settingsSection === 'status-pages' && currentUser?.permissions?.manage_settings" class="panel settings-card full-width">
+                  <div class="settings-title"><div><h2>Status Pages</h2><p>Publish the names and current status of selected devices.</p></div></div>
+                  <p v-if="statusPagesError" role="alert">{{ statusPagesError }}</p>
+                  <ul v-if="statusPages.length">
+                    <li v-for="page in statusPages" :key="page.id">
+                      <button class="outline-button compact" @click="editStatusPage(page)">{{ page.title }}</button>
+                      <a :href="`/status/${encodeURIComponent(page.slug)}`" target="_blank" rel="noopener">{{ page.is_public ? 'Open public page' : 'Preview draft' }}</a>
+                    </li>
+                  </ul>
+                  <button v-if="statusPageForm.id" class="outline-button compact" @click="editStatusPage()">New status page</button>
+                  <form @submit.prevent="saveStatusPage">
+                    <div class="field-grid">
+                      <label>Title<input v-model="statusPageForm.title" required /></label>
+                      <label>URL slug<input v-model="statusPageForm.slug" pattern="[A-Za-z0-9_\-]+" required /></label>
+                      <label>Description<input v-model="statusPageForm.description" /></label>
+                    </div>
+                    <fieldset>
+                      <legend>Devices to display</legend>
+                      <label v-for="device in devices" :key="device.id">
+                        <input type="checkbox" v-model="statusPageForm.device_ids" :value="device.id" /> {{ device.name }}
+                      </label>
+                    </fieldset>
+                    <label><input type="checkbox" v-model="statusPageForm.is_public" /> Publish to anyone with the link</label>
+                    <div><button class="signal-button compact" :disabled="statusPageBusy">Save status page</button></div>
+                  </form>
+                </article>
                 <!-- Email Alerts (SMTP) -->
                 <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel settings-card">
                   <div class="settings-title"><span><CloudCog :size="19" /></span><div><h2>SMTP Gateway</h2><p>Mail server credentials used to send RustPing HTML down-host alerts.</p></div></div>
@@ -4490,7 +4693,7 @@ onBeforeUnmount(() => {
           </main>
           <footer class="app-footer">
             <div class="app-footer-left">
-              <svg class="brand-mark" style="width:18px;height:18px" viewBox="0 0 32 32" aria-hidden="true"><polygon class="brand-mark-bg" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9" /><circle class="brand-mark-wave" cx="16" cy="16" r="2.3" /><path class="brand-mark-wave-stroke" d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke-width="2" stroke-linecap="round" /></svg>
+              <img class="brand-mark" style="width:18px;height:18px" :src="brandIcon" alt="" />
               <span>© 2026 RustPing. All rights reserved.</span>
             </div>
             <div class="app-footer-right">

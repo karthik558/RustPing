@@ -1,7 +1,8 @@
 // src/models.rs
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::HashMap;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SensorType {
     Ping,
     Http,
@@ -24,6 +25,39 @@ pub enum SensorType {
     WebSocket,
 }
 
+// The attachment key includes its kind so a catalog sensor cannot overwrite a core sensor.
+impl SensorType {
+    pub fn attachment_key(self) -> String {
+        format!("core:{self:?}")
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SensorSettings {
+    pub label: Option<String>,
+    pub target: Option<String>,
+    pub port: Option<u16>,
+    pub param: Option<String>,
+    pub community: Option<String>,
+    pub paused: bool,
+}
+
+fn serialize_sensor_settings<S: Serializer>(
+    settings: &HashMap<String, SensorSettings>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let settings = settings
+        .iter()
+        .map(|(key, value)| {
+            let mut public = value.clone();
+            public.community = None;
+            (key, public)
+        })
+        .collect::<HashMap<_, _>>();
+    settings.serialize(serializer)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Device {
     pub id: Option<String>,
@@ -33,6 +67,10 @@ pub struct Device {
     pub sensors: Vec<SensorType>,
     #[serde(default)]
     pub prtg_sensors: Vec<String>,
+    #[serde(default, serialize_with = "serialize_sensor_settings")]
+    pub sensor_settings: HashMap<String, SensorSettings>,
+    #[serde(default)]
+    pub sensor_readings: HashMap<String, String>,
     #[serde(default)]
     pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,6 +83,8 @@ pub struct Device {
     pub parent_device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ping_status: Option<String>,
+    pub port_status: Option<String>,
+    pub health_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +115,51 @@ pub struct Device {
     pub disk_space: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ws_status: Option<String>,
+}
+
+impl Device {
+    pub fn has_sensor(&self, key: &str) -> bool {
+        self.sensors
+            .iter()
+            .any(|sensor| sensor.attachment_key() == key)
+            || key
+                .strip_prefix("prtg:")
+                .is_some_and(|key| self.prtg_sensors.iter().any(|sensor| sensor == key))
+    }
+
+    pub fn sensor_enabled(&self, sensor: SensorType) -> bool {
+        self.sensors.contains(&sensor)
+            && !self
+                .sensor_settings
+                .get(&sensor.attachment_key())
+                .is_some_and(|settings| settings.paused)
+    }
+
+    pub fn sensor_target<'a>(&'a self, sensor: SensorType, default: &'a str) -> &'a str {
+        self.sensor_settings
+            .get(&sensor.attachment_key())
+            .and_then(|settings| settings.target.as_deref())
+            .unwrap_or(default)
+    }
+
+    pub fn sensor_port(&self, sensor: SensorType) -> Option<u16> {
+        self.sensor_settings
+            .get(&sensor.attachment_key())
+            .and_then(|settings| settings.port)
+            .or(self.port)
+    }
+
+    pub fn same_monitor_config(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.ip == other.ip
+            && self.sensors == other.sensors
+            && self.sensor_settings == other.sensor_settings
+            && self.http_path == other.http_path
+            && self.port == other.port
+            && self.snmp_community == other.snmp_community
+            && self.parent_device == other.parent_device
+            && self.paused == other.paused
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -242,6 +327,7 @@ pub struct StatusPage {
     pub title: String,
     pub description: String,
     pub is_public: bool,
+    pub device_ids: Vec<String>,
     pub custom_domain: Option<String>,
     pub created_at: String,
 }

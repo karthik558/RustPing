@@ -1,6 +1,5 @@
 use log::{debug, error, info};
 use std::time::Instant;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{lookup_host, TcpStream, UdpSocket};
 use tokio::process::Command;
 use tokio::time::{sleep, timeout, Duration};
@@ -533,7 +532,11 @@ pub async fn monitor_http_latency(url: &str) -> String {
     match client.get(&target_url).send().await {
         Ok(resp) => {
             let ms = start.elapsed().as_millis();
-            format!("{} ms TTFB (HTTP {})", ms, resp.status().as_u16())
+            if resp.status().is_server_error() || resp.status().is_client_error() {
+                format!("FAIL (HTTP {}, {} ms TTFB)", resp.status().as_u16(), ms)
+            } else {
+                format!("{} ms TTFB (HTTP {})", ms, resp.status().as_u16())
+            }
         }
         Err(e) => {
             error!("HTTP latency failed for {}: {}", target_url, e);
@@ -699,111 +702,237 @@ async fn local_disk() -> String {
 }
 
 // 17. WebSocket — real HTTP 101 Upgrade handshake
-pub async fn monitor_websocket(url: &str) -> String {
-    let (host, port, path) = parse_ws_url(url);
-    debug!("Checking WebSocket at {}:{}{}", host, port, path);
-    let addr = format!("{}:{}", host, port);
-    match timeout(Duration::from_secs(5), TcpStream::connect(&addr)).await {
-        Ok(Ok(mut stream)) => {
-            let key = ws_key();
-            let req = format!(
-                "GET {} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",
-                path, host, key
-            );
-            if stream.write_all(req.as_bytes()).await.is_err() {
-                return "FAIL (write error)".to_string();
-            }
-            let mut buf = [0u8; 512];
-            match timeout(Duration::from_secs(3), stream.read(&mut buf)).await {
-                Ok(Ok(n)) if n > 0 => {
-                    let resp = String::from_utf8_lossy(&buf[..n]);
-                    if resp.contains("101") && resp.to_lowercase().contains("switching protocols") {
-                        info!("WebSocket OPEN at {}", addr);
-                        "OPEN (101 Switching Protocols)".to_string()
-                    } else if resp.starts_with("HTTP/") {
-                        let code = resp
-                            .lines()
-                            .next()
-                            .and_then(|l| l.split_whitespace().nth(1))
-                            .unwrap_or("?");
-                        format!("HTTP {} (not a WS endpoint)", code)
-                    } else {
-                        "FAIL (non-HTTP response)".to_string()
-                    }
-                }
-                Ok(Ok(_)) => "FAIL (empty response)".to_string(),
-                Ok(Err(e)) => format!("FAIL ({})", e),
-                Err(_) => "TIMEOUT".to_string(),
+pub async fn monitor_websocket(input: &str) -> String {
+    check_websocket(input, |url| http_client_for(url.as_str())).await
+}
+
+async fn check_websocket(
+    input: &str,
+    client: impl FnOnce(&reqwest::Url) -> reqwest::ClientBuilder,
+) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use reqwest::header::{CONNECTION, UPGRADE};
+
+    let input = input.trim();
+    let target = if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("ws://{input}")
+    };
+    let Ok(mut url) = reqwest::Url::parse(&target) else {
+        return "FAIL (invalid WebSocket URL)".into();
+    };
+    let scheme = match url.scheme() {
+        "ws" | "http" => "http",
+        "wss" | "https" => "https",
+        _ => return "FAIL (invalid WebSocket scheme)".into(),
+    };
+    if url.set_scheme(scheme).is_err() || url.host().is_none() {
+        return "FAIL (invalid WebSocket URL)".into();
+    }
+    let Ok(client) = client(&url)
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build()
+    else {
+        return "FAIL (client error)".into();
+    };
+    let key = STANDARD.encode(rand::random::<[u8; 16]>());
+    let response = client
+        .get(url)
+        .header(CONNECTION, "Upgrade")
+        .header(UPGRADE, "websocket")
+        .header("Sec-WebSocket-Key", &key)
+        .header("Sec-WebSocket-Version", "13")
+        .send()
+        .await;
+    match response {
+        Ok(response) if response.status() == reqwest::StatusCode::SWITCHING_PROTOCOLS => {
+            let headers = response.headers();
+            let has_token = |name, token: &str| {
+                headers
+                    .get_all(name)
+                    .iter()
+                    .filter_map(|value| value.to_str().ok())
+                    .flat_map(|value| value.split(','))
+                    .any(|value| value.trim().eq_ignore_ascii_case(token))
+            };
+            let expected = websocket_accept(&key);
+            if has_token(CONNECTION, "upgrade")
+                && has_token(UPGRADE, "websocket")
+                && headers
+                    .get("Sec-WebSocket-Accept")
+                    .is_some_and(|value| value == expected.as_str())
+            {
+                "OPEN (101 Switching Protocols)".into()
+            } else {
+                "FAIL (invalid WebSocket handshake)".into()
             }
         }
-        Ok(Err(e)) => format!("FAIL ({})", e),
-        Err(_) => {
-            error!("WebSocket timeout for {}", addr);
-            "TIMEOUT".to_string()
-        }
+        Ok(response) => format!(
+            "FAIL (HTTP {} during WebSocket upgrade)",
+            response.status().as_u16()
+        ),
+        Err(error) if error.is_timeout() => "TIMEOUT".into(),
+        Err(error) => format!("FAIL ({})", error.without_url()),
     }
 }
 
-fn parse_ws_url(url: &str) -> (String, u16, String) {
-    let (scheme, rest) = if let Some(r) = url.strip_prefix("wss://") {
-        ("wss", r)
-    } else if let Some(r) = url.strip_prefix("ws://") {
-        ("ws", r)
-    } else if let Some(r) = url.strip_prefix("https://") {
-        ("wss", r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        ("ws", r)
-    } else {
-        ("ws", url)
-    };
-    let dflt = if scheme == "wss" { 443u16 } else { 80u16 };
-    let (hp, path) = if let Some(i) = rest.find('/') {
-        (&rest[..i], rest[i..].to_string())
-    } else {
-        (rest, "/".to_string())
-    };
-    let (host, port) = if let Some(i) = hp.rfind(':') {
-        let p = hp[i + 1..].parse().unwrap_or(dflt);
-        (hp[..i].to_string(), p)
-    } else {
-        (hp.to_string(), dflt)
-    };
-    (host, port, path)
-}
-
-fn ws_key() -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    std::time::SystemTime::now().hash(&mut h);
-    let n = h.finish().to_le_bytes();
-    let bytes: Vec<u8> = n.iter().chain(n.iter()).cloned().collect();
-    b64(&bytes)
-}
-
-fn b64(data: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    let mut i = 0;
-    while i < data.len() {
-        let b0 = data[i] as u32;
-        let b1 = data.get(i + 1).copied().unwrap_or(0) as u32;
-        let b2 = data.get(i + 2).copied().unwrap_or(0) as u32;
-        out.push(T[((b0 >> 2) & 0x3f) as usize] as char);
-        out.push(T[(((b0 & 3) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(if i + 1 < data.len() {
-            T[(((b1 & 0xf) << 2) | (b2 >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if i + 2 < data.len() {
-            T[(b2 & 0x3f) as usize] as char
-        } else {
-            '='
-        });
-        i += 3;
+// RFC 6455 requires SHA-1 for its public challenge, independent of transport TLS.
+fn websocket_accept(key: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let mut message = format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").into_bytes();
+    let bits = (message.len() as u64) * 8;
+    message.push(0x80);
+    message.resize((message.len() + 8).div_ceil(64) * 64 - 8, 0);
+    message.extend_from_slice(&bits.to_be_bytes());
+    let mut state = [
+        0x67452301u32,
+        0xefcdab89,
+        0x98badcfe,
+        0x10325476,
+        0xc3d2e1f0,
+    ];
+    for block in message.chunks_exact(64) {
+        let mut words = [0u32; 80];
+        for (word, bytes) in words.iter_mut().zip(block.chunks_exact(4)) {
+            *word = u32::from_be_bytes(bytes.try_into().unwrap());
+        }
+        for i in 16..80 {
+            words[i] = (words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = state;
+        for (i, word) in words.into_iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5a827999),
+                20..=39 => (b ^ c ^ d, 0x6ed9eba1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1bbcdc),
+                _ => (b ^ c ^ d, 0xca62c1d6),
+            };
+            let next = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(word);
+            [a, b, c, d, e] = [next, a, b.rotate_left(30), c, d];
+        }
+        for (sum, word) in state.iter_mut().zip([a, b, c, d, e]) {
+            *sum = sum.wrapping_add(word);
+        }
     }
-    out
+    STANDARD.encode(
+        state
+            .into_iter()
+            .flat_map(u32::to_be_bytes)
+            .collect::<Vec<_>>(),
+    )
+}
+
+#[tokio::test]
+async fn websocket_upgrades_with_and_without_tls() {
+    use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    async fn respond(stream: impl AsyncRead + AsyncWrite + Unpin) {
+        let mut stream = BufReader::new(stream);
+        let mut request = String::new();
+        loop {
+            let mut line = String::new();
+            assert!(stream.read_line(&mut line).await.unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            request.push_str(&line);
+        }
+        assert!(request.starts_with("GET /health?detail=1 HTTP/1.1\r\n"));
+        let key = request
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("sec-websocket-key")
+                    .then_some(value.trim())
+            })
+            .unwrap();
+        let response = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+            websocket_accept(key)
+        );
+        stream
+            .get_mut()
+            .write_all(response.as_bytes())
+            .await
+            .unwrap();
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { respond(listener.accept().await.unwrap().0).await });
+    assert!(
+        monitor_websocket(&format!("ws://{address}/health?detail=1"))
+            .await
+            .starts_with("OPEN")
+    );
+    server.await.unwrap();
+
+    let directory = std::env::temp_dir().join(format!("rustping-wss-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let output = Command::new("openssl")
+        .current_dir(&directory)
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost",
+            "-keyout",
+            "key.pem",
+            "-out",
+            "cert.pem",
+        ])
+        .output()
+        .await
+        .unwrap();
+    let cert = std::fs::read(directory.join("cert.pem"));
+    let key = std::fs::read(directory.join("key.pem"));
+    std::fs::remove_dir_all(directory).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cert = cert.unwrap();
+    let identity = native_tls::Identity::from_pkcs8(&cert, &key.unwrap()).unwrap();
+    let acceptor =
+        tokio_native_tls::TlsAcceptor::from(native_tls::TlsAcceptor::new(identity).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let stream = listener.accept().await.unwrap().0;
+        respond(acceptor.accept(stream).await.unwrap()).await;
+    });
+    let root = reqwest::Certificate::from_pem(&cert).unwrap();
+    let result = check_websocket(&format!("wss://localhost:{port}/health?detail=1"), |url| {
+        http_client_for(url.as_str()).add_root_certificate(root)
+    })
+    .await;
+    assert!(result.starts_with("OPEN"), "{result}");
+    server.await.unwrap();
+}
+
+#[test]
+fn websocket_challenge_matches_rfc_example() {
+    assert_eq!(
+        websocket_accept("dGhlIHNhbXBsZSBub25jZQ=="),
+        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    );
 }
 
 #[cfg(test)]

@@ -27,3 +27,5 @@ jobs:
       run: cargo build --locked --release
     - name: Run tests
       run: cargo test --locked
+    - name: Verify database recovery
+      run: python3 tests/database-recovery.py

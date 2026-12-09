@@ -267,15 +267,6 @@ a { color: inherit; text-decoration: none; }
 .app-sidebar.collapsed .operator{justify-content:center;padding:12px 0 0}
 .brand-lockup{display:inline-flex;align-items:center;gap:10px;border:0;background:transparent;padding:0;cursor:pointer}
 .brand-mark{width:28px;height:28px;display:block;flex:0 0 auto}
-.brand-mark-bg{fill:#15803d}
-.brand-mark-wave{fill:#ffffff}
-.brand-mark-wave-stroke{stroke:#ffffff}
-.theme-light .brand-mark-bg{fill:#15803d}
-.theme-light .brand-mark-wave{fill:#ffffff}
-.theme-light .brand-mark-wave-stroke{stroke:#ffffff}
-.auth-brand .brand-mark-bg{fill:#15803d!important}
-.auth-brand .brand-mark-wave{fill:#ffffff!important}
-.auth-brand .brand-mark-wave-stroke{stroke:#ffffff!important}
 .brand-wordmark{font:700 13px "DM Mono",monospace;letter-spacing:.14em;line-height:1;display:inline-flex;align-items:center;gap:2px}
 .brand-wordmark b{color:#f3f5f0;font-weight:700}
 .brand-wordmark em{color:#16a34a;font-style:normal;font-weight:600}

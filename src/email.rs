@@ -546,8 +546,10 @@ impl EmailService {
             device_name
         );
 
-        let subject = if config.email_subject.trim().is_empty() {
-            format!("[RustPing Alert] Host Down: {}", device_name)
+        let subject = if log_data.recovered {
+            format!("[RustPing Alert] Host Recovered: {device_name}")
+        } else if config.email_subject.trim().is_empty() {
+            format!("[RustPing Alert] Host Down: {device_name}")
         } else {
             config
                 .email_subject
@@ -556,10 +558,7 @@ impl EmailService {
                 .replace("{time}", &log_data.time)
         };
 
-        let is_recovery = log_data.ping_status.eq_ignore_ascii_case("Up")
-            && (log_data.http_status.eq_ignore_ascii_case("Up") || log_data.http_status == "N/A");
-
-        let (badge_text, badge_bg, badge_fg, headline, subtext) = if is_recovery {
+        let (badge_text, badge_bg, badge_fg, headline, subtext) = if log_data.recovered {
             (
                 "HOST RECOVERED",
                 "#ecfdf5",
@@ -694,6 +693,7 @@ impl EmailService {
 
 #[derive(Debug)]
 pub struct LogData {
+    pub recovered: bool,
     pub device_ip: String,
     pub category: String,
     pub date: String,

@@ -112,7 +112,7 @@ impl Database {
                 slug TEXT NOT NULL UNIQUE,
                 title TEXT NOT NULL,
                 description TEXT NOT NULL,
-                is_public INTEGER NOT NULL DEFAULT 1,
+                is_public INTEGER NOT NULL DEFAULT 0,
                 custom_domain TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (workspace_id) REFERENCES workspaces(id)
@@ -229,6 +229,35 @@ impl Database {
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN ws_status TEXT", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN prtg_sensors TEXT DEFAULT '[]'", []);
         let _ = conn.execute("ALTER TABLE devices ADD COLUMN paused INTEGER NOT NULL DEFAULT 0", []);
+
+        let migration = conn.unchecked_transaction()?;
+        for (table, column, definition) in [
+            ("devices", "health_status", "TEXT"),
+            ("devices", "port_status", "TEXT"),
+            ("devices", "sensor_settings", "TEXT NOT NULL DEFAULT '{}'"),
+            ("devices", "sensor_readings", "TEXT NOT NULL DEFAULT '{}'"),
+            ("sensor_logs", "device_id", "TEXT"),
+            ("sensor_logs", "health_status", "TEXT"),
+            ("status_pages", "device_ids", "TEXT NOT NULL DEFAULT '[]'"),
+        ] {
+            let exists: bool = migration.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1)"),
+                [column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                migration.execute(
+                    &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+                if table == "status_pages" {
+                    // Before this migration every status page required authentication.
+                    migration.execute("UPDATE status_pages SET is_public=0", [])?;
+                }
+            }
+        }
+        migration.execute("CREATE INDEX IF NOT EXISTS sensor_logs_legacy_identity ON sensor_logs(device_name, device_ip) WHERE device_id IS NULL", [])?;
+        migration.commit()?;
 
         info!("Database schema initialized successfully.");
         Ok(())
@@ -377,7 +406,7 @@ impl Database {
 
     pub fn get_devices(&self) -> Result<Vec<Device>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]'), COALESCE(paused, 0) FROM devices")?;
+        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]'), COALESCE(paused, 0), port_status, health_status, sensor_settings, sensor_readings FROM devices")?;
 
         let device_rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
@@ -420,12 +449,18 @@ impl Database {
                 category,
                 sensors,
                 prtg_sensors,
+                sensor_settings: serde_json::from_str(&row.get::<_, String>(29)?)
+                    .unwrap_or_default(),
+                sensor_readings: serde_json::from_str(&row.get::<_, String>(30)?)
+                    .unwrap_or_default(),
                 paused: paused_int != 0,
                 http_path,
                 port,
                 snmp_community,
                 parent_device,
                 ping_status,
+                port_status: row.get(27)?,
+                health_status: row.get(28)?,
                 http_status,
                 bandwidth_usage,
                 ssl_status,
@@ -452,7 +487,8 @@ impl Database {
     }
 
     pub fn save_device(&self, device: &Device) -> Result<String> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let conn = conn.transaction()?;
         let id = device
             .id
             .clone()
@@ -465,8 +501,12 @@ impl Database {
 
         let paused_int: i64 = if device.paused { 1 } else { 0 };
         conn.execute(
-            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors, paused)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            "UPDATE sensor_logs SET device_id=?1 WHERE device_id IS NULL AND (device_name, device_ip) = (SELECT name, ip FROM devices WHERE id=?1)",
+            [&id],
+        )?;
+        conn.execute(
+            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors, paused, sensor_settings)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,
                 ip=excluded.ip,
@@ -477,10 +517,14 @@ impl Database {
                 snmp_community=excluded.snmp_community,
                 parent_device=excluded.parent_device,
                 prtg_sensors=excluded.prtg_sensors,
-                paused=excluded.paused",
-            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device, prtg_json, paused_int],
+                paused=excluded.paused, sensor_settings=excluded.sensor_settings, sensor_readings='{}', health_status=NULL, ping_status=NULL, port_status=NULL,
+                http_status=NULL, bandwidth_usage=NULL, ssl_status=NULL, dns_status=NULL, db_status=NULL,
+                ssh_status=NULL, smtp_status=NULL, ntp_status=NULL, ftp_status=NULL, jitter_status=NULL,
+                http_latency=NULL, packet_loss=NULL, cpu_load=NULL, disk_space=NULL, ws_status=NULL",
+            params![id, ws_id, device.name, device.ip, device.category, sensors_json, device.http_path, device.port, device.snmp_community, device.parent_device, prtg_json, paused_int, serde_json::to_string(&device.sensor_settings).expect("sensor settings are serializable")],
         )?;
 
+        conn.commit()?;
         Ok(id)
     }
 
@@ -503,11 +547,14 @@ impl Database {
         cpu: Option<&str>,
         disk: Option<&str>,
         ws: Option<&str>,
+        port: Option<&str>,
+        health: &str,
+        readings: &std::collections::HashMap<String, String>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE devices SET ping_status=?1, http_status=?2, bandwidth_usage=?3, ssl_status=?4, dns_status=?5, db_status=?6, ssh_status=?7, smtp_status=?8, ntp_status=?9, ftp_status=?10, jitter_status=?11, http_latency=?12, packet_loss=?13, cpu_load=?14, disk_space=?15, ws_status=?16 WHERE id=?17",
-            params![ping, http, bw, ssl, dns, db, ssh, smtp, ntp, ftp, jitter, http_lat, packet, cpu, disk, ws, id],
+            "UPDATE devices SET ping_status=?1, http_status=?2, bandwidth_usage=?3, ssl_status=?4, dns_status=?5, db_status=?6, ssh_status=?7, smtp_status=?8, ntp_status=?9, ftp_status=?10, jitter_status=?11, http_latency=?12, packet_loss=?13, cpu_load=?14, disk_space=?15, ws_status=?16, port_status=?17, health_status=?18, sensor_readings=?19 WHERE id=?20",
+            params![ping, http, bw, ssl, dns, db, ssh, smtp, ntp, ftp, jitter, http_lat, packet, cpu, disk, ws, port, health, serde_json::to_string(readings).expect("sensor readings are serializable"), id],
         )?;
         Ok(())
     }
@@ -713,23 +760,16 @@ impl Database {
         Ok(settings)
     }
 
-    pub fn save_site_settings(&self, settings: &SiteSettings) -> Result<()> {
+    pub fn save_site_settings<const N: usize>(
+        &self,
+        updates: [(&str, Option<String>); N],
+    ) -> Result<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        for (key, value) in [
-            ("graph_style", settings.graph_style.clone()),
-            ("density", settings.density.clone()),
-            ("refresh_rate", settings.refresh_rate.to_string()),
-            ("time_format", settings.time_format.clone()),
-            ("site_name", settings.site_name.clone()),
-            (
-                "alert_emails_enabled",
-                settings.alert_emails_enabled.to_string(),
-            ),
-            ("webhook_url", settings.webhook_url.clone().unwrap_or_default()),
-            ("escalation_minutes", settings.escalation_minutes.to_string()),
-        ] {
-            tx.execute("INSERT INTO site_settings (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,value])?;
+        for (key, value) in updates {
+            if let Some(value) = value {
+                tx.execute("INSERT INTO site_settings (key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,value])?;
+            }
         }
         tx.commit()
     }
@@ -742,7 +782,7 @@ impl Database {
 
     pub fn get_status_pages(&self) -> Result<Vec<StatusPage>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, workspace_id, slug, title, description, is_public, custom_domain, created_at FROM status_pages")?;
+        let mut stmt = conn.prepare("SELECT id, workspace_id, slug, title, description, is_public, custom_domain, created_at, device_ids FROM status_pages")?;
         let rows = stmt.query_map([], |row| {
             let is_pub_num: i32 = row.get(5)?;
             Ok(StatusPage {
@@ -752,6 +792,7 @@ impl Database {
                 title: row.get(3)?,
                 description: row.get(4)?,
                 is_public: is_pub_num == 1,
+                device_ids: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
                 custom_domain: row.get(6)?,
                 created_at: row.get(7)?,
             })
@@ -764,35 +805,51 @@ impl Database {
         Ok(pages)
     }
 
-    pub fn create_status_page(
+    pub fn save_status_page(
         &self,
-        title: &str,
-        slug: &str,
-        description: &str,
-        is_public: bool,
+        id: Option<&str>,
+        input: &crate::StatusPageInput,
     ) -> Result<StatusPage> {
         let conn = self.conn.lock().unwrap();
-        let ws_id: String =
-            conn.query_row("SELECT id FROM workspaces LIMIT 1", [], |r| r.get(0))?;
-        let id = Uuid::new_v4().to_string();
-        let now = Utc::now().to_rfc3339();
-        let pub_val = if is_public { 1 } else { 0 };
-
-        conn.execute(
-            "INSERT INTO status_pages (id, workspace_id, slug, title, description, is_public, custom_domain, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)",
-            params![id, ws_id, slug, title, description, pub_val, now],
-        )?;
-
-        Ok(StatusPage {
-            id,
-            workspace_id: ws_id,
-            slug: slug.to_string(),
-            title: title.to_string(),
-            description: description.to_string(),
-            is_public,
-            custom_domain: None,
-            created_at: now,
-        })
+        let device_ids =
+            serde_json::to_string(&input.device_ids).expect("string array is serializable");
+        let id = match id {
+            Some(id) => {
+                if conn.execute(
+                    "UPDATE status_pages SET slug=?2, title=?3, description=?4, is_public=?5, device_ids=?6 WHERE id=?1",
+                    params![id, input.slug, input.title, input.description, input.is_public, device_ids],
+                )? == 0 {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+                id.to_owned()
+            }
+            None => {
+                let id = Uuid::new_v4().to_string();
+                conn.execute(
+                    "INSERT INTO status_pages (id, workspace_id, slug, title, description, is_public, created_at, device_ids)
+                     VALUES (?1, (SELECT id FROM workspaces LIMIT 1), ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![id, input.slug, input.title, input.description, input.is_public, Utc::now().to_rfc3339(), device_ids],
+                )?;
+                id
+            }
+        };
+        conn.query_row(
+            "SELECT workspace_id, custom_domain, created_at FROM status_pages WHERE id=?1",
+            [&id],
+            |row| {
+                Ok(StatusPage {
+                    id: id.clone(),
+                    workspace_id: row.get(0)?,
+                    slug: input.slug.clone(),
+                    title: input.title.clone(),
+                    description: input.description.clone(),
+                    is_public: input.is_public,
+                    device_ids: input.device_ids.clone(),
+                    custom_domain: row.get(1)?,
+                    created_at: row.get(2)?,
+                })
+            },
+        )
     }
 
     pub fn get_maintenance_windows(&self) -> Result<Vec<MaintenanceWindow>> {
@@ -881,25 +938,27 @@ impl Database {
 
     pub fn add_sensor_log(
         &self,
+        device_id: Option<&str>,
         device_name: &str,
         device_ip: &str,
         ping: &str,
         http: &str,
         bw: &str,
         timestamp: &str,
+        health: Option<&str>,
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let id = Uuid::new_v4().to_string();
         conn.execute(
-            "INSERT INTO sensor_logs (id, device_name, device_ip, ping_status, http_status, bandwidth, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, device_name, device_ip, ping, http, bw, timestamp],
+            "INSERT INTO sensor_logs (id, device_name, device_ip, ping_status, http_status, bandwidth, timestamp, device_id, health_status) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, device_name, device_ip, ping, http, bw, timestamp, device_id, health],
         )?;
         Ok(())
     }
 
     pub fn get_sensor_logs(&self, limit: usize) -> Result<Vec<serde_json::Value>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp FROM sensor_logs ORDER BY rowid DESC LIMIT ?1")?;
+        let mut stmt = conn.prepare("SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp, health_status FROM sensor_logs ORDER BY rowid DESC LIMIT ?1")?;
         let rows = stmt.query_map(params![limit as i64], |row| {
             let name: String = row.get(0)?;
             let ip: String = row.get(1)?;
@@ -909,9 +968,15 @@ impl Database {
             let ts: String = row.get(5)?;
 
             let device = format!("{} ({})", name, ip);
-            let down = ["fail", "down", "unreachable"]
-                .iter()
-                .any(|v| ping.eq_ignore_ascii_case(v) || http.eq_ignore_ascii_case(v));
+            let health: Option<String> = row.get(6)?;
+            let down = health.as_deref().map_or_else(
+                || {
+                    ["fail", "down", "unreachable"]
+                        .iter()
+                        .any(|v| ping.eq_ignore_ascii_case(v) || http.eq_ignore_ascii_case(v))
+                },
+                |v| v == "Down",
+            );
             let ts_parts: Vec<&str> = ts.split(' ').collect();
             let date = ts_parts.get(0).unwrap_or(&"").to_string();
             let time = ts_parts.get(1).unwrap_or(&"").to_string();
@@ -924,6 +989,7 @@ impl Database {
                 "ping": ping,
                 "http": http,
                 "bandwidth": bw,
+                "health": health,
                 "down": down
             }))
         })?;
@@ -949,7 +1015,7 @@ impl Database {
     ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp
+            "SELECT device_name, device_ip, ping_status, http_status, bandwidth, timestamp, device_id, health_status
              FROM sensor_logs
              WHERE (?1 IS NULL OR substr(timestamp, 1, 10) >= ?1)
                AND (?2 IS NULL OR substr(timestamp, 1, 10) <= ?2)
@@ -964,17 +1030,24 @@ impl Database {
             let bw: String = row.get(4)?;
             let ts: String = row.get(5)?;
 
-            let down = ping.eq_ignore_ascii_case("fail")
-                || ping.eq_ignore_ascii_case("down")
-                || ping.eq_ignore_ascii_case("unreachable")
-                || http.eq_ignore_ascii_case("fail")
-                || http.eq_ignore_ascii_case("down");
+            let health: Option<String> = row.get(7)?;
+            let down = health.as_deref().map_or_else(
+                || {
+                    ping.eq_ignore_ascii_case("fail")
+                        || ping.eq_ignore_ascii_case("down")
+                        || ping.eq_ignore_ascii_case("unreachable")
+                        || http.eq_ignore_ascii_case("fail")
+                        || http.eq_ignore_ascii_case("down")
+                },
+                |v| v == "Down",
+            );
 
             let ts_parts: Vec<&str> = ts.split(' ').collect();
             let date = ts_parts.first().copied().unwrap_or("").to_string();
             let time = ts_parts.get(1).copied().unwrap_or("").to_string();
 
             Ok(serde_json::json!({
+                "device_id": row.get::<_, Option<String>>(6)?,
                 "device_name": name,
                 "device_ip": ip,
                 "device": format!("{} ({})", name, ip),
@@ -984,6 +1057,7 @@ impl Database {
                 "timestamp": ts,
                 "date": date,
                 "time": time,
+                "health": health,
                 "down": down
             }))
         })?;

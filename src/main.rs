@@ -11,7 +11,7 @@ use db::Database;
 use log::{debug, error, info};
 use models::{
     AuditLog, Device as ModelDevice, DeviceGroup, DeviceTemplate, IncidentTicket,
-    MaintenanceWindow, RemoteProbe, SensorType, SiteSettings, StatusPage, User, UserPermissions,
+    MaintenanceWindow, RemoteProbe, SensorSettings, SensorType, StatusPage, User, UserPermissions,
     UserRole,
 };
 use rocket::fs::{relative, FileServer, NamedFile};
@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use tokio::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{Local, NaiveDate};
 use email::EmailService;
 use rocket::http::{Cookie, CookieJar, Status};
 use rocket::outcome::Outcome;
@@ -32,71 +32,9 @@ use rocket::request::{self, FromRequest, Request};
 use rocket::response::content::RawText;
 use rocket::serde::Serialize;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
-// Struct to track device status runtime state
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-struct DeviceStatus {
-    ping_status: Option<String>,
-    http_status: Option<String>,
-    bandwidth_usage: Option<f64>,
-    ssl_status: Option<String>,
-    dns_status: Option<String>,
-    db_status: Option<String>,
-    ssh_status: Option<String>,
-    smtp_status: Option<String>,
-    ntp_status: Option<String>,
-    ftp_status: Option<String>,
-    jitter_status: Option<String>,
-    http_latency: Option<String>,
-    packet_loss: Option<String>,
-    cpu_load: Option<String>,
-    disk_space: Option<String>,
-    ws_status: Option<String>,
-    last_update: DateTime<Local>,
-    changed_at: DateTime<Local>,
-    was_down: bool,
-}
-
-impl DeviceStatus {
-    fn new() -> Self {
-        let now = Local::now();
-        Self {
-            ping_status: None,
-            http_status: None,
-            bandwidth_usage: None,
-            ssl_status: None,
-            dns_status: None,
-            db_status: None,
-            ssh_status: None,
-            smtp_status: None,
-            ntp_status: None,
-            ftp_status: None,
-            jitter_status: None,
-            http_latency: None,
-            packet_loss: None,
-            cpu_load: None,
-            disk_space: None,
-            ws_status: None,
-            last_update: now,
-            changed_at: now,
-            was_down: false,
-        }
-    }
-
-    fn update_ping(&mut self, new_status: String) -> bool {
-        let changed = self.ping_status.as_ref() != Some(&new_status);
-        if changed {
-            self.ping_status = Some(new_status);
-            self.changed_at = Local::now();
-        }
-        self.last_update = Local::now();
-        changed
-    }
-}
-
 type SharedDevices = Arc<Mutex<Vec<ModelDevice>>>;
 static LOG_FILE: &str = "rustPing_running.log";
 
@@ -116,14 +54,11 @@ async fn login_page() -> Option<NamedFile> {
 
 // API to get the list of devices from persistent database
 #[get("/devices")]
-async fn get_devices(_auth: Auth, db: &State<Database>) -> Json<Vec<ModelDevice>> {
-    match db.get_devices() {
-        Ok(devices) => Json(devices),
-        Err(e) => {
-            error!("Failed to fetch devices from database: {}", e);
-            Json(vec![])
-        }
-    }
+async fn get_devices(_auth: Auth, db: &State<Database>) -> Result<Json<Vec<ModelDevice>>, Status> {
+    db.get_devices().map(Json).map_err(|e| {
+        error!("Failed to fetch devices from database: {}", e);
+        Status::InternalServerError
+    })
 }
 
 fn csv_field(value: &str) -> String {
@@ -330,14 +265,20 @@ async fn get_report(
         .into_iter()
         .filter(|d| {
             let cat_ok = cat_clean.map_or(true, |c| d.category.eq_ignore_ascii_case(c));
-            let dev_ok = dev_clean.map_or(true, |n| d.name.eq_ignore_ascii_case(n) || d.ip == n);
+            let dev_ok = dev_clean.map_or(true, |n| {
+                d.name.eq_ignore_ascii_case(n) || d.ip == n || d.id.as_deref() == Some(n)
+            });
             cat_ok && dev_ok
         })
         .collect();
 
-    let allowed_names: std::collections::HashSet<String> = filtered_devices
+    let by_legacy_identity: HashMap<_, _> = filtered_devices
         .iter()
-        .map(|d| d.name.to_lowercase())
+        .filter_map(|d| Some(((d.name.to_lowercase(), d.ip.as_str()), d.id.as_deref()?)))
+        .collect();
+    let allowed_ids: std::collections::HashSet<&str> = filtered_devices
+        .iter()
+        .filter_map(|d| d.id.as_deref())
         .collect();
 
     #[derive(Default)]
@@ -360,13 +301,21 @@ async fn get_report(
     let mut recent_logs = Vec::new();
     db.visit_sensor_logs_by_date_range(start_clean, end_clean, |log| {
         let device_name = log["device_name"].as_str().unwrap_or("");
-        if dev_clean.is_some_and(|d| {
-            !device_name.eq_ignore_ascii_case(d) && log["device_ip"].as_str() != Some(d)
-        }) || (cat_clean.is_some() && !allowed_names.contains(&device_name.to_lowercase()))
-        {
-            return;
+        let device_ip = log["device_ip"].as_str().unwrap_or("");
+        let recorded_id = log["device_id"].as_str();
+        let id = recorded_id.or_else(|| {
+            by_legacy_identity
+                .get(&(device_name.to_lowercase(), device_ip))
+                .copied()
+        });
+        if cat_clean.is_some() || dev_clean.is_some() {
+            let matches_legacy_target = recorded_id.is_none()
+                && cat_clean.is_none()
+                && dev_clean.is_some_and(|d| device_name.eq_ignore_ascii_case(d) || device_ip == d);
+            if !id.is_some_and(|id| allowed_ids.contains(id)) && !matches_legacy_target {
+                return;
+            }
         }
-        let name = log["device_name"].as_str().unwrap_or("").to_string();
         let down = log["down"].as_bool().unwrap_or(false);
         let ts = log["timestamp"].as_str().unwrap_or("").to_string();
         let bw_str = log["bandwidth"].as_str().unwrap_or("N/A");
@@ -388,19 +337,21 @@ async fn get_report(
             global_bw_count += 1;
         }
 
-        let agg = per_device.entry(name).or_default();
-        agg.total += 1;
-        if down {
-            agg.failed += 1;
-        } else {
-            agg.passed += 1;
-        }
-        if let Some(b) = bw_val {
-            agg.bw_sum += b;
-            agg.bw_count += 1;
-        }
-        if agg.last_checked.is_empty() {
-            agg.last_checked = ts;
+        if let Some(id) = id {
+            let agg = per_device.entry(id.to_owned()).or_default();
+            agg.total += 1;
+            if down {
+                agg.failed += 1;
+            } else {
+                agg.passed += 1;
+            }
+            if let Some(b) = bw_val {
+                agg.bw_sum += b;
+                agg.bw_count += 1;
+            }
+            if agg.last_checked.is_empty() {
+                agg.last_checked = ts;
+            }
         }
         if recent_logs.len() < 200 {
             recent_logs.push(log);
@@ -411,7 +362,7 @@ async fn get_report(
     let device_rows: Vec<serde_json::Value> = filtered_devices
         .iter()
         .map(|d| {
-            let agg = per_device.get(&d.name);
+            let agg = d.id.as_deref().and_then(|id| per_device.get(id));
             let total = agg.map_or(0, |a| a.total);
             let passed = agg.map_or(0, |a| a.passed);
             let failed = agg.map_or(0, |a| a.failed);
@@ -423,7 +374,7 @@ async fn get_report(
                 "ip": d.ip,
                 "category": d.category,
                 "sensors": d.sensors,
-                "current_status": d.ping_status.clone().unwrap_or_else(|| "Checking".to_string()),
+                "current_status": if d.paused { "Paused" } else { d.health_status.as_deref().unwrap_or("Checking") },
                 "http_status": d.http_status.clone().unwrap_or_else(|| "N/A".to_string()),
                 "total_checks": total,
                 "passed_checks": passed,
@@ -440,9 +391,12 @@ async fn get_report(
 
     let online_count = filtered_devices
         .iter()
-        .filter(|d| d.ping_status.as_deref() == Some("Up"))
+        .filter(|d| !d.paused && d.health_status.as_deref() == Some("Up"))
         .count();
-    let offline_count = filtered_devices.len().saturating_sub(online_count);
+    let offline_count = filtered_devices
+        .iter()
+        .filter(|d| !d.paused && d.health_status.as_deref() == Some("Down"))
+        .count();
     let avg_bw = (global_bw_count > 0)
         .then(|| ((global_bw_sum / global_bw_count as f64) * 100.0).round() / 100.0);
 
@@ -558,12 +512,16 @@ impl From<WebDevice> for ModelDevice {
             category: web_device.category,
             sensors: web_device.sensors,
             prtg_sensors: web_device.prtg_sensors,
+            sensor_settings: HashMap::new(),
+            sensor_readings: HashMap::new(),
             paused: web_device.paused,
             http_path: web_device.http_path,
             port: web_device.port,
             snmp_community: web_device.snmp_community,
             parent_device: web_device.parent_device,
             ping_status: None,
+            port_status: None,
+            health_status: None,
             http_status: None,
             bandwidth_usage: None,
             ssl_status: None,
@@ -629,22 +587,21 @@ async fn add_web_device(
     }
 }
 
-#[delete("/devices/<index>")]
+#[delete("/devices/<id>")]
 async fn delete_web_device(
     _auth: ManageDevices,
-    index: usize,
+    id: &str,
     db: &State<Database>,
     devices: &State<SharedDevices>,
 ) -> Status {
     let mut devices_locked = devices.lock().await;
-    if index >= devices_locked.len() {
+    let Some(index) = devices_locked
+        .iter()
+        .position(|dev| dev.id.as_deref() == Some(id))
+    else {
         return Status::NotFound;
-    }
-    let dev = &devices_locked[index];
-    if db
-        .delete_device_by_id(dev.id.as_deref().unwrap_or(""))
-        .is_err()
-    {
+    };
+    if db.delete_device_by_id(id).is_err() {
         return Status::InternalServerError;
     }
     let dev = devices_locked.remove(index);
@@ -659,7 +616,7 @@ async fn delete_web_device(
 #[put("/devices/<id>", data = "<device>")]
 async fn update_device(
     _auth: ManageDevices,
-    id: usize,
+    id: &str,
     device: &str,
     db: &State<Database>,
     devices: &State<SharedDevices>,
@@ -673,28 +630,36 @@ async fn update_device(
     };
     if updated_web_device.name.trim().is_empty()
         || updated_web_device.ip.trim().is_empty()
-        || (updated_web_device.sensors.is_empty() && updated_web_device.prtg_sensors.is_empty())
         || updated_web_device.port == Some(0)
     {
         return Status::BadRequest;
     }
 
     let mut devices_locked = devices.lock().await;
-    if id >= devices_locked.len() {
+    let Some(index) = devices_locked
+        .iter()
+        .position(|dev| dev.id.as_deref() == Some(id))
+    else {
         return Status::NotFound;
-    }
+    };
 
     let mut model_dev = ModelDevice::from(updated_web_device);
     if devices_locked
         .iter()
         .enumerate()
-        .any(|(i, dev)| i != id && dev.name == model_dev.name)
+        .any(|(i, dev)| i != index && dev.name == model_dev.name)
     {
         return Status::Conflict;
     }
-    model_dev.id = devices_locked[id].id.clone();
+    model_dev.id = devices_locked[index].id.clone();
+    model_dev.sensor_settings = devices_locked[index]
+        .sensor_settings
+        .iter()
+        .filter(|(key, _)| model_dev.has_sensor(key))
+        .map(|(key, settings)| (key.clone(), settings.clone()))
+        .collect();
     if model_dev.snmp_community.is_none() {
-        model_dev.snmp_community = devices_locked[id].snmp_community.clone();
+        model_dev.snmp_community = devices_locked[index].snmp_community.clone();
     }
 
     if let Err(e) = db.save_device(&model_dev) {
@@ -702,13 +667,114 @@ async fn update_device(
         return Status::InternalServerError;
     }
 
-    devices_locked[id] = model_dev.clone();
+    devices_locked[index] = model_dev.clone();
     let _ = db.log_audit(
         &_auth.0.email,
         "UPDATE_DEVICE",
         &format!("Updated device {}", model_dev.name),
     );
     Status::Ok
+}
+
+#[put("/devices/<id>/sensors/<key>", data = "<input>")]
+async fn update_device_sensor(
+    auth: ManageDevices,
+    id: &str,
+    key: &str,
+    input: Json<SensorSettings>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Status, Status> {
+    let mut input = input.into_inner();
+    for value in [
+        &mut input.label,
+        &mut input.target,
+        &mut input.param,
+        &mut input.community,
+    ] {
+        *value = value.take().map(|value| value.trim().to_owned());
+    }
+    if input.port == Some(0)
+        || input
+            .target
+            .as_deref()
+            .is_some_and(|target| target.starts_with('-') || sensors::clean_hostname(target).starts_with('-'))
+        || [&input.label, &input.target, &input.param, &input.community]
+            .into_iter()
+            .flatten()
+            .any(|value| value.chars().any(char::is_control))
+    {
+        return Err(Status::BadRequest);
+    }
+    change_device_sensor(auth, id, key, Some(input), db, devices).await
+}
+
+#[delete("/devices/<id>/sensors/<key>")]
+async fn remove_device_sensor(
+    auth: ManageDevices,
+    id: &str,
+    key: &str,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Status, Status> {
+    change_device_sensor(auth, id, key, None, db, devices).await
+}
+
+async fn change_device_sensor(
+    auth: ManageDevices,
+    id: &str,
+    key: &str,
+    input: Option<SensorSettings>,
+    db: &Database,
+    devices: &SharedDevices,
+) -> Result<Status, Status> {
+    let mut devices = devices.lock().await;
+    let device = devices
+        .iter_mut()
+        .find(|device| device.id.as_deref() == Some(id))
+        .ok_or(Status::NotFound)?;
+    if !device.has_sensor(key) {
+        return Err(Status::NotFound);
+    }
+    let mut updated = device.clone();
+    let action = match input {
+        Some(mut input) => {
+            // A missing community leaves the existing secret intact, while an empty string restores inheritance.
+            input.community = input
+                .community
+                .or_else(|| device.sensor_settings.get(key)?.community.clone())
+                .filter(|value| !value.is_empty());
+            input.label = input.label.filter(|value| !value.is_empty());
+            input.target = input.target.filter(|value| !value.is_empty());
+            input.param = input.param.filter(|value| !value.is_empty());
+            if input == SensorSettings::default() {
+                updated.sensor_settings.remove(key);
+            } else {
+                updated.sensor_settings.insert(key.to_owned(), input);
+            }
+            "UPDATE_SENSOR"
+        }
+        None => {
+            if let Some(catalog_id) = key.strip_prefix("prtg:") {
+                updated.prtg_sensors.retain(|sensor| sensor != catalog_id);
+            } else {
+                updated
+                    .sensors
+                    .retain(|sensor| sensor.attachment_key() != key);
+            }
+            updated.sensor_settings.remove(key);
+            "REMOVE_SENSOR"
+        }
+    };
+    db.save_device(&updated).map_err(|error| {
+        error!("Failed to save sensor settings: {error}");
+        Status::InternalServerError
+    })?;
+    updated.health_status = None;
+    updated.sensor_readings.clear();
+    *device = updated;
+    let _ = db.log_audit(&auth.0.email, action, &format!("{key} on {}", device.name));
+    Ok(Status::Ok)
 }
 
 // Authentication & User RBAC Management Endpoints
@@ -748,9 +814,7 @@ async fn login_user(
 
 #[get("/favicon.ico")]
 async fn favicon_ico() -> Option<NamedFile> {
-    NamedFile::open(relative!("static/app/favicon.png"))
-        .await
-        .ok()
+    NamedFile::open(relative!("favicon.ico")).await.ok()
 }
 
 #[get("/favicon.png")]
@@ -892,30 +956,96 @@ async fn delete_user(_auth: ManageUsers, username: &str, db: &State<Database>) -
 }
 
 #[get("/api/settings")]
-async fn get_settings(db: &State<Database>) -> Json<SiteSettings> {
-    match db.get_site_settings() {
-        Ok(s) => Json(s),
-        Err(_) => Json(SiteSettings::default()),
-    }
+fn get_settings(db: &State<Database>) -> Result<Json<serde_json::Value>, Status> {
+    let settings = db
+        .get_site_settings()
+        .map_err(|_| Status::InternalServerError)?;
+    Ok(Json(json!({
+        "graph_style": settings.graph_style,
+        "density": settings.density,
+        "refresh_rate": settings.refresh_rate,
+        "time_format": settings.time_format,
+        "site_name": settings.site_name
+    })))
+}
+
+#[get("/api/settings/integrations")]
+fn get_integration_settings(
+    _auth: ManageSettings,
+    db: &State<Database>,
+) -> Result<Json<serde_json::Value>, Status> {
+    let settings = db
+        .get_site_settings()
+        .map_err(|_| Status::InternalServerError)?;
+    Ok(Json(json!({
+        "alert_emails_enabled": settings.alert_emails_enabled,
+        "escalation_minutes": settings.escalation_minutes,
+        "webhook_configured": settings.webhook_url.is_some()
+    })))
+}
+
+#[derive(Deserialize)]
+struct SiteSettingsUpdate {
+    graph_style: Option<String>,
+    density: Option<String>,
+    refresh_rate: Option<u32>,
+    time_format: Option<String>,
+    site_name: Option<String>,
+    alert_emails_enabled: Option<bool>,
+    escalation_minutes: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_webhook")]
+    webhook_url: Option<Option<String>>,
+}
+
+fn deserialize_webhook<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[post("/api/settings", data = "<settings>")]
-async fn save_settings(
+fn save_settings(
     _auth: ManageSettings,
-    settings: Json<SiteSettings>,
+    settings: Json<SiteSettingsUpdate>,
     db: &State<Database>,
 ) -> Status {
-    match db.save_site_settings(&settings) {
-        Ok(_) => {
-            let _ = db.log_audit(
-                &_auth.0.email,
-                "UPDATE_SETTINGS",
-                "Site configuration updated",
-            );
-            Status::Ok
-        }
-        Err(_) => Status::InternalServerError,
+    let settings = settings.into_inner();
+    let webhook = settings
+        .webhook_url
+        .map(|value| value.unwrap_or_default().trim().to_owned());
+    if webhook.as_ref().is_some_and(|value| {
+        !value.is_empty()
+            && !reqwest::Url::parse(value)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+    }) || settings.refresh_rate == Some(0)
+    {
+        return Status::BadRequest;
     }
+    let updates = [
+        ("graph_style", settings.graph_style),
+        ("density", settings.density),
+        ("refresh_rate", settings.refresh_rate.map(|v| v.to_string())),
+        ("time_format", settings.time_format),
+        ("site_name", settings.site_name),
+        (
+            "alert_emails_enabled",
+            settings.alert_emails_enabled.map(|v| v.to_string()),
+        ),
+        (
+            "escalation_minutes",
+            settings.escalation_minutes.map(|v| v.to_string()),
+        ),
+        ("webhook_url", webhook),
+    ];
+    if db.save_site_settings(updates).is_err() {
+        return Status::InternalServerError;
+    }
+    let _ = db.log_audit(
+        &_auth.0.email,
+        "UPDATE_SETTINGS",
+        "Site configuration updated",
+    );
+    Status::Ok
 }
 
 #[get("/api/audit-logs")]
@@ -950,77 +1080,146 @@ async fn clear_notifications(_auth: ManageSettings, db: &State<Database>) -> Sta
     }
 }
 
-// Authenticated Status Page Endpoints (no public/unauthenticated exposure)
+// Status page administration
 #[get("/api/status-pages")]
-async fn get_status_pages(_auth: Auth, db: &State<Database>) -> Json<Vec<StatusPage>> {
-    match db.get_status_pages() {
-        Ok(pages) => Json(pages),
-        Err(_) => Json(vec![]),
-    }
+fn get_status_pages(
+    _auth: ManageSettings,
+    db: &State<Database>,
+) -> Result<Json<Vec<StatusPage>>, Status> {
+    db.get_status_pages()
+        .map(Json)
+        .map_err(|_| Status::InternalServerError)
 }
 
 #[derive(Deserialize)]
-struct CreateStatusPageReq {
+struct StatusPageInput {
     title: String,
     slug: String,
     description: String,
     is_public: bool,
+    #[serde(default)]
+    device_ids: Vec<String>,
 }
 
-#[post("/api/status-pages", data = "<sp_req>")]
-async fn create_status_page(
-    _auth: ManageSettings,
-    sp_req: Json<CreateStatusPageReq>,
+#[post("/api/status-pages", data = "<input>")]
+fn create_status_page(
+    auth: ManageSettings,
+    input: Json<StatusPageInput>,
     db: &State<Database>,
 ) -> Result<Json<StatusPage>, Status> {
-    if sp_req.title.trim().is_empty()
-        || sp_req.slug.is_empty()
-        || !sp_req
+    save_status_page(None, auth, input.into_inner(), db)
+}
+
+#[put("/api/status-pages/<id>", data = "<input>")]
+fn update_status_page(
+    id: &str,
+    auth: ManageSettings,
+    input: Json<StatusPageInput>,
+    db: &State<Database>,
+) -> Result<Json<StatusPage>, Status> {
+    save_status_page(Some(id), auth, input.into_inner(), db)
+}
+
+fn save_status_page(
+    id: Option<&str>,
+    auth: ManageSettings,
+    mut input: StatusPageInput,
+    db: &Database,
+) -> Result<Json<StatusPage>, Status> {
+    if input.title.trim().is_empty()
+        || input.slug.is_empty()
+        || !input
             .slug
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     {
         return Err(Status::BadRequest);
     }
-    match db.create_status_page(
-        &sp_req.title,
-        &sp_req.slug,
-        &sp_req.description,
-        sp_req.is_public,
-    ) {
-        Ok(page) => {
-            let _ = db.log_audit(
-                &_auth.0.email,
-                "CREATE_STATUS_PAGE",
-                &format!("Created status page {}", page.title),
-            );
-            Ok(Json(page))
-        }
-        Err(e) => {
-            error!("Failed to create status page: {}", e);
-            Err(Status::InternalServerError)
-        }
+    input.device_ids.sort_unstable();
+    input.device_ids.dedup();
+    let devices = db.get_devices().map_err(|_| Status::InternalServerError)?;
+    if input
+        .device_ids
+        .iter()
+        .any(|id| !devices.iter().any(|dev| dev.id.as_ref() == Some(id)))
+    {
+        return Err(Status::BadRequest);
     }
+    let page = db.save_status_page(id, &input).map_err(|err| match err {
+        rusqlite::Error::QueryReturnedNoRows => Status::NotFound,
+        rusqlite::Error::SqliteFailure(code, _)
+            if code.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            Status::Conflict
+        }
+        _ => Status::InternalServerError,
+    })?;
+    let _ = db.log_audit(
+        &auth.0.email,
+        "SAVE_STATUS_PAGE",
+        &format!("Saved status page {}", page.title),
+    );
+    Ok(Json(page))
 }
 
-// Authenticated Status View Route (requires session)
+#[derive(rocket::Responder)]
+struct StatusHtml {
+    body: rocket::response::content::RawHtml<String>,
+    cache: rocket::http::Header<'static>,
+}
+
 #[get("/status/<slug>")]
-async fn render_public_status(
+fn render_public_status(
     slug: &str,
-    _auth: Auth,
+    auth: Option<Auth>,
     db: &State<Database>,
-) -> Result<rocket::response::content::RawHtml<String>, Status> {
+) -> Result<StatusHtml, Status> {
     let page = db
         .get_status_pages()
         .map_err(|_| Status::InternalServerError)?
         .into_iter()
-        .find(|p| p.slug == slug)
+        .find(|p| {
+            p.slug == slug
+                && (p.is_public
+                    || auth
+                        .as_ref()
+                        .is_some_and(|a| a.0.permissions.manage_settings))
+        })
         .ok_or(Status::NotFound)?;
     let title = email::html_escape(&page.title);
     let description = email::html_escape(&page.description);
-    Ok(rocket::response::content::RawHtml(format!(
-        r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><main><h1>{title}</h1><p>{description}</p></main></html>"#
-    )))
+    let mut services = String::new();
+    for device in db.get_devices().map_err(|_| Status::InternalServerError)? {
+        if !device
+            .id
+            .as_ref()
+            .is_some_and(|id| page.device_ids.contains(id))
+        {
+            continue;
+        }
+        let status = match (device.paused, device.health_status.as_deref()) {
+            (true, _) | (_, Some("Paused" | "Paused (Dependency)")) => "Monitoring paused",
+            (_, Some("Up")) => "Operational",
+            (_, Some("Down")) => "Service disruption",
+            (_, Some("Warning")) => "Degraded",
+            _ => "Awaiting check",
+        };
+        services.push_str(&format!(
+            "<li>{} — {status}</li>",
+            email::html_escape(&device.name)
+        ));
+    }
+    let services = if services.is_empty() {
+        "<p>No services configured.</p>".into()
+    } else {
+        format!("<ul>{services}</ul>")
+    };
+    Ok(StatusHtml {
+        cache: rocket::http::Header::new("Cache-Control", "no-store"),
+        body: rocket::response::content::RawHtml(format!(
+            r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><main><h1>{title}</h1><p>{description}</p><h2>Service status</h2>{services}</main></html>"#
+        )),
+    })
 }
 
 // Maintenance Window Management Endpoints
@@ -2194,21 +2393,26 @@ async fn delete_device_group_api(_auth: ManageDevices, id: &str, db: &State<Data
     }
 }
 
-#[post("/devices/<index>/probe")]
+#[post("/devices/<id>/probe")]
 async fn probe_single_device_api(
     _auth: ManageDevices,
-    index: usize,
+    id: &str,
     devices: &State<SharedDevices>,
     stores: &State<sensor_lab::SensorRuntimeStores>,
 ) -> Result<Json<serde_json::Value>, Status> {
     let (dev, total_devices) = {
         let locked = devices.lock().await;
-        if index >= locked.len() {
-            return Err(Status::NotFound);
-        }
-        (locked[index].clone(), locked.len())
+        let dev = locked
+            .iter()
+            .find(|dev| dev.id.as_deref() == Some(id))
+            .ok_or(Status::NotFound)?;
+        (dev.clone(), locked.len())
     };
-    let mut prtg_ids = dev.prtg_sensors.clone();
+    let mut probes: Vec<_> = dev
+        .prtg_sensors
+        .iter()
+        .map(|sid| (format!("prtg:{sid}"), sid.as_str()))
+        .collect();
     // Map core probes to their corresponding sensor_lab IDs if no explicit PRTG sensors attached
     for s in &dev.sensors {
         let mapped = match s {
@@ -2230,26 +2434,40 @@ async fn probe_single_device_api(
             SensorType::PacketLoss => "ping_jitter",
             SensorType::WebSocket => "http_content",
         };
-        if !prtg_ids.iter().any(|x| x == mapped) {
-            prtg_ids.push(mapped.to_string());
-        }
+        probes.push((s.attachment_key(), mapped));
     }
 
     let stores_ref = stores.inner();
-    let futs = prtg_ids.into_iter().map(|sid| {
-        let target = if sid.starts_with("http") || sid.contains("ssl") {
-            dev.http_path.clone().unwrap_or_else(|| dev.ip.clone())
-        } else {
-            dev.ip.clone()
-        };
+    let futs = probes.into_iter().filter_map(|(key, sid)| {
+        let settings = dev.sensor_settings.get(&key);
+        if settings.is_some_and(|settings| settings.paused) {
+            return None;
+        }
+        let target = settings
+            .and_then(|settings| settings.target.clone())
+            .unwrap_or_else(|| {
+                if sid.starts_with("http") || sid.contains("ssl") {
+                    dev.http_path.clone().unwrap_or_else(|| dev.ip.clone())
+                } else {
+                    dev.ip.clone()
+                }
+            });
         let req = sensor_lab::SensorRunRequest {
-            sensor_id: sid,
+            sensor_id: sid.to_owned(),
             target,
-            port: dev.port,
-            community: dev.snmp_community.clone(),
+            port: settings.and_then(|settings| settings.port).or(dev.port),
+            param: settings.and_then(|settings| settings.param.clone()),
+            community: settings
+                .and_then(|settings| settings.community.clone())
+                .or_else(|| dev.snmp_community.clone()),
             ..Default::default()
         };
-        async move { sensor_lab::run_sensor_probe(&req, stores_ref, total_devices).await }
+        Some(async move {
+            let result = sensor_lab::run_sensor_probe(&req, stores_ref, total_devices).await;
+            let mut result = serde_json::to_value(result).expect("probe results are serializable");
+            result["attachment_key"] = json!(key);
+            result
+        })
     });
     let results = futures::future::join_all(futs).await;
     Ok(Json(json!({
@@ -2288,6 +2506,8 @@ fn build_rocket(
                 add_web_device,
                 delete_web_device,
                 update_device,
+                update_device_sensor,
+                remove_device_sensor,
                 get_email_config,
                 update_email_config_post,
                 update_email_config_put,
@@ -2300,6 +2520,7 @@ fn build_rocket(
                 logout,
                 change_password,
                 get_settings,
+                get_integration_settings,
                 save_settings,
                 get_audit_logs,
                 get_notifications,
@@ -2307,6 +2528,7 @@ fn build_rocket(
                 clear_notifications,
                 get_status_pages,
                 create_status_page,
+                update_status_page,
                 render_public_status,
                 get_maintenance_windows,
                 create_maintenance_window,
@@ -2342,6 +2564,29 @@ fn build_rocket(
         .register("/", catchers![unauthorized])
 }
 
+fn scheduled_health<'a>(readings: impl IntoIterator<Item = Option<&'a str>>) -> &'static str {
+    let mut health = "Checking";
+    for reading in readings.into_iter().flatten() {
+        let kind = reading.split_whitespace().next().unwrap_or("");
+        if matches!(kind, "Down" | "FAIL" | "TIMEOUT" | "OFFLINE" | "EXPIRED")
+            || reading
+                .strip_suffix("% packet loss")
+                .and_then(|v| v.parse::<f64>().ok())
+                == Some(100.0)
+        {
+            return "Down";
+        }
+        if matches!(kind, "WARN" | "EXPIRING" | "Agent" | "unavailable")
+            || reading.contains("unavailable")
+        {
+            health = "Warning";
+        } else if health == "Checking" {
+            health = "Up";
+        }
+    }
+    health
+}
+
 #[tokio::main]
 async fn main() {
     env_logger::init();
@@ -2368,7 +2613,7 @@ async fn main() {
     let db_clone = db.clone();
 
     tokio::spawn(async move {
-        let mut device_statuses: HashMap<String, DeviceStatus> = HashMap::new();
+        let mut alerted_down_devices = HashSet::new();
         let mut monitor_interval = tokio::time::interval(Duration::from_secs(5));
         monitor_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -2380,201 +2625,274 @@ async fn main() {
                 locked.clone()
             };
 
-            let parent_statuses: HashMap<String, String> = {
-                let locked = devices_clone.lock().await;
-                locked
-                    .iter()
-                    .map(|d| {
-                        (
-                            d.name.clone(),
-                            d.ping_status.clone().unwrap_or("Checking".to_string()),
-                        )
-                    })
-                    .collect()
-            };
-
             use futures::StreamExt;
             let check_results = futures::stream::iter(devices_to_monitor)
-                .map(|dev| {
-                    let parent_statuses = &parent_statuses;
-                    async move {
-                        if let Some(parent) = &dev.parent_device {
-                            if let Some(status) = parent_statuses.get(parent) {
-                                if status == "Down" || status == "Unreachable" {
-                                    return (
-                                        dev,
-                                        "Unreachable".to_string(),
-                                        None,
-                                        Some("Unreachable".to_string()),
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                        None,
-                                    );
-                                }
-                            }
-                        }
-
-                        let mut is_up = true;
-                        let mut ping_rtt_ms: Option<f64> = None;
-                        if dev.sensors.contains(&SensorType::Ping) {
-                            let (ok, rtt) = sensors::monitor_ping_with_rtt(&dev.ip).await;
-                            is_up = is_up && ok;
-                            ping_rtt_ms = rtt;
-                        }
-                        if dev.sensors.contains(&SensorType::Port) {
-                            if let Some(port) = dev.port {
-                                is_up = is_up && monitor_tcp_port(&dev.ip, port).await;
-                            }
-                        }
-
-                        let ping_result_str = if is_up {
-                            "Up".to_string()
-                        } else {
-                            "Down".to_string()
-                        };
-
-                        let has_http_sensor = dev.sensors.contains(&SensorType::Http)
-                            || dev.sensors.contains(&SensorType::Https);
-                        let (http_status, mut bandwidth_usage) = if is_up && has_http_sensor {
-                            if let Some(ref url) = dev.http_path {
-                                if monitor_http(url).await {
-                                    (Some("Up".to_string()), None)
-                                } else {
-                                    (Some("Down".to_string()), None)
-                                }
-                            } else {
-                                (Some("Down".to_string()), None)
-                            }
-                        } else if has_http_sensor {
-                            (Some("Down".to_string()), None)
-                        } else {
-                            (None, None)
-                        };
-
-                        if is_up
-                            && (dev.sensors.contains(&SensorType::Snmp)
-                                || dev.sensors.contains(&SensorType::Bandwidth))
-                        {
-                            if let Some(community) = &dev.snmp_community {
-                                if let Some(bw) =
-                                    sensors::monitor_snmp_bandwidth(&dev.ip, community).await
-                                {
-                                    bandwidth_usage = Some(bw);
-                                }
-                            }
-                        }
-
-                        // Synthetic SSL Expiration Probe (Feature 5)
-                        let ssl_status = if dev.sensors.contains(&SensorType::SslCert) {
-                            Some(monitor_ssl_cert(&dev.ip).await)
-                        } else {
-                            None
-                        };
-
-                        // Synthetic DNS Resolution Probe (Feature 5)
-                        let dns_status = if dev.sensors.contains(&SensorType::Dns) {
-                            Some(monitor_dns_resolution(&dev.ip).await)
-                        } else {
-                            None
-                        };
-
-                        // Database Response Probe (Feature 5)
-                        let db_status = if dev.sensors.contains(&SensorType::Database) {
-                            let port = dev.port.unwrap_or(5432);
-                            Some(monitor_database_port(&dev.ip, port).await)
-                        } else {
-                            None
-                        };
-
-                        let ssh_status = if dev.sensors.contains(&SensorType::Ssh) {
-                            Some(monitor_ssh(&dev.ip, dev.port.unwrap_or(22)).await)
-                        } else {
-                            None
-                        };
-                        let smtp_status = if dev.sensors.contains(&SensorType::Smtp) {
-                            Some(monitor_smtp(&dev.ip, dev.port.unwrap_or(25)).await)
-                        } else {
-                            None
-                        };
-                        let ntp_status = if dev.sensors.contains(&SensorType::Ntp) {
-                            Some(monitor_ntp(&dev.ip).await)
-                        } else {
-                            None
-                        };
-                        let ftp_status = if dev.sensors.contains(&SensorType::Ftp) {
-                            Some(monitor_ftp(&dev.ip, dev.port.unwrap_or(21)).await)
-                        } else {
-                            None
-                        };
-                        let jitter_status = if dev.sensors.contains(&SensorType::Jitter) {
-                            Some(monitor_jitter(&dev.ip).await)
-                        } else {
-                            None
-                        };
-                        let http_latency = if dev.sensors.contains(&SensorType::HttpLatency) {
-                            Some(
-                                monitor_http_latency(dev.http_path.as_deref().unwrap_or(&dev.ip))
-                                    .await,
-                            )
-                        } else {
-                            None
-                        };
-                        let packet_loss = if dev.sensors.contains(&SensorType::PacketLoss) {
-                            Some(monitor_packet_loss(&dev.ip).await)
-                        } else {
-                            None
-                        };
-                        let cpu_load = if dev.sensors.contains(&SensorType::CpuLoad) {
-                            Some(monitor_cpu_load(&dev.ip).await)
-                        } else {
-                            None
-                        };
-                        let disk_space = if dev.sensors.contains(&SensorType::DiskSpace) {
-                            Some(monitor_disk_space(&dev.ip).await)
-                        } else {
-                            None
-                        };
-                        let ws_status = if dev.sensors.contains(&SensorType::WebSocket) {
-                            Some(
-                                monitor_websocket(dev.http_path.as_deref().unwrap_or(&dev.ip))
-                                    .await,
-                            )
-                        } else {
-                            None
-                        };
-
-                        (
+                .map(|dev| async move {
+                    if dev.paused {
+                        return (
                             dev,
-                            ping_result_str,
-                            ping_rtt_ms,
-                            http_status,
-                            bandwidth_usage,
-                            ssl_status,
-                            dns_status,
-                            db_status,
-                            ssh_status,
-                            smtp_status,
-                            ntp_status,
-                            ftp_status,
-                            jitter_status,
-                            http_latency,
-                            packet_loss,
-                            cpu_load,
-                            disk_space,
-                            ws_status,
-                        )
+                            "Paused",
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            HashMap::new(),
+                        );
                     }
+
+                    let (ping, ping_rtt_ms) = if dev.sensor_enabled(SensorType::Ping) {
+                        let (ok, rtt) = sensors::monitor_ping_with_rtt(
+                            dev.sensor_target(SensorType::Ping, &dev.ip),
+                        )
+                        .await;
+                        (Some(if ok { "Up" } else { "Down" }), rtt)
+                    } else {
+                        (None, None)
+                    };
+                    let port = if dev.sensor_enabled(SensorType::Port) {
+                        let ok = match dev.sensor_port(SensorType::Port) {
+                            Some(port) => {
+                                monitor_tcp_port(dev.sensor_target(SensorType::Port, &dev.ip), port)
+                                    .await
+                            }
+                            None => false,
+                        };
+                        Some(if ok { "Up" } else { "Down" })
+                    } else {
+                        None
+                    };
+                    let mut readings = HashMap::new();
+                    for (sensor, scheme) in
+                        [(SensorType::Http, "http"), (SensorType::Https, "https")]
+                    {
+                        if dev.sensor_enabled(sensor) {
+                            let target = dev
+                                .sensor_target(sensor, dev.http_path.as_deref().unwrap_or(&dev.ip));
+                            let target = if target.contains("://") {
+                                target.to_owned()
+                            } else {
+                                format!("{scheme}://{target}")
+                            };
+                            let status = if monitor_http(&target).await {
+                                "Up"
+                            } else {
+                                "Down"
+                            };
+                            readings.insert(sensor.attachment_key(), status.to_owned());
+                        }
+                    }
+                    let http_status = readings
+                        .get("core:Http")
+                        .or_else(|| readings.get("core:Https"))
+                        .cloned();
+                    let mut bandwidth_usage = None;
+                    for sensor in [SensorType::Snmp, SensorType::Bandwidth] {
+                        if dev.sensor_enabled(sensor) {
+                            let community = dev
+                                .sensor_settings
+                                .get(&sensor.attachment_key())
+                                .and_then(|settings| settings.community.as_deref())
+                                .or(dev.snmp_community.as_deref());
+                            let bandwidth = match community {
+                                Some(community) => {
+                                    monitor_snmp_bandwidth(
+                                        dev.sensor_target(sensor, &dev.ip),
+                                        community,
+                                    )
+                                    .await
+                                }
+                                None => None,
+                            };
+                            let reading = bandwidth.map_or_else(
+                                || "FAIL (SNMP unavailable)".into(),
+                                |value| format!("{value:.2} Mbps"),
+                            );
+                            readings.insert(sensor.attachment_key(), reading);
+                            bandwidth_usage = bandwidth.or(bandwidth_usage);
+                        }
+                    }
+
+                    // Synthetic SSL Expiration Probe (Feature 5)
+                    let ssl_status = if dev.sensor_enabled(SensorType::SslCert) {
+                        Some(
+                            monitor_ssl_cert(dev.sensor_target(SensorType::SslCert, &dev.ip)).await,
+                        )
+                    } else {
+                        None
+                    };
+
+                    // Synthetic DNS Resolution Probe (Feature 5)
+                    let dns_status = if dev.sensor_enabled(SensorType::Dns) {
+                        Some(
+                            monitor_dns_resolution(dev.sensor_target(SensorType::Dns, &dev.ip))
+                                .await,
+                        )
+                    } else {
+                        None
+                    };
+
+                    // Database Response Probe (Feature 5)
+                    let db_status = if dev.sensor_enabled(SensorType::Database) {
+                        let port = dev.sensor_port(SensorType::Database).unwrap_or(5432);
+                        Some(
+                            monitor_database_port(
+                                dev.sensor_target(SensorType::Database, &dev.ip),
+                                port,
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+
+                    let ssh_status = if dev.sensor_enabled(SensorType::Ssh) {
+                        Some(
+                            monitor_ssh(
+                                dev.sensor_target(SensorType::Ssh, &dev.ip),
+                                dev.sensor_port(SensorType::Ssh).unwrap_or(22),
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let smtp_status = if dev.sensor_enabled(SensorType::Smtp) {
+                        Some(
+                            monitor_smtp(
+                                dev.sensor_target(SensorType::Smtp, &dev.ip),
+                                dev.sensor_port(SensorType::Smtp).unwrap_or(25),
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let ntp_status = if dev.sensor_enabled(SensorType::Ntp) {
+                        Some(monitor_ntp(dev.sensor_target(SensorType::Ntp, &dev.ip)).await)
+                    } else {
+                        None
+                    };
+                    let ftp_status = if dev.sensor_enabled(SensorType::Ftp) {
+                        Some(
+                            monitor_ftp(
+                                dev.sensor_target(SensorType::Ftp, &dev.ip),
+                                dev.sensor_port(SensorType::Ftp).unwrap_or(21),
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let jitter_status = if dev.sensor_enabled(SensorType::Jitter) {
+                        Some(monitor_jitter(dev.sensor_target(SensorType::Jitter, &dev.ip)).await)
+                    } else {
+                        None
+                    };
+                    let http_latency = if dev.sensor_enabled(SensorType::HttpLatency) {
+                        Some(
+                            monitor_http_latency(dev.sensor_target(
+                                SensorType::HttpLatency,
+                                dev.http_path.as_deref().unwrap_or(&dev.ip),
+                            ))
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let packet_loss = if dev.sensor_enabled(SensorType::PacketLoss) {
+                        Some(
+                            monitor_packet_loss(dev.sensor_target(SensorType::PacketLoss, &dev.ip))
+                                .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let cpu_load = if dev.sensor_enabled(SensorType::CpuLoad) {
+                        Some(
+                            monitor_cpu_load(dev.sensor_target(SensorType::CpuLoad, &dev.ip)).await,
+                        )
+                    } else {
+                        None
+                    };
+                    let disk_space = if dev.sensor_enabled(SensorType::DiskSpace) {
+                        Some(
+                            monitor_disk_space(dev.sensor_target(SensorType::DiskSpace, &dev.ip))
+                                .await,
+                        )
+                    } else {
+                        None
+                    };
+                    let ws_status = if dev.sensor_enabled(SensorType::WebSocket) {
+                        Some(
+                            monitor_websocket(dev.sensor_target(
+                                SensorType::WebSocket,
+                                dev.http_path.as_deref().unwrap_or(&dev.ip),
+                            ))
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
+
+                    let health = scheduled_health(
+                        [
+                            ping,
+                            port,
+                            http_status.as_deref(),
+                            ssl_status.as_deref(),
+                            dns_status.as_deref(),
+                            db_status.as_deref(),
+                            ssh_status.as_deref(),
+                            smtp_status.as_deref(),
+                            ntp_status.as_deref(),
+                            ftp_status.as_deref(),
+                            jitter_status.as_deref(),
+                            http_latency.as_deref(),
+                            packet_loss.as_deref(),
+                            cpu_load.as_deref(),
+                            disk_space.as_deref(),
+                            ws_status.as_deref(),
+                        ]
+                        .into_iter()
+                        .chain(readings.values().map(|reading| Some(reading.as_str()))),
+                    );
+                    (
+                        dev,
+                        health,
+                        ping,
+                        port,
+                        ping_rtt_ms,
+                        http_status,
+                        bandwidth_usage,
+                        ssl_status,
+                        dns_status,
+                        db_status,
+                        ssh_status,
+                        smtp_status,
+                        ntp_status,
+                        ftp_status,
+                        jitter_status,
+                        http_latency,
+                        packet_loss,
+                        cpu_load,
+                        disk_space,
+                        ws_status,
+                        readings,
+                    )
                 })
                 .buffer_unordered(64)
                 .collect::<Vec<_>>()
@@ -2588,9 +2906,10 @@ async fn main() {
             let webhook_target = site_cfg.webhook_url.clone().filter(|u| !u.trim().is_empty());
 
             // Build parent failure lookup (by parent name or IP) for dependency suppression
-            let mut down_parents: std::collections::HashSet<String> = std::collections::HashSet::new();
-            for (d, ping_r, _rtt, http_r, ..) in &check_results {
-                if ping_r == "Down" || ping_r == "Unreachable" || http_r.as_deref() == Some("Down") {
+            let mut down_parents: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            for (d, health, ..) in &check_results {
+                if *health == "Down" {
                     down_parents.insert(d.name.clone());
                     down_parents.insert(d.ip.clone());
                 }
@@ -2604,10 +2923,12 @@ async fn main() {
                 .enumerate()
                 .filter_map(|(i, d)| d.id.clone().map(|id| (id, i)))
                 .collect();
-            device_statuses.retain(|id, _| device_index.contains_key(id));
+            alerted_down_devices.retain(|id| device_index.contains_key(id));
             for (
                 dev,
-                ping_result,
+                health,
+                ping,
+                port,
                 ping_rtt_ms,
                 http_status,
                 bandwidth_usage,
@@ -2624,6 +2945,7 @@ async fn main() {
                 cpu_load,
                 disk_space,
                 ws_status,
+                readings,
             ) in check_results
             {
                 let parent_down = dev
@@ -2631,95 +2953,127 @@ async fn main() {
                     .as_deref()
                     .map(|p| !p.trim().is_empty() && down_parents.contains(p.trim()))
                     .unwrap_or(false);
-                let effective_ping = if dev.paused {
-                    "Paused".to_string()
-                } else if parent_down {
-                    "Paused (Dependency)".to_string()
+                let health = if parent_down && !dev.paused {
+                    "Paused (Dependency)"
                 } else {
-                    ping_result.clone()
+                    health
                 };
+                let Some(id) = dev.id.as_ref() else {
+                    continue;
+                };
+                let Some(device) = device_index
+                    .get(id)
+                    .and_then(|index| devices_locked.get_mut(*index))
+                else {
+                    continue;
+                };
+                if !device.same_monitor_config(&dev) {
+                    continue;
+                }
 
-                let status = device_statuses
-                    .entry(dev.id.clone().unwrap_or_default())
-                    .or_insert_with(DeviceStatus::new);
-                status.update_ping(effective_ping.clone());
-                status.http_status = http_status.clone();
-
-                let is_down_now = !dev.paused
-                    && !parent_down
-                    && (effective_ping == "Down"
-                        || effective_ping == "Unreachable"
-                        || http_status.as_deref() == Some("Down"));
-
-                if !dev.paused && !parent_down && !alerts_suppressed && is_down_now != status.was_down {
-                    status.was_down = is_down_now;
-                    alerted_transitions.insert(dev.id.clone().unwrap_or_default(), is_down_now);
+                if !alerts_suppressed {
+                    match health {
+                        "Down" if alerted_down_devices.insert(id.clone()) => {
+                            alerted_transitions.insert(id.clone(), true);
+                        }
+                        "Up" if alerted_down_devices.remove(id) => {
+                            alerted_transitions.insert(id.clone(), false);
+                        }
+                        _ => {}
+                    }
                 }
 
                 // Persist channel metrics for rolling baseline & anomaly math
                 if let Some(rtt) = ping_rtt_ms {
-                    let _ = db_clone.add_channel_sample(&dev.name, "Ping RTT", rtt, "ms", &effective_ping, &sample_ts);
+                    let _ = db_clone.add_channel_sample(
+                        &dev.name,
+                        "Ping RTT",
+                        rtt,
+                        "ms",
+                        ping.unwrap_or("Checking"),
+                        &sample_ts,
+                    );
                 }
                 if let Some(bw) = bandwidth_usage {
-                    let _ = db_clone.add_channel_sample(&dev.name, "Bandwidth", bw, "Mbps", &effective_ping, &sample_ts);
+                    let _ = db_clone.add_channel_sample(
+                        &dev.name,
+                        "Bandwidth",
+                        bw,
+                        "Mbps",
+                        ping.unwrap_or("Checking"),
+                        &sample_ts,
+                    );
                 }
                 if let Some(lat_s) = &http_latency {
                     let num_s: String = lat_s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
                     if let Ok(val) = num_s.parse::<f64>() {
-                        let _ = db_clone.add_channel_sample(&dev.name, "HTTP TTFB", val, "ms", &effective_ping, &sample_ts);
+                        let _ = db_clone.add_channel_sample(
+                            &dev.name,
+                            "HTTP TTFB",
+                            val,
+                            "ms",
+                            ping.unwrap_or("Checking"),
+                            &sample_ts,
+                        );
                     }
                 }
                 if let Some(jit_s) = &jitter_status {
                     let num_s: String = jit_s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
                     if let Ok(val) = num_s.parse::<f64>() {
-                        let _ = db_clone.add_channel_sample(&dev.name, "Ping Jitter", val, "ms", &effective_ping, &sample_ts);
+                        let _ = db_clone.add_channel_sample(
+                            &dev.name,
+                            "Ping Jitter",
+                            val,
+                            "ms",
+                            ping.unwrap_or("Checking"),
+                            &sample_ts,
+                        );
                     }
                 }
 
-                if let Some(device) = device_index
-                    .get(dev.id.as_deref().unwrap_or(""))
-                    .and_then(|i| devices_locked.get_mut(*i))
-                {
-                    device.ping_status = Some(effective_ping.clone());
-                    device.http_status = http_status.clone();
-                    device.bandwidth_usage = bandwidth_usage;
-                    device.ssl_status = ssl_status.clone();
-                    device.dns_status = dns_status.clone();
-                    device.db_status = db_status.clone();
-                    device.ssh_status = ssh_status.clone();
-                    device.smtp_status = smtp_status.clone();
-                    device.ntp_status = ntp_status.clone();
-                    device.ftp_status = ftp_status.clone();
-                    device.jitter_status = jitter_status.clone();
-                    device.http_latency = http_latency.clone();
-                    device.packet_loss = packet_loss.clone();
-                    device.cpu_load = cpu_load.clone();
-                    device.disk_space = disk_space.clone();
-                    device.ws_status = ws_status.clone();
+                device.ping_status = ping.map(str::to_owned);
+                device.port_status = port.map(str::to_owned);
+                device.health_status = Some(health.to_owned());
+                device.http_status = http_status.clone();
+                device.bandwidth_usage = bandwidth_usage;
+                device.ssl_status = ssl_status.clone();
+                device.dns_status = dns_status.clone();
+                device.db_status = db_status.clone();
+                device.ssh_status = ssh_status.clone();
+                device.smtp_status = smtp_status.clone();
+                device.ntp_status = ntp_status.clone();
+                device.ftp_status = ftp_status.clone();
+                device.jitter_status = jitter_status.clone();
+                device.http_latency = http_latency.clone();
+                device.packet_loss = packet_loss.clone();
+                device.cpu_load = cpu_load.clone();
+                device.disk_space = disk_space.clone();
+                device.ws_status = ws_status.clone();
+                device.sensor_readings = readings;
 
-                    let _ = db_clone.update_device_statuses(
-                        device.id.as_deref().unwrap_or(""),
-                        Some(&effective_ping),
-                        http_status.as_deref(),
-                        bandwidth_usage,
-                        ssl_status.as_deref(),
-                        dns_status.as_deref(),
-                        db_status.as_deref(),
-                        ssh_status.as_deref(),
-                        smtp_status.as_deref(),
-                        ntp_status.as_deref(),
-                        ftp_status.as_deref(),
-                        jitter_status.as_deref(),
-                        http_latency.as_deref(),
-                        packet_loss.as_deref(),
-                        cpu_load.as_deref(),
-                        disk_space.as_deref(),
-                        ws_status.as_deref(),
-                    );
-                }
+                let _ = db_clone.update_device_statuses(
+                    id,
+                    ping,
+                    http_status.as_deref(),
+                    bandwidth_usage,
+                    ssl_status.as_deref(),
+                    dns_status.as_deref(),
+                    db_status.as_deref(),
+                    ssh_status.as_deref(),
+                    smtp_status.as_deref(),
+                    ntp_status.as_deref(),
+                    ftp_status.as_deref(),
+                    jitter_status.as_deref(),
+                    http_latency.as_deref(),
+                    packet_loss.as_deref(),
+                    cpu_load.as_deref(),
+                    disk_space.as_deref(),
+                    ws_status.as_deref(),
+                    port,
+                    health,
+                    &device.sensor_readings,
+                );
             }
-            drop(devices_locked);
-
             let now = Local::now();
             let ts_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
 
@@ -2730,33 +3084,26 @@ async fn main() {
                     .open(LOG_FILE)
                     .map_err(|e| error!("Failed to open monitoring log: {}", e))
                     .ok();
-                let devices_locked = devices_clone.lock().await;
-
                 for dev in devices_locked.iter() {
-                    let status = device_statuses
-                        .get(dev.id.as_deref().unwrap_or(""))
-                        .cloned()
-                        .unwrap_or_else(DeviceStatus::new);
+                    let Some(health) = dev.health_status.as_deref() else {
+                        continue;
+                    };
+                    if matches!(health, "Paused" | "Paused (Dependency)" | "Checking") {
+                        continue;
+                    }
                     let http_status = if dev.sensors.contains(&SensorType::Http)
                         || dev.sensors.contains(&SensorType::Https)
                     {
-                        dev.http_status.as_deref().unwrap_or("Down")
+                        dev.http_status.as_deref().unwrap_or("N/A")
                     } else {
                         "N/A"
                     };
 
-                    let bandwidth = if (dev.sensors.contains(&SensorType::Http)
-                        || dev.sensors.contains(&SensorType::Https)
-                        || dev.sensors.contains(&SensorType::Snmp))
-                        && dev.ping_status.as_deref() == Some("Up")
-                    {
-                        dev.bandwidth_usage
-                            .map_or("N/A".to_string(), |b| format!("{:.2} Mbps", b))
-                    } else {
-                        "N/A".to_string()
-                    };
+                    let bandwidth = dev
+                        .bandwidth_usage
+                        .map_or_else(|| "N/A".to_string(), |b| format!("{b:.2} Mbps"));
 
-                    let ping_status_str = status.ping_status.as_deref().unwrap_or("N/A");
+                    let ping_status_str = dev.ping_status.as_deref().unwrap_or("N/A");
 
                     let log_entry = format!(
                         "{} - {} ({}): Ping: {}, HTTP: {}, Bandwidth: {}\n",
@@ -2770,12 +3117,14 @@ async fn main() {
                     }
 
                     if let Err(e) = db_clone.add_sensor_log(
+                        dev.id.as_deref(),
                         &dev.name,
                         &dev.ip,
                         ping_status_str,
                         http_status,
                         &bandwidth,
                         &ts_str,
+                        Some(health),
                     ) {
                         error!("Failed to persist sensor history: {}", e);
                     }
@@ -2786,7 +3135,10 @@ async fn main() {
                             &dev.name,
                             &dev.ip,
                             &format!("{} ({}) is {}", dev.name, dev.ip, state),
-                            &format!("PING: {} · HTTP: {}", ping_status_str, http_status),
+                            &format!(
+                                "Health: {} · Ping: {} · HTTP: {}",
+                                health, ping_status_str, http_status
+                            ),
                             if *down { "critical" } else { "info" },
                             &ts_str,
                         );
@@ -2795,8 +3147,11 @@ async fn main() {
                             let _ = db_clone.open_incident_ticket(
                                 &dev.name,
                                 &dev.ip,
-                                &format!("{} ({}) unreachable", dev.name, dev.ip),
-                                &format!("Automated incident: PING={}, HTTP={}", ping_status_str, http_status),
+                                &format!("{} ({}) has a monitoring failure", dev.name, dev.ip),
+                                &format!(
+                                    "Automated incident: health={}, ping={}, HTTP={}",
+                                    health, ping_status_str, http_status
+                                ),
                                 "critical",
                             );
                         }
@@ -2808,6 +3163,7 @@ async fn main() {
                                 "device": dev.name,
                                 "ip": dev.ip,
                                 "state": state,
+                                "health": health,
                                 "ping": ping_status_str,
                                 "http": http_status,
                                 "timestamp": ts_str,
@@ -2823,6 +3179,7 @@ async fn main() {
                             continue;
                         }
                         let log_data = email::LogData {
+                            recovered: !down,
                             device_ip: dev.ip.clone(),
                             category: dev.category.clone(),
                             date: now.format("%Y-%m-%d").to_string(),
@@ -3093,8 +3450,6 @@ mod e2e_tests {
         let groups: Vec<DeviceGroup> = client.get("/api/groups").dispatch().await.into_json().await.unwrap();
         assert!(groups.iter().any(|g| g.name == "DMZ Edge"));
 
-        let before_devs: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
-        let new_idx = before_devs.len();
         assert_eq!(
             client.post("/devices").json(&json!({
                 "name": "DMZ GW",
@@ -3105,20 +3460,38 @@ mod e2e_tests {
             })).dispatch().await.status(),
             Status::Ok
         );
-        let probe_res = client.post(format!("/devices/{}/probe", new_idx)).dispatch().await;
+        let inventory: Vec<ModelDevice> = client
+            .get("/devices")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        let id = inventory
+            .into_iter()
+            .find(|d| d.name == "DMZ GW")
+            .unwrap()
+            .id
+            .unwrap();
+        let probe_res = client.post(format!("/devices/{id}/probe")).dispatch().await;
         assert_eq!(probe_res.status(), Status::Ok);
         let probe_body: serde_json::Value = probe_res.into_json().await.unwrap();
         assert!(probe_body["count"].as_u64().unwrap() >= 2);
 
         assert_eq!(
-            client.put(format!("/devices/{}", new_idx)).json(&json!({
-                "name": "DMZ GW",
-                "ip": "127.0.0.1",
-                "category": "DMZ Edge",
-                "sensors": ["Ping"],
-                "prtg_sensors": ["system_uptime"],
-                "paused": true
-            })).dispatch().await.status(),
+            client
+                .put(format!("/devices/{id}"))
+                .json(&json!({
+                    "name": "DMZ GW",
+                    "ip": "127.0.0.1",
+                    "category": "DMZ Edge",
+                    "sensors": ["Ping"],
+                    "prtg_sensors": ["system_uptime"],
+                    "paused": true
+                }))
+                .dispatch()
+                .await
+                .status(),
             Status::Ok
         );
         let devs: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
@@ -3170,6 +3543,7 @@ mod audit_tests {
             (Method::Post, "/api/users"),
             (Method::Delete, "/api/users/missing"),
             (Method::Post, "/api/settings"),
+            (Method::Get, "/api/settings/integrations"),
             (Method::Post, "/api/sensors/test"),
             (Method::Post, "/api/sensors/test-all"),
             (Method::Post, "/api/sensors/push/sample"),
@@ -3259,6 +3633,19 @@ mod audit_tests {
         );
     }
 
+    #[test]
+    fn scheduled_health_distinguishes_service_failures_and_missing_readings() {
+        assert_eq!(scheduled_health([None, Some("TIMEOUT")]), "Down");
+        assert_eq!(scheduled_health([Some("Down"), Some("Up")]), "Down");
+        assert_eq!(scheduled_health([None, Some("Up")]), "Up");
+        assert_eq!(scheduled_health([None, None]), "Checking");
+        assert_eq!(
+            scheduled_health([Some("Up"), Some("Agent Required (SNMP/SSH)")]),
+            "Warning"
+        );
+        assert_eq!(scheduled_health([Some("100.0% packet loss")]), "Down");
+    }
+
     #[rocket::async_test]
     async fn reports_include_all_matching_history() {
         let client = client().await;
@@ -3270,12 +3657,14 @@ mod audit_tests {
         let db = client.rocket().state::<Database>().unwrap();
         for _ in 0..5001 {
             db.add_sensor_log(
+                None,
                 "one",
                 "localhost",
                 "Up",
                 "Down",
                 "0 Mbps",
                 "2026-12-06 00:00:00",
+                None,
             )
             .unwrap();
         }
@@ -3310,10 +3699,14 @@ mod audit_tests {
     #[rocket::async_test]
     async fn status_pages_and_public_visibility() {
         let client = client().await;
-        // Unauthenticated requests to status routes must be rejected
+        // Only explicitly published pages can be viewed without a session.
         assert_eq!(
-            client.get("/status/global-status").dispatch().await.status(),
-            Status::Unauthorized
+            client
+                .get("/status/global-status")
+                .dispatch()
+                .await
+                .status(),
+            Status::NotFound
         );
         assert_eq!(
             client.get("/api/status-pages").dispatch().await.status(),
@@ -3324,9 +3717,31 @@ mod audit_tests {
             .json(&json!({"username":"admin","password_hash":db::TEST_LOGIN}))
             .dispatch()
             .await;
+        let db = client.rocket().state::<Database>().unwrap();
+        let add_device = |name| {
+            client.post("/devices").json(
+                &json!({"name":name,"ip":"private.internal","sensors":["Dns"],"category":"Lab"}),
+            )
+        };
+        assert_eq!(
+            add_device("Public & service").dispatch().await.status(),
+            Status::Ok
+        );
+        assert_eq!(
+            add_device("Private device").dispatch().await.status(),
+            Status::Ok
+        );
+        let id = db
+            .get_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.name == "Public & service")
+            .unwrap()
+            .id
+            .unwrap();
         for public in [true, false] {
             let slug = if public { "published" } else { "draft" };
-            assert_eq!(client.post("/api/status-pages").json(&json!({"title":"Team & services","description":"Lab","slug":slug,"is_public":public})).dispatch().await.status(), Status::Ok);
+            assert_eq!(client.post("/api/status-pages").json(&json!({"title":"Team & services","description":"Lab","slug":slug,"is_public":public,"device_ids":[id]})).dispatch().await.status(), Status::Ok);
         }
         let email_config: serde_json::Value = client
             .get("/api/email/config")
@@ -3339,27 +3754,172 @@ mod audit_tests {
             email_config.get("smtp_password").is_none()
                 && email_config.get("sender_password").is_none()
         );
-        assert!(client
-            .get("/status/published")
-            .dispatch()
-            .await
-            .into_string()
-            .await
-            .unwrap()
-            .contains("Team &amp; services"));
+        let public = client.get("/status/published").dispatch().await;
+        assert_eq!(public.headers().get_one("Cache-Control"), Some("no-store"));
+        let html = public.into_string().await.unwrap();
+        assert!(html.contains("Team &amp; services"));
+        assert!(html.contains("Public &amp; service"));
+        assert!(!html.contains("Private device"));
+        assert!(!html.contains("private.internal"));
         client.post("/api/logout").dispatch().await;
         assert_eq!(
             client.get("/status/draft").dispatch().await.status(),
-            Status::Unauthorized
+            Status::NotFound
         );
         assert_eq!(
             client.get("/status/published").dispatch().await.status(),
-            Status::Unauthorized
+            Status::Ok
         );
         assert_eq!(
             client.get("/api/status-pages").dispatch().await.status(),
             Status::Unauthorized
         );
+        client
+            .post("/api/login")
+            .json(&json!({"username":"admin","password_hash":db::TEST_LOGIN}))
+            .dispatch()
+            .await;
+        let page = db
+            .get_status_pages()
+            .unwrap()
+            .into_iter()
+            .find(|page| page.slug == "published")
+            .unwrap();
+        let updated = client
+            .put(format!("/api/status-pages/{}", page.id))
+            .json(&json!({
+                "title": page.title, "slug": page.slug, "description": page.description,
+                "is_public": false, "device_ids": page.device_ids
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(updated.status(), Status::Ok);
+        client.post("/api/logout").dispatch().await;
+        assert_eq!(
+            client.get("/status/published").dispatch().await.status(),
+            Status::NotFound
+        );
+    }
+
+    #[rocket::async_test]
+    async fn sensor_updates_and_removal_preserve_the_device_and_history() {
+        let client = client().await;
+        client
+            .post("/api/login")
+            .json(&json!({
+                "username": "admin", "password_hash": db::TEST_LOGIN
+            }))
+            .dispatch()
+            .await;
+        let mut device = json!({"name":"sensor-test","ip":"localhost","category":"Lab",
+            "sensors":["Port","Ping"],"prtg_sensors":["snmp_traffic_v2"]});
+        assert_eq!(
+            client
+                .post("/devices")
+                .json(&device)
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        let db = client.rocket().state::<Database>().unwrap();
+        let original = db
+            .get_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.name == "sensor-test")
+            .unwrap();
+        let id = original.id.unwrap();
+        db.add_sensor_log(
+            Some(&id),
+            "sensor-test",
+            "localhost",
+            "Up",
+            "N/A",
+            "N/A",
+            "2026-12-06 12:00:00",
+            Some("Up"),
+        )
+        .unwrap();
+
+        let port = format!("/devices/{id}/sensors/core%3APort");
+        let snmp = format!("/devices/{id}/sensors/prtg%3Asnmp_traffic_v2");
+        assert_eq!(
+            client
+                .put(&port)
+                .json(&json!({"label":"App port","target":"127.0.0.1","port":8443,"paused":true}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        assert_eq!(
+            client
+                .put(&snmp)
+                .json(&json!({"community":"fixture-secret","param":"1.3.6.1.2.1.1.3.0"}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        let visible = client
+            .get("/devices")
+            .dispatch()
+            .await
+            .into_string()
+            .await
+            .unwrap();
+        assert!(!visible.contains("fixture-secret"));
+
+        let edited = db
+            .get_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id.as_deref() == Some(&id))
+            .unwrap();
+        assert_eq!(
+            edited.sensor_target(SensorType::Port, &edited.ip),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            edited.sensor_target(SensorType::Ping, &edited.ip),
+            "localhost"
+        );
+        assert_eq!(edited.sensor_port(SensorType::Port), Some(8443));
+        assert!(!edited.sensor_enabled(SensorType::Port));
+        assert!(edited.sensor_enabled(SensorType::Ping));
+
+        for path in [&port, &snmp, &format!("/devices/{id}/sensors/core%3APing")] {
+            assert_eq!(client.delete(path).dispatch().await.status(), Status::Ok);
+        }
+        assert_eq!(
+            client.delete(&port).dispatch().await.status(),
+            Status::NotFound
+        );
+        let remaining = db
+            .get_devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id.as_deref() == Some(&id))
+            .unwrap();
+        assert!(remaining.sensors.is_empty() && remaining.prtg_sensors.is_empty());
+        assert!(remaining.sensor_settings.is_empty());
+        device["sensors"] = json!([]);
+        device["prtg_sensors"] = json!([]);
+        assert_eq!(
+            client
+                .put(format!("/devices/{id}"))
+                .json(&device)
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        assert!(db
+            .get_sensor_logs(10)
+            .unwrap()
+            .iter()
+            .any(|log| log["device"] == "sensor-test (localhost)"));
     }
 
     #[rocket::async_test]
@@ -3389,6 +3949,39 @@ mod audit_tests {
                 .status(),
             Status::Conflict
         );
+        let db = client.rocket().state::<Database>().unwrap();
+        let id = db
+            .get_devices()
+            .unwrap()
+            .iter()
+            .find(|d| d.name == "audit-test")
+            .unwrap()
+            .id
+            .clone()
+            .unwrap();
+        let path = format!("/devices/{id}");
+        db.add_sensor_log(
+            None,
+            "audit-test",
+            "localhost",
+            "Up",
+            "N/A",
+            "N/A",
+            "2026-12-06 12:00:00",
+            None,
+        )
+        .unwrap();
+        db.add_sensor_log(
+            Some(&id),
+            "audit-test",
+            "localhost",
+            "Up",
+            "N/A",
+            "N/A",
+            "2026-12-06 12:00:01",
+            Some("Down"),
+        )
+        .unwrap();
         device["sensors"] = json!(["invalid"]);
         assert_eq!(
             client
@@ -3404,12 +3997,7 @@ mod audit_tests {
         device["name"] = json!("renamed");
         device["snmp_community"] = json!(null);
         assert_eq!(
-            client
-                .put("/devices/0")
-                .json(&device)
-                .dispatch()
-                .await
-                .status(),
+            client.put(&path).json(&device).dispatch().await.status(),
             Status::Ok
         );
         let devices: Vec<serde_json::Value> = client
@@ -3425,7 +4013,15 @@ mod audit_tests {
             updated["prtg_sensors"],
             json!(["ping_jitter_v2", "ssl_tls_certificate", "rest_json_data"])
         );
-        let db = client.rocket().state::<Database>().unwrap();
+        let report: serde_json::Value = client
+            .get("/api/report?device=renamed")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(report["summary"]["total_checks"], 2);
+        assert_eq!(report["summary"]["failed_checks"], 1);
         assert_eq!(
             db.get_devices()
                 .unwrap()
@@ -3436,23 +4032,22 @@ mod audit_tests {
                 .as_deref(),
             Some("test-only")
         );
+        assert_eq!(client.delete(&path).dispatch().await.status(), Status::Ok);
         assert_eq!(
-            client.delete("/devices/0").dispatch().await.status(),
-            Status::Ok
-        );
-        assert_eq!(
-            client.delete("/devices/0").dispatch().await.status(),
+            client.delete(&path).dispatch().await.status(),
             Status::NotFound
         );
-        let mut settings: SiteSettings = client
+        let mut settings: serde_json::Value = client
             .get("/api/settings")
             .dispatch()
             .await
             .into_json()
             .await
             .unwrap();
-        settings.site_name = "Audit".into();
-        settings.alert_emails_enabled = false;
+        settings["site_name"] = json!("Audit");
+        settings["alert_emails_enabled"] = json!(false);
+        settings["escalation_minutes"] = json!(13);
+        settings["webhook_url"] = json!("https://example.test/secret");
         assert_eq!(
             client
                 .post("/api/settings")
@@ -3462,6 +4057,43 @@ mod audit_tests {
                 .status(),
             Status::Ok
         );
+        assert_eq!(
+            client
+                .post("/api/settings")
+                .json(&json!({"graph_style":"Area"}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        let public: serde_json::Value = client
+            .get("/api/settings")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert!(public.get("webhook_url").is_none());
+        let integrations: serde_json::Value = client
+            .get("/api/settings/integrations")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(integrations["webhook_configured"], true);
+        assert!(integrations.get("webhook_url").is_none());
+        assert_eq!(db.get_site_settings().unwrap().escalation_minutes, 13);
+        assert_eq!(
+            client
+                .post("/api/settings")
+                .json(&json!({"webhook_url":null}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        assert!(db.get_site_settings().unwrap().webhook_url.is_none());
         assert_eq!(db.get_site_settings().unwrap().site_name, "Audit");
         assert!(!db.get_site_settings().unwrap().alert_emails_enabled);
         db.add_maintenance_window("test", "2026-12-06T09:00:00Z", "2026-12-06T10:00:00Z")
@@ -3513,12 +4145,14 @@ mod audit_tests {
             db.update_user_password("admin", "new-test-secret").unwrap();
             assert!(db.session_user(&token).unwrap().is_none());
             db.add_sensor_log(
+                None,
                 "fixture",
                 "localhost",
                 "Up",
                 "Down",
                 "N/A",
                 "2026-12-06 12:00:00",
+                None,
             )
             .unwrap();
             db.add_notification(
@@ -3577,12 +4211,14 @@ mod capacity_tests {
                     .iter()
                     .any(|ch| ch.name == "sample" && ch.numeric_value == Some(n as f64)));
                 db.add_sensor_log(
+                    None,
                     &target,
                     "localhost",
                     "Up",
                     "N/A",
                     "N/A",
                     "2026-12-06 12:00:00",
+                    None,
                 )
                 .unwrap();
             }

@@ -38,19 +38,31 @@ with tempfile.TemporaryDirectory(prefix='rustping-recovery-') as temp:
 
     boot()
     with sqlite3.connect(path) as conn, sqlite3.connect(root / 'backup.db') as backup:
-        conn.execute("INSERT INTO sensor_logs VALUES ('fixture','sample','localhost','Up','Down','N/A','2026-12-06 12:00:00')")
+        conn.execute("INSERT INTO sensor_logs (id, device_name, device_ip, ping_status, http_status, bandwidth, timestamp) VALUES ('fixture','sample','localhost','Up','Down','N/A','2026-12-06 12:00:00')")
         conn.commit()
         conn.backup(backup)
         assert backup.execute('PRAGMA integrity_check').fetchone() == ('ok',)
         assert backup.execute('PRAGMA foreign_key_check').fetchall() == []
     # Reconstruct a pre-session, pre-WebSocket schema in the isolated copy.
     with sqlite3.connect(path) as conn:
+        conn.execute("INSERT INTO status_pages (id, workspace_id, slug, title, description, is_public, created_at) VALUES ('legacy-page', (SELECT id FROM workspaces LIMIT 1), 'legacy', 'Legacy', 'Private in the old release', 1, '2026-12-06')")
         conn.execute('DROP TRIGGER invalidate_password_sessions')
         conn.execute('DROP TABLE sessions')
         conn.execute('ALTER TABLE devices DROP COLUMN ws_status')
+        conn.execute('ALTER TABLE devices DROP COLUMN health_status')
+        conn.execute('ALTER TABLE devices DROP COLUMN port_status')
+        conn.execute('ALTER TABLE devices DROP COLUMN sensor_settings')
+        conn.execute('ALTER TABLE devices DROP COLUMN sensor_readings')
+        conn.execute('DROP INDEX sensor_logs_legacy_identity')
+        conn.execute('ALTER TABLE sensor_logs DROP COLUMN device_id')
+        conn.execute('ALTER TABLE sensor_logs DROP COLUMN health_status')
+        conn.execute('ALTER TABLE status_pages DROP COLUMN device_ids')
     boot()
     with sqlite3.connect(path) as conn:
-        assert 'ws_status' in [c[1] for c in conn.execute('PRAGMA table_info(devices)')]
+        assert {'ws_status', 'health_status', 'port_status', 'sensor_settings', 'sensor_readings'} <= {c[1] for c in conn.execute('PRAGMA table_info(devices)')}
+        assert {'device_id', 'health_status'} <= {c[1] for c in conn.execute('PRAGMA table_info(sensor_logs)')}
+        assert 'device_ids' in {c[1] for c in conn.execute('PRAGMA table_info(status_pages)')}
+        assert conn.execute("SELECT is_public FROM status_pages WHERE id='legacy-page'").fetchone() == (0,)
         assert conn.execute("SELECT COUNT(*) FROM sensor_logs WHERE id='fixture'").fetchone() == (1,)
     with sqlite3.connect(root / 'backup.db') as source, sqlite3.connect(root / 'restored.db') as restored:
         source.backup(restored)
