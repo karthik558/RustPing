@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
 const dir = await mkdtemp(join(tmpdir(), 'rustping-ui-audit-'))
-const routes = ['home', 'login', 'dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'statuspages', 'settings', 'users', 'discovery', 'system_health']
+const routes = ['home', 'login', 'dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health', 'terms', 'privacy', 'help', 'unknown-page']
 try {
   await build({ build: { ssr: 'web/App.vue', outDir: dir, emptyOutDir: false, copyPublicDir: false }, logLevel: 'error' })
   await symlink(resolve('node_modules'), join(dir, 'node_modules'))
@@ -20,7 +20,12 @@ try {
     for (const route of routes) {
       globalThis.window = { location: { hash: '#/' + route } }
       const html = await renderToString(createSSRApp(App))
-      assert.ok(html.length > 1000, route)
+      if (route === 'unknown-page') {
+        assert.match(html, /<h1>Page not found<\/h1>/)
+      } else {
+        assert.ok(html.length > 1000, route)
+        assert.ok(!html.includes('Page not found'), route)
+      }
       assert.ok(!html.includes('NaN'), route)
       console.log(theme, route, html.length)
     }

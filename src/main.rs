@@ -147,6 +147,31 @@ async fn login_page() -> Option<NamedFile> {
         .ok()
 }
 
+#[get("/<page>", rank = 99)]
+async fn information_page(page: &str) -> Option<NamedFile> {
+    match page {
+        "terms" | "privacy" | "help" => index().await,
+        _ => None,
+    }
+}
+
+#[catch(404)]
+async fn not_found(request: &Request<'_>) -> rocket::Either<NamedFile, &'static str> {
+    let path = request.uri().path().as_str();
+    if matches!(request.method(), rocket::http::Method::Get | rocket::http::Method::Head)
+        && !path.starts_with("/api/")
+        && !path.starts_with("/static/")
+        && request.accept().is_some_and(|accept| {
+            accept.iter().any(|media| media.media_type() == &rocket::http::MediaType::HTML)
+        })
+    {
+        if let Some(page) = index().await {
+            return rocket::Either::Left(page);
+        }
+    }
+    rocket::Either::Right("Not found")
+}
+
 // API to get the list of devices from persistent database
 #[get("/devices")]
 async fn get_devices(_auth: Auth, db: &State<Database>) -> Result<Json<Vec<ModelDevice>>, Status> {
@@ -5436,6 +5461,7 @@ fn build_rocket(
             routes![
                 index,
                 login_page,
+                information_page,
                 favicon_ico,
                 favicon_png,
                 apple_touch_icon,
@@ -5547,7 +5573,7 @@ fn build_rocket(
             "/static/app",
             FileServer::new(relative!("static/app"), rocket::fs::Options::Missing),
         )
-        .register("/", catchers![unauthorized])
+        .register("/", catchers![unauthorized, not_found])
 }
 
 #[allow(dead_code)]

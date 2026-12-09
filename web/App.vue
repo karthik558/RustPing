@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue'
 import CustomSelect from './CustomSelect.vue'
+import InfoPage from './InfoPage.vue'
 import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
@@ -20,7 +21,14 @@ import ClusterProbesView from './ClusterProbesView.vue'
 const appRoutes = ['dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.svg'
-const route = ref(window.location.hash.replace('#/', '') || 'login')
+const informationRoutes = ['terms', 'privacy', 'help', '404']
+function readPageRoute() {
+  const { hash, pathname } = window.location
+  const page = hash.startsWith('#/') ? hash.slice(2) || 'home'
+    : pathname?.replace(/^\/|\/$/g, '') || 'home'
+  return [...appRoutes, ...informationRoutes, 'home', 'login'].includes(page) ? page : '404'
+}
+const route = ref(readPageRoute())
 const verifyingSession = ref(
   typeof document !== 'undefined' &&
   typeof window !== 'undefined' &&
@@ -312,6 +320,7 @@ const showLoginPassword = ref(false)
 const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
 const deviceSensorSearch = ref('')
 const deviceSensorCategoryFilter = ref([])
+const deviceSensorPickerView = ref('recommended')
 
 const coreSensorSpecs = [
   { key: 'Ping', name: 'ICMP Ping (Continuous)', group: 'Core · Network', kind: 'core', adapter: 'icmp' },
@@ -374,10 +383,38 @@ const unifiedDeviceSensors = computed(() => {
   return [...coreItems, ...prtgItems]
 })
 
+const sensorUsage = computed(() => {
+  const usage = new Map()
+  for (const { device, sensor } of monitoredSensorRows.value) {
+    const key = sensor.kind + ':' + sensor.key
+    if (!usage.has(key)) usage.set(key, new Set())
+    usage.get(key).add(device.id)
+  }
+  return usage
+})
+
+function sensorDeviceCount(item) {
+  return sensorUsage.value.get(item.uid)?.size || 0
+}
+
+const rankedDeviceSensors = computed(() => [...unifiedDeviceSensors.value].sort((a, b) =>
+  sensorDeviceCount(b) - sensorDeviceCount(a)
+))
+const recommendedDeviceSensors = computed(() => {
+  const used = rankedDeviceSensors.value.filter(item => sensorDeviceCount(item) > 0)
+  if (used.length) return used.slice(0, 6)
+  const starterTypes = ['Ping', 'Https', 'Dns', 'SslCert', 'Port', 'Snmp']
+  return starterTypes.map(key => unifiedDeviceSensors.value.find(item => item.uid === 'core:' + key))
+})
+const deviceHasSensorDefaults = computed(() => deviceForm.sensors.some(sensor =>
+  ['Database', 'WebSocket', 'DiskSpace', 'Snmp', 'Port', 'Ssh', 'Smtp', 'Ftp', 'Http', 'Https', 'HttpLatency', 'SslCert'].includes(sensor)
+))
+
 const visibleDeviceModalSensors = computed(() => {
   const q = deviceSensorSearch.value.trim().toLowerCase()
   const selectedCats = deviceSensorCategoryFilter.value || []
-  return unifiedDeviceSensors.value.filter(item => {
+  const items = deviceSensorPickerView.value === 'recommended' ? recommendedDeviceSensors.value : rankedDeviceSensors.value
+  return items.filter(item => {
     if (selectedCats.length > 0 && !item.categories.some(c => selectedCats.includes(c))) {
       return false
     }
@@ -971,11 +1008,11 @@ const filteredMonitoredSensors = computed(() => {
   )
 })
 const monitoredSensorFilters = [
-  { value: 'all', label: 'All sensors' },
-  { value: 'up', label: 'Up' },
-  { value: 'down', label: 'Down' },
-  { value: 'warning', label: 'Needs attention' },
-  { value: 'paused', label: 'Paused' },
+  { value: 'all', label: 'All sensors', icon: CircleGauge },
+  { value: 'up', label: 'Up', icon: Check },
+  { value: 'down', label: 'Down', icon: Bell },
+  { value: 'warning', label: 'Needs attention', icon: Info },
+  { value: 'paused', label: 'Paused', icon: Pause },
 ]
 const catalogLimit = ref(30)
 const sensorPresets = ref([])
@@ -1043,7 +1080,7 @@ watch([sensorSearch, sensorCategoryFilter, sensorLifecycleFilter], () => { catal
 
 const filteredCatalogSensors = computed(() => {
   const q = sensorSearch.value.trim().toLowerCase()
-  return unifiedDeviceSensors.value.filter(item => {
+  return rankedDeviceSensors.value.filter(item => {
     const support = item.spec?.lifecycle || 'essential'
     if (sensorCategoryFilter.value !== 'all' && !item.categories.includes(sensorCategoryFilter.value)) return false
     if (sensorLifecycleFilter.value === 'opt_in' && !item.spec?.opt_in_required) return false
@@ -2954,6 +2991,7 @@ async function addDevice() {
 async function openAddDeviceModal() {
   isEditingDevice.value = false
   editingDeviceId.value = null
+  deviceSensorPickerView.value = 'recommended'
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
@@ -2971,6 +3009,7 @@ async function editDevice(device) {
   if (!device?.id) return
   isEditingDevice.value = true
   editingDeviceId.value = device.id
+  deviceSensorPickerView.value = 'recommended'
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
@@ -3003,6 +3042,7 @@ async function editDevice(device) {
 
 function closeDeviceModal() {
   showDeviceModal.value = false
+  deviceSensorPickerView.value = 'recommended'
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
@@ -3221,7 +3261,7 @@ function exportLogs() {
 }
 
 function handleHash() {
-  let next = window.location.hash.replace('#/', '')
+  let next = readPageRoute()
   if (!next || next === 'home' || (next === 'login' && isAuthenticated.value)) {
     next = isAuthenticated.value ? 'dashboard' : 'login'
     if (isAuthenticated.value && window.location.hash !== '#/dashboard') {
@@ -3304,7 +3344,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[isApp ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
+  <div class="site" :class="[(isApp || informationRoutes.includes(route)) ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>
@@ -3413,9 +3453,16 @@ onBeforeUnmount(() => {
           <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
         </span>
         <div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div>
+        <nav class="footer-links" aria-label="RustPing information">
+            <a href="/#/terms">Terms &amp; conditions</a>
+            <a href="/#/privacy">Privacy</a>
+            <a href="/#/help">Help &amp; license</a>
+          </nav>
         <small>© 2026 RustPing. All rights reserved.</small>
       </footer>
     </template>
+
+    <InfoPage v-else-if="informationRoutes.includes(route)" :page="route" :signed-in="isAuthenticated" @navigate="go" />
 
     <template v-else-if="route === 'login'">
       <main v-if="verifyingSession" class="auth-page" aria-busy="true"></main>
@@ -3446,6 +3493,11 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <footer class="login-footer">
+          <nav class="footer-links" aria-label="RustPing information">
+            <a href="/#/terms">Terms &amp; conditions</a>
+            <a href="/#/privacy">Privacy</a>
+            <a href="/#/help">Help &amp; license</a>
+          </nav>
           <span>© 2026 RustPing. All rights reserved.</span>
         </footer>
       </main>
@@ -3487,7 +3539,7 @@ onBeforeUnmount(() => {
               <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
             </div>
           </nav>
-          <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small>{{ currentUser?.role }} operator</small></div></div></div>
+          <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
         </aside>
         <div class="app-body">
           <svg width="0" height="0" style="position:absolute">
@@ -3810,7 +3862,7 @@ onBeforeUnmount(() => {
                   <h1>Device &amp; Group Tree</h1>
                   <p>Organize infrastructure into multi-level groups, inspect attached sensors, and manage live channels.</p>
                 </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <div class="panel-actions">
                   <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="showGroupForm = !showGroupForm">
                     <FolderPlus :size="15" /> New Group
                   </button>
@@ -3824,7 +3876,7 @@ onBeforeUnmount(() => {
               <div class="prtg-top-toolbar">
                 <label class="prtg-search-box">
                   <Search :size="15" />
-                  <input v-model="search" placeholder="Filter by keyword, device name, IP, or group..." />
+                  <input v-model="search" aria-label="Filter devices" placeholder="Filter by keyword, device name, IP, or group..." />
                 </label>
                 <div class="prtg-status-pills">
                   <button :class="['prtg-status-chip', {active: statusFilter === 'all'}]" @click="statusFilter = 'all'">
@@ -3864,31 +3916,41 @@ onBeforeUnmount(() => {
                     <input v-model="groupForm.name" placeholder="Group name (e.g. Core Routers, DMZ)..." />
                     <input v-model="groupForm.description" placeholder="Description (optional)" />
                     <button class="signal-button compact" style="min-height:32px;padding:0 12px" @click="createDeviceGroup">Create</button>
-                    <button class="outline-button compact" style="min-height:32px;padding:0 10px" @click="showGroupForm = false"><X :size="14" /></button>
+                    <button type="button" class="outline-button compact" aria-label="Cancel new group" style="min-height:32px;padding:0 10px" @click="showGroupForm = false"><X :size="14" /></button>
                   </div>
 
                   <div class="prtg-tree-body">
                     <div v-for="grp in groupedDeviceTree" :key="grp.name" class="prtg-group-node">
-                      <div :class="['prtg-group-row', {open: isGroupExpanded(grp.name)}]" @click="toggleGroupExpand(grp.name)">
-                        <ChevronDown v-if="isGroupExpanded(grp.name)" :size="15" />
-                        <ChevronRight v-else :size="15" />
-                        <Folder :size="15" style="color:var(--lime)" />
-                        <span class="prtg-group-title">{{ grp.name }}</span>
-                        <div class="prtg-count-strip">
-                          <span v-if="grp.down" class="prtg-badge-down">{{ grp.down }}</span>
-                          <span v-if="grp.warn" class="prtg-badge-warn">{{ grp.warn }}</span>
-                          <span v-if="grp.paused" class="prtg-badge-paused">{{ grp.paused }}</span>
-                          <span class="prtg-badge-up">{{ grp.up }}</span>
-                        </div>
+                      <div :class="['prtg-group-row', {open: isGroupExpanded(grp.name)}]">
                         <button
-                          v-if="grp.record && currentUser?.permissions?.manage_devices"
-                          class="icon-button danger-button"
-                          style="width:22px;height:22px"
-                          :aria-label="`Delete group ${grp.name}`"
-                          @click.stop="deleteDeviceGroup(grp.record)"
+                          type="button"
+                          class="prtg-row-select"
+                          :aria-expanded="isGroupExpanded(grp.name)"
+                          @click="toggleGroupExpand(grp.name)"
                         >
-                          <Trash2 :size="12" />
+                          <ChevronDown v-if="isGroupExpanded(grp.name)" :size="14" aria-hidden="true" />
+                          <ChevronRight v-else :size="14" aria-hidden="true" />
+                          <Folder :size="15" class="prtg-group-icon" aria-hidden="true" />
+                          <span class="prtg-group-title">{{ grp.name }}</span>
+                          <span class="prtg-count-strip">
+                            <span v-if="grp.down" class="prtg-badge-down" :aria-label="`${grp.down} down devices`" :title="`${grp.down} down devices`">{{ grp.down }}</span>
+                            <span v-if="grp.warn" class="prtg-badge-warn" :aria-label="`${grp.warn} warning devices`" :title="`${grp.warn} warning devices`">{{ grp.warn }}</span>
+                            <span v-if="grp.paused" class="prtg-badge-paused" :aria-label="`${grp.paused} paused devices`" :title="`${grp.paused} paused devices`">{{ grp.paused }}</span>
+                            <span class="prtg-badge-up" :aria-label="`${grp.up} up devices`" :title="`${grp.up} up devices`">{{ grp.up }}</span>
+                          </span>
                         </button>
+                        <span v-if="currentUser?.permissions?.manage_devices" class="prtg-tree-action-slot">
+                          <button
+                            v-if="grp.record"
+                            type="button"
+                            class="icon-button prtg-tree-action danger-button"
+                            :aria-label="`Delete group ${grp.name}`"
+                            :title="`Delete group ${grp.name}`"
+                            @click="deleteDeviceGroup(grp.record)"
+                          >
+                            <Trash2 :size="14" aria-hidden="true" />
+                          </button>
+                        </span>
                       </div>
 
                       <div v-if="isGroupExpanded(grp.name)" class="prtg-device-list">
@@ -3900,28 +3962,30 @@ onBeforeUnmount(() => {
                           :key="entry.device.id"
                           :class="['prtg-device-node', {selected: selectedDevice?.id === entry.device.id}]"
                         >
-                          <div class="prtg-device-head" @click="selectTreeDevice(entry.device)">
+                          <div class="prtg-device-head">
                             <button
                               type="button"
-                              class="icon-button"
-                              style="width:22px;height:22px"
+                              class="icon-button prtg-tree-action"
                               :aria-label="`Toggle ${entry.device.name} sensors`"
-                              @click.stop="toggleDeviceExpand(entry.device.id)"
+                              :aria-expanded="isDeviceExpanded(entry.device.id)"
+                              @click="toggleDeviceExpand(entry.device.id)"
                             >
-                              <ChevronDown v-if="isDeviceExpanded(entry.device.id)" :size="12" />
-                              <ChevronRight v-else :size="12" />
+                              <ChevronDown v-if="isDeviceExpanded(entry.device.id)" :size="14" aria-hidden="true" />
+                              <ChevronRight v-else :size="14" aria-hidden="true" />
                             </button>
-                            <Server :size="14" style="color:var(--muted)" />
-                            <div class="prtg-device-meta">
-                              <strong>{{ entry.device.name }}</strong>
-                              <small>{{ entry.device.ip }} · {{ entry.sensors.length }} sensors</small>
-                            </div>
-                            <div class="prtg-count-strip">
-                              <span v-if="entry.down" class="prtg-badge-down">{{ entry.down }}</span>
-                              <span v-if="entry.warn" class="prtg-badge-warn">{{ entry.warn }}</span>
-                              <span v-if="entry.paused" class="prtg-badge-paused">II {{ entry.paused }}</span>
-                              <span v-if="entry.up" class="prtg-badge-up">{{ entry.up }}</span>
-                            </div>
+                            <button type="button" class="prtg-row-select" @click="selectTreeDevice(entry.device)">
+                              <Server :size="14" class="prtg-device-icon" aria-hidden="true" />
+                              <span class="prtg-device-meta">
+                                <strong>{{ entry.device.name }}</strong>
+                                <small>{{ entry.device.ip }} · {{ entry.sensors.length }} {{ entry.sensors.length === 1 ? 'sensor' : 'sensors' }}</small>
+                              </span>
+                              <span class="prtg-count-strip">
+                                <span v-if="entry.down" class="prtg-badge-down" :aria-label="`${entry.down} down sensors`" :title="`${entry.down} down sensors`">{{ entry.down }}</span>
+                                <span v-if="entry.warn" class="prtg-badge-warn" :aria-label="`${entry.warn} warning sensors`" :title="`${entry.warn} warning sensors`">{{ entry.warn }}</span>
+                                <span v-if="entry.paused" class="prtg-badge-paused" :aria-label="`${entry.paused} paused sensors`" :title="`${entry.paused} paused sensors`">{{ entry.paused }}</span>
+                                <span v-if="entry.up" class="prtg-badge-up" :aria-label="`${entry.up} up sensors`" :title="`${entry.up} up sensors`">{{ entry.up }}</span>
+                              </span>
+                            </button>
                           </div>
 
                           <div v-if="isDeviceExpanded(entry.device.id)" class="prtg-sensor-tiles">
@@ -4421,42 +4485,43 @@ onBeforeUnmount(() => {
               </div>
 
               <template v-if="sensorPage === 'monitored'">
-                <div class="sensor-status-filters" role="group" aria-label="Filter by sensor status">
-                  <button
-                    v-for="filter in monitoredSensorFilters"
-                    :key="filter.value"
-                    type="button"
-                    :class="['sensor-status-filter', filter.value]"
-                    :aria-pressed="monitoredSensorStatus === filter.value"
-                    @click="monitoredSensorStatus = filter.value"
-                  >
-                    <span>{{ filter.label }}</span>
-                    <strong>{{ monitoredSensorCounts[filter.value] }}</strong>
-                  </button>
+                <div class="metric-grid sensor-status-filters" role="group" aria-label="Filter by sensor status">
+                  <article v-for="filter in monitoredSensorFilters" :key="filter.value" :class="{selected: monitoredSensorStatus === filter.value}">
+                    <div aria-hidden="true">
+                      <small>{{ filter.label }}</small>
+                      <strong>{{ monitoredSensorCounts[filter.value].toLocaleString() }}</strong>
+                    </div>
+                    <span :class="{warn: filter.value === 'down'}" aria-hidden="true"><component :is="filter.icon" :size="17" /></span>
+                    <button
+                      type="button"
+                      :aria-label="`${filter.label} ${monitoredSensorCounts[filter.value].toLocaleString()}`"
+                      :aria-pressed="monitoredSensorStatus === filter.value"
+                      @click="monitoredSensorStatus = filter.value"
+                    ></button>
+                  </article>
                 </div>
 
                 <div class="panel sensor-directory-tools">
                   <label class="sensor-directory-field">
                     <span>Find a sensor</span>
-                    <input v-model="monitoredSensorSearch" type="search" placeholder="Sensor name, device name, or IP address" />
+                    <span class="sensor-search-control"><Search :size="15" aria-hidden="true" /><input v-model="monitoredSensorSearch" type="search" placeholder="Sensor name, device name, or IP address" /></span>
                   </label>
                   <span class="sensor-result-count">{{ filteredMonitoredSensors.length }} of {{ monitoredSensorCounts.all }} sensors</span>
                 </div>
 
                 <section v-if="filteredMonitoredSensors.length" class="sensor-card-grid" aria-label="Monitored sensors">
                   <article v-for="{ device, sensor } in filteredMonitoredSensors" :key="device.id + ':' + sensor.uid" class="panel sensor-card">
-                    <div class="sensor-card-top">
-                      <span class="sensor-card-icon"><Activity :size="17" aria-hidden="true" /></span>
-                      <span :class="['sensor-badge', sensorStatusBadge[sensor.state]]">{{ sensor.label }}</span>
+                    <div class="panel-title sensor-card-header">
+                      <div>
+                        <h2>{{ sensor.name }}</h2>
+                        <p><Server :size="13" aria-hidden="true" /> {{ device.name }}</p>
+                      </div>
+                      <div class="sensor-card-status"><span :class="['sensor-badge', sensorStatusBadge[sensor.state]]">{{ sensor.label }}</span></div>
                     </div>
-                    <div class="sensor-card-body">
-                      <h2>{{ sensor.name }}</h2>
-                      <p><Server :size="13" aria-hidden="true" /> {{ device.name }}</p>
-                    </div>
-                    <div class="sensor-card-reading">
-                      <span>Latest reading</span>
-                      <strong>{{ sensor.reading }}</strong>
-                    </div>
+                    <dl class="sensor-card-reading">
+                      <dt>Latest reading</dt>
+                      <dd>{{ sensor.reading }}</dd>
+                    </dl>
                     <div class="sensor-card-actions">
                       <button type="button" class="outline-button compact" :aria-label="`${sensor.name} on ${device.name}`" @click="showSensorDetails(device, sensor)">
                         View details <ArrowRight :size="14" />
@@ -4485,7 +4550,7 @@ onBeforeUnmount(() => {
                 <div class="panel sensor-directory-tools">
                   <label class="sensor-directory-field">
                     <span>Find a sensor type</span>
-                    <input v-model="sensorSearch" type="search" placeholder="Search for Ping, DNS, SNMP, HTTP…" />
+                    <span class="sensor-search-control"><Search :size="15" aria-hidden="true" /><input v-model="sensorSearch" type="search" placeholder="Search for Ping, DNS, SNMP, HTTP…" /></span>
                   </label>
                   <div class="sensor-directory-field">
                     <span>Category</span>
@@ -4502,16 +4567,18 @@ onBeforeUnmount(() => {
                 </div>
                 <section v-if="filteredCatalogSensors.length" class="sensor-card-grid" aria-label="Sensor types">
                   <article v-for="item in filteredCatalogSensors.slice(0, catalogLimit)" :key="item.uid" class="panel sensor-card">
-                    <div class="sensor-card-top">
-                      <span class="sensor-card-icon"><CircleGauge :size="18" aria-hidden="true" /></span>
+                    <div class="panel-title sensor-card-header">
+                      <div>
+                        <h2>{{ item.name.replace(' (Continuous)', '') }}</h2>
+                        <p>{{ item.categories.map(category => category.replace('Core · ', '')).join(' · ') }}</p>
+                      </div>
+                    </div>
+                    <div class="sensor-card-status">
                       <span :class="['sensor-badge', { 'prtg-badge-up': item.kind === 'core' || item.spec?.lifecycle === 'live_verified' }]">
                         {{ sensorLifecycleLabels[item.spec?.lifecycle || 'essential'] || item.spec?.lifecycle }}
                       </span>
                     </div>
-                    <div class="sensor-card-body">
-                      <h2>{{ item.name.replace(' (Continuous)', '') }}</h2>
-                      <p>{{ item.categories.map(category => category.replace('Core · ', '')).join(' · ') }}</p>
-                    </div>
+                    <p v-if="sensorDeviceCount(item)" class="sensor-result-count sensor-catalog-usage">Used on {{ sensorDeviceCount(item) }} {{ sensorDeviceCount(item) === 1 ? 'device' : 'devices' }}</p>
                     <div v-if="currentUser?.permissions?.manage_devices" class="sensor-card-actions">
                       <button type="button" class="signal-button compact" :aria-label="`Add ${item.name} to device`" @click="chooseSensorDevice(item)"><Plus :size="14" /> Add to device</button>
                       <button v-if="item.spec" type="button" class="outline-button compact" :aria-label="`Test ${item.name}`" @click="openSensorProbeModal(item.spec)">Test</button>
@@ -4529,30 +4596,28 @@ onBeforeUnmount(() => {
               </template>
 
               <template v-else-if="currentUser?.permissions?.manage_devices">
-                <section class="panel sensor-diagnostics">
-                  <div class="panel-title">
+                <section class="sensor-diagnostics" aria-label="Diagnostic presets">
+                  <div class="panel sensor-directory-tools sensor-diagnostics-header">
                     <div><h2>Diagnostic presets</h2><p>Run preconfigured checks against the targets shown on the cards.</p></div>
                     <button type="button" class="outline-button compact" :disabled="runningAllPresets || !!runningPresetId || !sensorPresets.length" @click="runAllSensorPresets">
                       <RefreshCw :class="{spin: runningAllPresets}" :size="14" /> {{ runningAllPresets ? 'Running presets…' : 'Run all presets' }}
                     </button>
                   </div>
                   <p v-if="presetRunError" class="form-error" role="alert">{{ presetRunError }}</p>
-                  <div v-if="presetLoadError" class="empty-state" role="status">
+                  <div v-if="presetLoadError" class="panel empty-state" role="status">
                     <strong>Diagnostic presets unavailable</strong>
                     <button type="button" class="outline-button compact" @click="loadSensorPresets">Retry</button>
                   </div>
-                  <div v-else-if="!sensorPresets.length" class="empty-state" role="status">{{ presetLoading ? 'Loading diagnostic presets…' : 'No diagnostic presets available' }}</div>
+                  <div v-else-if="!sensorPresets.length" class="panel empty-state" role="status">{{ presetLoading ? 'Loading diagnostic presets…' : 'No diagnostic presets available' }}</div>
                   <div v-else class="sensor-card-grid">
                     <article v-for="preset in sensorPresets" :key="preset.id" class="panel sensor-card">
-                      <div class="sensor-card-top">
-                        <span class="sensor-card-icon"><Activity :size="17" aria-hidden="true" /></span>
-                        <span v-if="presetResults[preset.id]" :class="['sensor-badge', sensorStatusBadge[presetResults[preset.id].status]]">{{ presetResults[preset.id].status }}</span>
+                      <div class="panel-title sensor-card-header">
+                        <div><h2>{{ preset.label }}</h2><p>{{ preset.description }}</p></div>
+                        <div v-if="presetResults[preset.id]" class="sensor-card-status">
+                          <span :class="['sensor-badge', sensorStatusBadge[presetResults[preset.id].status]]">{{ presetResults[preset.id].status }}</span>
+                        </div>
                       </div>
-                      <div class="sensor-card-body">
-                        <h2>{{ preset.label }}</h2>
-                        <p>{{ preset.description }}</p>
-                      </div>
-                      <div class="sensor-card-reading"><span>Target</span><strong>{{ preset.target }}{{ preset.port ? ':' + preset.port : '' }}</strong></div>
+                      <dl class="sensor-card-reading"><dt>Target</dt><dd>{{ preset.target }}{{ preset.port ? ':' + preset.port : '' }}</dd></dl>
                       <div v-if="presetResults[preset.id]" class="preset-result" role="status">
                         <div class="preset-summary">{{ presetResults[preset.id].summary }}</div>
                         <div class="sensor-result-count">{{ presetResults[preset.id].latency_ms }} ms</div>
@@ -5430,6 +5495,11 @@ onBeforeUnmount(() => {
               <img class="brand-mark" style="width:18px;height:18px" :src="brandIcon" alt="" />
               <span>© 2026 RustPing. All rights reserved.</span>
             </div>
+            <nav class="footer-links" aria-label="RustPing information">
+            <a href="/#/terms">Terms &amp; conditions</a>
+            <a href="/#/privacy">Privacy</a>
+            <a href="/#/help">Help &amp; license</a>
+          </nav>
           </footer>
         </div>
       </div>
@@ -5438,25 +5508,6 @@ onBeforeUnmount(() => {
         <section class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="device-modal-title">
           <div class="modal-head"><div><small>{{ isEditingDevice ? 'EDIT MONITOR' : 'NEW MONITOR' }}</small><h2 id="device-modal-title">{{ isEditingDevice ? 'Edit device' : 'Add a device' }}</h2></div><button aria-label="Close" @click="closeDeviceModal"><X :size="19" /></button></div>
           
-          <div class="field-grid">
-            <label>Apply Device Template
-              <div style="margin-top:8px">
-                <CustomSelect
-                  v-model="selectedTemplateId"
-                  min-width="100%"
-                  placeholder="Select template (optional)..."
-                  :options="deviceTemplates.map(t => ({ label: `${t.name} (${(t.sensors?.length || 0) + (t.prtg_sensors?.length || 0)} probes)`, value: t.id }))"
-                  @change="applyDeviceTemplate"
-                />
-              </div>
-            </label>
-            <label>Save Current Selection as Reusable Template
-              <div style="margin-top:8px">
-                <button type="button" class="outline-button" style="width:100%;min-height:42px" @click="saveCurrentAsTemplate">Save as Template</button>
-              </div>
-            </label>
-          </div>
-
           <div class="field-grid" style="margin-top:12px">
             <label>Device name<input v-model="deviceForm.name" placeholder="Core gateway" /></label>
             <label>IP or hostname<input v-model="deviceForm.ip" placeholder="10.0.0.1" /></label>
@@ -5476,17 +5527,34 @@ onBeforeUnmount(() => {
             <label>Parent Device (IP)<input v-model="deviceForm.parent_device" placeholder="Dependency IP (optional)" /></label>
           </div>
 
-          <div class="device-sensor-picker">
-            <div class="dsp-header">
-              <div>
-                <small>ATTACHED SENSORS ({{ selectedModalSensorBadges.length }} SELECTED · {{ unifiedDeviceSensors.length }} AVAILABLE)</small>
+          <details class="device-modal-options">
+            <summary>Device templates</summary>
+            <div class="field-grid">
+            <label>Apply Device Template
+              <div style="margin-top:8px">
+                <CustomSelect
+                  v-model="selectedTemplateId"
+                  min-width="100%"
+                  placeholder="Select template (optional)..."
+                  :options="deviceTemplates.map(t => ({ label: `${t.name} (${(t.sensors?.length || 0) + (t.prtg_sensors?.length || 0)} probes)`, value: t.id }))"
+                  @change="applyDeviceTemplate"
+                />
               </div>
-              <div class="dsp-quick-packs">
-                <span>Quick Packs:</span>
-                <button type="button" @click="applySensorPack('network')">+ Network</button>
-                <button type="button" @click="applySensorPack('web')">+ Web &amp; SSL</button>
-                <button type="button" @click="applySensorPack('infra')">+ Infra &amp; DB</button>
-                <button v-if="selectedModalSensorBadges.length" type="button" class="danger-link" @click="clearAllModalSensors">Clear All</button>
+            </label>
+            <label>Save Current Selection as Reusable Template
+              <div style="margin-top:8px">
+                <button type="button" class="outline-button" style="width:100%;min-height:42px" @click="saveCurrentAsTemplate">Save as Template</button>
+              </div>
+            </label>
+          </div>
+          </details>
+
+          <div class="device-sensor-picker">
+            <div class="device-modal-section-title">
+              <div><h3>Sensors</h3><p>{{ selectedModalSensorBadges.length }} selected</p></div>
+              <div class="view-switch-bar" role="group" aria-label="Device sensor picker">
+                <button type="button" :class="{active: deviceSensorPickerView === 'recommended'}" :aria-pressed="deviceSensorPickerView === 'recommended'" @click="deviceSensorPickerView = 'recommended'; deviceSensorSearch = ''; deviceSensorCategoryFilter = []">{{ sensorUsage.size ? 'Most used' : 'Suggested' }}</button>
+                <button type="button" :class="{active: deviceSensorPickerView === 'all'}" :aria-pressed="deviceSensorPickerView === 'all'" @click="deviceSensorPickerView = 'all'">Browse all</button>
               </div>
             </div>
 
@@ -5503,10 +5571,10 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div class="dsp-toolbar">
+            <div v-if="deviceSensorPickerView === 'all'" class="dsp-toolbar">
               <div class="dsp-search">
                 <Search :size="15" />
-                <input v-model="deviceSensorSearch" placeholder="Search all sensors (e.g. Ping, SSL, SNMP, Modbus, PostgreSQL, HTTP)..." />
+                <input v-model="deviceSensorSearch" type="search" aria-label="Search device sensors" placeholder="Search sensors…" />
               </div>
               <CustomMultiSelect
                 v-model="deviceSensorCategoryFilter"
@@ -5522,21 +5590,23 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <div class="dsp-grid">
+            <div :class="['dsp-grid', {recommended: deviceSensorPickerView === 'recommended'}]">
               <button
                 v-for="item in visibleDeviceModalSensors"
                 :key="item.uid"
                 type="button"
                 class="dsp-item"
                 :class="{ active: isUnifiedSensorSelected(item) }"
+                :aria-pressed="isUnifiedSensorSelected(item)"
                 @click="toggleUnifiedSensor(item)"
               >
                 <span class="dsp-check">
                   <Check v-if="isUnifiedSensorSelected(item)" :size="12" />
                 </span>
                 <span class="dsp-item-body">
-                  <strong>{{ item.name }}</strong>
-                  <small>{{ item.categories[0] }} · {{ item.adapter }}</small>
+                  <strong>{{ item.name.replace(' (Continuous)', '') }}</strong>
+                  <small v-if="sensorDeviceCount(item)">{{ sensorDeviceCount(item) }} {{ sensorDeviceCount(item) === 1 ? 'device' : 'devices' }}</small>
+                  <small v-else>{{ item.categories[0].replace('Core · ', '') }}</small>
                 </span>
                 <span class="dsp-badge" :class="item.kind">{{ item.kind === 'core' ? 'CORE' : 'PRTG' }}</span>
               </button>
@@ -5546,9 +5616,17 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- Dynamic Specific Options per Selected Sensor -->
-            <div v-if="deviceForm.sensors.length > 0" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--line)">
-              <small style="color:var(--lime);display:block;margin-bottom:12px">SPECIFIC SENSOR CONFIGURATION</small>
+            <details class="device-modal-options">
+              <summary>Sensor packs and bulk selection</summary>
+              <div class="panel-actions">
+                <button type="button" class="outline-button compact" @click="applySensorPack('network')">Add network pack</button>
+                <button type="button" class="outline-button compact" @click="applySensorPack('web')">Add web pack</button>
+                <button type="button" class="outline-button compact" @click="applySensorPack('infra')">Add infrastructure pack</button>
+                <button v-if="selectedModalSensorBadges.length" type="button" class="outline-button compact" @click="clearAllModalSensors">Clear selection</button>
+              </div>
+            </details>
+            <details v-if="deviceHasSensorDefaults" class="device-modal-options">
+              <summary>Sensor defaults</summary>
               <div class="field-grid">
                 <label v-if="deviceForm.sensors.includes('Database')">Database Engine
                   <div style="margin-top:8px">
@@ -5580,11 +5658,11 @@ onBeforeUnmount(() => {
                   <input v-model="deviceForm.http_path" placeholder="https://status.example.com" />
                 </label>
               </div>
-            </div>
+            </details>
           </div>
 
-          <div class="enterprise-subsection">
-            <span class="enterprise-kicker">Enterprise Protocols, SNMPv3 &amp; Distributed Probe</span>
+          <details class="device-modal-options">
+            <summary>Advanced connection settings</summary>
             <div class="field-grid">
               <label>SNMP Version
                 <CustomSelect v-model="deviceForm.snmp_version" min-width="100%" :options="snmpVersionOptions" />
@@ -5609,14 +5687,12 @@ onBeforeUnmount(() => {
               <label>WMI / VMware / AWS Access Key ID <input v-model="deviceForm.credential_username" placeholder="Optional WinRM user / AKIA..." /></label>
               <label>WMI / VMware / AWS Secret <input v-model="deviceForm.credential_password" type="password" autocomplete="new-password" :placeholder="isEditingDevice ? 'Leave blank to keep existing' : '••••••••'" /></label>
               <label>AWS / Cloud Region <input v-model="deviceForm.cloud_region" placeholder="us-east-1" /></label>
-              <div style="display:flex;align-items:flex-end">
-                <label class="rp-toggle-box" style="width:100%">
-                  <input type="checkbox" v-model="deviceForm.insecure_tls" />
-                  <span>Allow self-signed TLS (vCenter/Proxmox/Redfish)</span>
-                </label>
-              </div>
+              <label class="rp-toggle-box device-tls-option">
+                <input type="checkbox" v-model="deviceForm.insecure_tls" />
+                <span>Allow self-signed TLS</span>
+              </label>
             </div>
-          </div>
+          </details>
 
           <button class="signal-button modal-action" @click="addDevice">{{ isEditingDevice ? 'Save changes' : 'Begin monitoring' }} <ArrowRight :size="15" /></button>
         </section>
