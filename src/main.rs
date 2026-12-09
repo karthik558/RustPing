@@ -41,11 +41,96 @@ use rocket::response::content::RawText;
 use rocket::serde::Serialize;
 use rocket::shield::{Permission, Shield};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 type SharedDevices = Arc<Mutex<Vec<ModelDevice>>>;
 static LOG_FILE: &str = "rustPing_running.log";
+
+#[derive(Serialize, Clone)]
+struct SystemLogEntry {
+    id: u64,
+    timestamp: String,
+    level: String,
+    target: String,
+    message: String,
+}
+
+static SYSTEM_LOG_BUFFER: OnceLock<std::sync::Mutex<VecDeque<SystemLogEntry>>> = OnceLock::new();
+static SYSTEM_LOG_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn system_log_buffer() -> &'static std::sync::Mutex<VecDeque<SystemLogEntry>> {
+    SYSTEM_LOG_BUFFER.get_or_init(|| std::sync::Mutex::new(VecDeque::with_capacity(500)))
+}
+
+fn record_system_log(level: &str, target: &str, message: String) {
+    let entry = SystemLogEntry {
+        id: SYSTEM_LOG_SEQ.fetch_add(1, Ordering::Relaxed),
+        timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        level: level.to_string(),
+        target: target.to_string(),
+        message,
+    };
+    if std::env::var("RUSTPING_LOG_STDERR").ok().as_deref() == Some("1") {
+        eprintln!("[{} {} {}] {}", entry.timestamp, entry.level, entry.target, entry.message);
+    }
+    if let Ok(mut buf) = system_log_buffer().lock() {
+        if buf.len() >= 500 {
+            buf.pop_front();
+        }
+        buf.push_back(entry);
+    }
+}
+
+struct WebLogSink;
+
+impl log::Log for WebLogSink {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        // Keep third-party crates quiet below Warn, while capturing all RustPing info/warn/error events.
+        if record.level() > log::Level::Warn && !record.target().starts_with("RustPing") {
+            return;
+        }
+        record_system_log(
+            &record.level().to_string(),
+            record.target(),
+            record.args().to_string(),
+        );
+    }
+
+    fn flush(&self) {}
+}
+
+static WEB_LOGGER: WebLogSink = WebLogSink;
+
+fn init_web_logger() {
+    let _ = log::set_logger(&WEB_LOGGER);
+    log::set_max_level(log::LevelFilter::Info);
+}
+
+#[get("/api/system-logs")]
+async fn get_system_logs(_auth: ViewLogs) -> Json<Vec<SystemLogEntry>> {
+    let entries = system_log_buffer()
+        .lock()
+        .map(|buf| buf.iter().rev().cloned().collect())
+        .unwrap_or_default();
+    Json(entries)
+}
+
+#[delete("/api/system-logs")]
+async fn clear_system_logs(_auth: ManageSettings) -> Status {
+    if let Ok(mut buf) = system_log_buffer().lock() {
+        buf.clear();
+    }
+    Status::NoContent
+}
 
 #[get("/")]
 async fn index() -> Option<NamedFile> {
@@ -4315,7 +4400,8 @@ fn build_rocket(
     email_service: EmailService,
     sensor_stores: sensor_lab::SensorRuntimeStores,
 ) -> rocket::Rocket<rocket::Build> {
-    rocket::build()
+    let figment = rocket::Config::figment().merge(("log_level", "off"));
+    rocket::custom(figment)
         .attach(Shield::default().disable::<Permission>())
         .manage(devices)
         .manage(db)
@@ -4356,6 +4442,8 @@ fn build_rocket(
                 get_integration_settings,
                 save_settings,
                 get_audit_logs,
+                get_system_logs,
+                clear_system_logs,
                 get_notifications,
                 delete_notification,
                 clear_notifications,
@@ -4462,7 +4550,7 @@ fn scheduled_health<'a>(readings: impl IntoIterator<Item = Option<&'a str>>) -> 
 
 #[tokio::main]
 async fn main() {
-    env_logger::init();
+    init_web_logger();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--probe") {
         let get_arg = |flag: &str, env_k: &str, def: &str| -> String {
@@ -4600,7 +4688,7 @@ async fn main() {
     });
 
     if let Err(e) = rocket_instance.launch().await {
-        error!("Failed to launch the web server: {}", e);
+        eprintln!("Failed to launch the web server: {}", e);
     }
 }
 
@@ -4652,6 +4740,22 @@ mod e2e_tests {
 
         assert_eq!(client.post("/api/logout").dispatch().await.status(), Status::NoContent);
         assert_eq!(client.get("/api/session").dispatch().await.status(), Status::Unauthorized);
+    }
+
+    #[rocket::async_test]
+    async fn system_logs_require_auth_and_capture_errors() {
+        let client = create_test_client().await;
+        assert_eq!(client.get("/api/system-logs").dispatch().await.status(), Status::Unauthorized);
+
+        record_system_log("ERROR", "RustPing::test", "synthetic web-sink error".to_string());
+        login_test_admin(&client).await;
+
+        let res = client.get("/api/system-logs").dispatch().await;
+        assert_eq!(res.status(), Status::Ok);
+        let items: Vec<serde_json::Value> = res.into_json().await.expect("json");
+        assert!(items.iter().any(|e| e["level"] == "ERROR" && e["message"] == "synthetic web-sink error"));
+
+        assert_eq!(client.delete("/api/system-logs").dispatch().await.status(), Status::NoContent);
     }
 
     #[rocket::async_test]

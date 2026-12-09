@@ -1047,6 +1047,23 @@ const deviceTemplates = ref([])
 const selectedTemplateId = ref('')
 const incidentTickets = ref([])
 const logsTab = ref('events')
+const systemLogs = ref([])
+const systemLogLevel = ref('ALL')
+const systemLogSearch = ref('')
+const systemLogsErrorCount = computed(() => systemLogs.value.filter(l => l.level === 'ERROR').length)
+const filteredSystemLogs = computed(() => {
+  const q = systemLogSearch.value.trim().toLowerCase()
+  return systemLogs.value.filter(item => {
+    if (systemLogLevel.value !== 'ALL' && item.level !== systemLogLevel.value) return false
+    if (!q) return true
+    return (
+      String(item.message || '').toLowerCase().includes(q) ||
+      String(item.target || '').toLowerCase().includes(q) ||
+      String(item.level || '').toLowerCase().includes(q) ||
+      String(item.timestamp || '').toLowerCase().includes(q)
+    )
+  })
+})
 const remoteProbes = ref([])
 const flowToplists = reactive({
   total_packets: 0,
@@ -2585,6 +2602,27 @@ async function clearLogs() {
   }
 }
 
+async function loadSystemLogs() {
+  try {
+    const res = await fetch('/api/system-logs', { headers: { Accept: 'application/json' } })
+    if (res.ok) systemLogs.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+async function clearSystemLogs() {
+  try {
+    const res = await fetch('/api/system-logs', { method: 'DELETE' })
+    if (res.ok) {
+      systemLogs.value = []
+      flash('System & error logs cleared.')
+    } else {
+      flash('Failed to clear system logs.')
+    }
+  } catch {
+    flash('Could not clear system logs.')
+  }
+}
+
 async function loadUsers() {
   if (!currentUser.value?.permissions?.manage_users) return
   const res = await fetch('/api/users')
@@ -2649,6 +2687,7 @@ async function logout() {
   appUsers.value = []
   devices.value = []
   logs.value = []
+  systemLogs.value = []
   go('home')
 }
 
@@ -3020,7 +3059,7 @@ async function refreshData() {
   await loadDevices()
   await loadNotifications()
   if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
-  if (route.value === 'logs') { await loadLogs(); await loadTickets() }
+  if (route.value === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
@@ -3033,7 +3072,7 @@ watch(route, async next => {
   await loadDevices()
   await loadNotifications()
   if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
-  if (next === 'logs') { await loadLogs(); await loadTickets() }
+  if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
@@ -4935,6 +4974,7 @@ onBeforeUnmount(() => {
                   <div class="view-switch-bar">
                     <button :class="{active: logsTab === 'events'}" @click="logsTab = 'events'">Event Stream</button>
                     <button :class="{active: logsTab === 'tickets'}" @click="logsTab = 'tickets'; loadTickets()">Incident Tickets ({{ openTicketsCount }})</button>
+                    <button :class="{active: logsTab === 'system'}" @click="logsTab = 'system'; loadSystemLogs()">System &amp; Errors ({{ systemLogsErrorCount }})</button>
                   </div>
                   <button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button>
                   <button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button>
@@ -4946,7 +4986,34 @@ onBeforeUnmount(() => {
                 <article><div><small>FAILED CHECKS</small><strong>{{ logs.filter(l => l.down).length }}</strong></div><span class="warn"><Bell :size="18" /></span><p>Incidents or host timeouts</p></article>
                 <article><div><small>OPEN TICKETS</small><strong>{{ openTicketsCount }}</strong></div><span><ShieldCheck :size="18" /></span><p>Automated incident queue</p></article>
               </section>
-              <template v-if="logsTab === 'tickets'">
+              <template v-if="logsTab === 'system'">
+                <div class="table-tools" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                  <label style="flex: 1; min-width: 240px;"><Search :size="16" /><input v-model="systemLogSearch" placeholder="Filter system &amp; error messages..." /></label>
+                  <div style="display: flex;">
+                    <button type="button" :class="{active: systemLogLevel === 'ALL'}" @click="systemLogLevel = 'ALL'">All</button>
+                    <button type="button" :class="{active: systemLogLevel === 'ERROR'}" @click="systemLogLevel = 'ERROR'">Errors ({{ systemLogsErrorCount }})</button>
+                    <button type="button" :class="{active: systemLogLevel === 'WARN'}" @click="systemLogLevel = 'WARN'">Warnings</button>
+                    <button type="button" :class="{active: systemLogLevel === 'INFO'}" @click="systemLogLevel = 'INFO'">Info</button>
+                  </div>
+                  <button type="button" class="outline-button compact" @click="loadSystemLogs"><RefreshCw :size="14" /> Refresh</button>
+                  <button v-if="currentUser?.permissions?.manage_settings" type="button" class="outline-button compact danger-button" style="color:var(--red);border-color:var(--red);" @click="clearSystemLogs"><Eraser :size="14" /> Clear</button>
+                </div>
+                <section class="terminal-log">
+                  <div class="log-head"><span class="live-dot"></span><b>SYSTEM &amp; ENGINE LOGS</b><small>{{ filteredSystemLogs.length }} entries</small></div>
+                  <div class="log-line" v-for="entry in filteredSystemLogs" :key="entry.id" style="grid-template-columns: 155px 64px 190px 1fr;">
+                    <span>{{ entry.timestamp }}</span>
+                    <b :class="{down: entry.level === 'ERROR'}" :style="entry.level === 'WARN' ? 'color:#f5a623' : ''">{{ entry.level }}</b>
+                    <em style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="entry.target">{{ entry.target }}</em>
+                    <strong style="word-break:break-word">{{ entry.message }}</strong>
+                  </div>
+                  <div v-if="!filteredSystemLogs.length" class="empty-state">
+                    <ShieldCheck :size="24" />
+                    <strong>No system errors or log entries</strong>
+                    <span>Runtime engine logs and errors appear here instead of the terminal.</span>
+                  </div>
+                </section>
+              </template>
+              <template v-else-if="logsTab === 'tickets'">
                 <section class="data-table">
                   <div class="table-row table-head"><span>Incident</span><span>Device / IP</span><span>Severity</span><span>Status</span><span>Assignee</span><span style="text-align:right">Actions</span></div>
                   <div v-for="t in incidentTickets" :key="t.id" class="table-row">
