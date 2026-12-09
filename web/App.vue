@@ -8,7 +8,7 @@ import {
   CloudCog, Database, Download, Eye, EyeOff, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, Lock, LogOut,
   Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
-  PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
+  PieChart, Wifi, Users, Pencil, Map as MapIcon, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
   ZoomIn, ZoomOut, Maximize2, Calendar, LayoutGrid
 } from 'lucide-vue-next'
 import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
@@ -695,8 +695,6 @@ function getDeviceSensorStatus(device, sensorName, kind, attachmentId = null) {
 
 function getDeviceAttachedSensors(device) {
   if (!device) return []
-  const catalogById = Object.create(null)
-  sensorCatalog.value.forEach(s => { catalogById[s.id] = s })
   const instances = [...(device.sensor_instances || [])]
   ;(device.sensors || []).forEach(key => {
     const uid = `core:${key}`
@@ -728,7 +726,7 @@ function getDeviceAttachedSensors(device) {
         ...status
       }
     }
-    const meta = catalogById[att.sensor_id]
+    const meta = sensorCatalogById.value.get(att.sensor_id)
     const base = meta?.name || att.sensor_id
     return {
       uid: att.id,
@@ -890,6 +888,7 @@ async function loadSystemInfo() {
 // SENSORS
 // ==========================================
 const sensorCatalog = ref([])
+const sensorCatalogById = computed(() => new Map(sensorCatalog.value.map(spec => [spec.id, spec])))
 const sensorCatalogError = ref(false)
 let sensorCatalogRequest
 const sensorPage = ref('monitored')
@@ -898,10 +897,15 @@ const sensorAttachDeviceId = ref('')
 const sensorAttachDevices = computed(() => {
   const item = sensorToAttach.value
   if (!item) return []
-  return devices.value
-    .filter(device => !getDeviceAttachedSensors(device).some(sensor => sensor.kind === item.kind && sensor.key === item.key))
-    .map(device => ({ label: device.name + ' · ' + device.ip, value: device.id }))
+  return devices.value.map(device => {
+    const existing = getDeviceAttachedSensors(device).find(sensor => sensor.kind === item.kind && sensor.key === item.key)
+    const label = device.name + ' · ' + device.ip + (existing ? ' · Already attached' : '')
+    return { value: device.id, label, device, existing }
+  })
 })
+const selectedSensorAttachDevice = computed(() =>
+  sensorAttachDevices.value.find(option => option.value === sensorAttachDeviceId.value)
+)
 const sensorStatusBadge = {
   up: 'prtg-badge-up',
   warning: 'prtg-badge-warn',
@@ -1048,16 +1052,21 @@ function showSensorPage(page) {
 
 function chooseSensorDevice(item) {
   sensorToAttach.value = item
-  sensorAttachDeviceId.value = sensorAttachDevices.value[0]?.value || ''
+  const options = sensorAttachDevices.value
+  sensorAttachDeviceId.value = (options.find(option => !option.existing) || options[0])?.value || ''
 }
 
 function prepareSensorAttachment(newDevice = false) {
   const item = sensorToAttach.value
-  const device = devices.value.find(entry => entry.id === sensorAttachDeviceId.value)
-  if (!item || (!newDevice && (!device || !sensorAttachDevices.value.some(option => option.value === device.id)))) return
+  const selected = selectedSensorAttachDevice.value
+  if (!item || (!newDevice && !selected)) return
   sensorToAttach.value = null
+  if (!newDevice && selected.existing) {
+    showSensorDetails(selected.device, selected.existing)
+    return
+  }
   if (newDevice) openAddDeviceModal()
-  else editDevice(device)
+  else editDevice(selected.device)
   if (!isUnifiedSensorSelected(item)) toggleUnifiedSensor(item)
 }
 
@@ -1737,17 +1746,14 @@ const categoryStats = computed(() => {
     .sort((a, b) => b.count - a.count)
 })
 
-const sensorStats = computed(() => {
-  let ping = 0, http = 0, infra = 0, telemetry = 0
-  devices.value.forEach(d => {
-    const s = Array.isArray(d.sensors) ? d.sensors : []
-    if (s.includes('Ping') || s.includes('Jitter') || s.includes('PacketLoss') || s.includes('Dns')) ping++
-    if (s.includes('Http') || s.includes('Https') || s.includes('HttpLatency') || s.includes('SslCert') || s.includes('WebSocket')) http++
-    if (s.includes('Port') || s.includes('Database') || s.includes('Ssh') || s.includes('Smtp') || s.includes('Ftp') || s.includes('Ntp') || s.includes('Snmp')) infra++
-    if (s.includes('CpuLoad') || s.includes('DiskSpace') || s.includes('Bandwidth')) telemetry++
-  })
-  const total = ping + http + infra + telemetry
-  return { ping, http, infra, telemetry, total }
+const sensorInventory = computed(() => {
+  const types = new Set()
+  const hosts = new Set()
+  for (const { device, sensor } of monitoredSensorRows.value) {
+    types.add(sensor.kind + ':' + sensor.key)
+    hosts.add(device.id)
+  }
+  return { types: types.size, devices: hosts.size }
 })
 
 let refreshTimer
@@ -3367,7 +3373,7 @@ onBeforeUnmount(() => {
             <div class="nav-primary" role="group" aria-label="Monitoring">
               <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
               <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ devices.length }}</b></button>
-              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
+              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
               <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
@@ -3465,7 +3471,7 @@ onBeforeUnmount(() => {
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
                 <article :title="`Operational devices: ${onlineCount} (${health == null ? 'no data' : health + '% healthy'})`" @click="go('devices'); statusFilter = 'online'"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="18" /></span><p><b>{{ health == null ? '—' : health + '%' }}</b> network health</p></article>
                 <article :title="`Active incidents: ${offlineCount} offline`" @click="go('devices'); statusFilter = 'offline'"><div><small>INCIDENTS</small><strong>{{ offlineCount.toString().padStart(2,'0') }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: offlineCount}">{{ offlineCount ? 'Requires attention' : 'No active incidents' }}</p></article>
-                <article :title="`Rolling uptime: ${uptimePercent}%`"><div><small>UPTIME</small><strong>{{ uptimePercent }}<sup>%</sup></strong></div><span><CircleGauge :size="18" /></span><p><b>{{ sensorStats.total }}</b> active probes</p></article>
+                <article :title="`Rolling uptime: ${uptimePercent}%`"><div><small>UPTIME</small><strong>{{ uptimePercent }}<sup>%</sup></strong></div><span><CircleGauge :size="18" /></span><p><b>{{ lastDeviceRead ? monitoredSensorCounts.all.toLocaleString() : '—' }}</b> sensor instances</p></article>
               </section>
               <section class="dashboard-grid">
                 <!-- Row 1: Balanced 6 + 6 Time-Series Charts -->
@@ -3571,26 +3577,27 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
-                <article class="panel span-4">
-                  <div class="panel-title"><div><small>CAPABILITIES</small><h2>Sensors Active</h2></div><span>{{ sensorStats.total }} TOTAL</span></div>
-                  <div class="sensor-bars-wrap">
-                    <div class="cat-row">
-                      <div class="cat-label"><strong>Network (Ping / DNS / Jitter)</strong><span>{{ sensorStats.ping }}</span></div>
-                      <div class="cat-bar"><i :style="{ width: `${sensorStats.total ? Math.round((sensorStats.ping / sensorStats.total) * 100) : 0}%` }"></i></div>
-                    </div>
-                    <div class="cat-row">
-                      <div class="cat-label"><strong>Web &amp; SSL (HTTP / HTTPS / WS)</strong><span>{{ sensorStats.http }}</span></div>
-                      <div class="cat-bar"><i class="bar-blue" :style="{ width: `${sensorStats.total ? Math.round((sensorStats.http / sensorStats.total) * 100) : 0}%` }"></i></div>
-                    </div>
-                    <div class="cat-row">
-                      <div class="cat-label"><strong>Ports &amp; Infra (DB / SSH / SMTP)</strong><span>{{ sensorStats.infra }}</span></div>
-                      <div class="cat-bar"><i class="bar-amber" :style="{ width: `${sensorStats.total ? Math.round((sensorStats.infra / sensorStats.total) * 100) : 0}%` }"></i></div>
-                    </div>
-                    <div class="cat-row">
-                      <div class="cat-label"><strong>Host Telemetry (CPU / Disk / BW)</strong><span>{{ sensorStats.telemetry }}</span></div>
-                      <div class="cat-bar"><i :style="{ width: `${sensorStats.total ? Math.round((sensorStats.telemetry / sensorStats.total) * 100) : 0}%` }"></i></div>
-                    </div>
+                <article class="panel span-4" aria-labelledby="overview-sensors-title">
+                  <div class="panel-title">
+                    <div><h2 id="overview-sensors-title">Sensor inventory</h2></div>
+                    <button type="button" class="outline-button compact" @click="showSensorPage('monitored'); go('sensors')">View sensors</button>
                   </div>
+                  <template v-if="lastDeviceRead">
+                    <div class="sensor-overview-total">
+                      <strong>{{ monitoredSensorCounts.all.toLocaleString() }}</strong>
+                      <span>Sensor instances</span>
+                      <small>{{ sensorInventory.types.toLocaleString() }} sensor types across {{ sensorInventory.devices.toLocaleString() }} {{ sensorInventory.devices === 1 ? 'device' : 'devices' }}</small>
+                    </div>
+                    <div class="sensor-bars-wrap" aria-label="Sensor instances by status">
+                      <div v-for="filter in monitoredSensorFilters.slice(1)" :key="filter.value" class="cat-row">
+                        <div class="cat-label"><strong>{{ filter.label }}</strong><span>{{ monitoredSensorCounts[filter.value].toLocaleString() }}</span></div>
+                        <div class="cat-bar" aria-hidden="true">
+                          <i :class="'sensor-overview-bar-' + filter.value" :style="{ width: (monitoredSensorCounts.all ? monitoredSensorCounts[filter.value] / monitoredSensorCounts.all * 100 : 0) + '%' }"></i>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                  <div v-else class="empty-inline" role="status">{{ deviceReadError ? 'Sensor counts unavailable' : 'Loading sensor counts…' }}</div>
                 </article>
 
                 <!-- Row 3: Added Overview Graphs (6 + 6) -->
@@ -4759,7 +4766,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="!mappedTopologyNodes.nodes.length" class="empty-state" style="padding-top: 200px;">
-                    <Map :size="36" style="margin-bottom: 15px; opacity: 0.5" />
+                    <MapIcon :size="36" style="margin-bottom: 15px; opacity: 0.5" />
                     <strong>No topology nodes found</strong>
                     <span>Add inventory devices to link them in the graph.</span>
                   </div>
@@ -5529,10 +5536,11 @@ onBeforeUnmount(() => {
             <span>Device</span>
             <CustomSelect v-model="sensorAttachDeviceId" label="Device" min-width="0" :options="sensorAttachDevices" />
           </div>
-          <p v-else>{{ devices.length ? 'This sensor type is already attached to every device.' : 'Create a device to start monitoring this sensor.' }}</p>
+          <p v-else>Create a device to start monitoring this sensor.</p>
+          <p v-if="selectedSensorAttachDevice?.existing" class="sensor-result-count">This device already has this sensor type attached.</p>
           <div class="sensor-card-actions sensor-attach-actions">
             <button type="button" class="outline-button compact" @click="prepareSensorAttachment(true)">Create device</button>
-            <button v-if="sensorAttachDevices.length" type="button" class="signal-button compact" :disabled="!sensorAttachDeviceId" @click="prepareSensorAttachment()">Continue to device settings <ArrowRight :size="14" /></button>
+            <button v-if="sensorAttachDevices.length" type="button" class="signal-button compact" :disabled="!sensorAttachDeviceId" @click="prepareSensorAttachment()">{{ selectedSensorAttachDevice?.existing ? 'View existing sensor' : 'Continue to device settings' }} <ArrowRight :size="14" /></button>
           </div>
         </section>
       </div>

@@ -1928,6 +1928,24 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   padding: 2px 7px;
   background: rgba(148, 163, 184, 0.08);
 }
+.sensor-overview-total {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 16px;
+  color: var(--muted-2);
+}
+.sensor-overview-total strong {
+  color: var(--lime);
+  font-size: 32px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.sensor-overview-total span { font-size: 13px; font-weight: 600; }
+.sensor-overview-total small { color: var(--muted); font-size: 11px; }
+.cat-bar i.sensor-overview-bar-down { background: var(--danger); }
+.cat-bar i.sensor-overview-bar-warning { background: #d97706; }
+.cat-bar i.sensor-overview-bar-paused { background: var(--blue); }
+
 .sensor-page-switch { margin-bottom: 16px; }
 .sensor-status-filters {
   display: grid;
