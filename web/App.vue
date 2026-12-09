@@ -44,16 +44,20 @@ const selectedCategoryFilter = ref('all')
 
 // SLA & Reports Filter State (Real Data + Custom Date Range)
 function isoDateOffset(daysAgo) {
-  const d = new Date(Date.now() - daysAgo * 86400000)
+  const d = new Date()
+  d.setDate(d.getDate() - daysAgo)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 const reportPreset = ref('7d')
-const reportStartDate = ref(isoDateOffset(7))
+const reportStartDate = ref(isoDateOffset(6))
 const reportEndDate = ref(isoDateOffset(0))
 const selectedReportCategory = ref('all')
 const selectedReportDevice = ref('all')
 const reportLogFilter = ref('all')
+const reportView = ref('availability')
+const reportSort = ref('name')
+let reportRequest = 0
 const reportLoading = ref(false)
 const reportData = reactive({
   summary: {
@@ -69,7 +73,8 @@ const reportData = reactive({
     avg_bandwidth_mbps: null
   },
   devices: [],
-  logs: []
+  logs: [],
+  daily: []
 })
 
 function applyReportPreset(preset) {
@@ -79,10 +84,10 @@ function applyReportPreset(preset) {
     reportStartDate.value = today
     reportEndDate.value = today
   } else if (preset === '7d') {
-    reportStartDate.value = isoDateOffset(7)
+    reportStartDate.value = isoDateOffset(6)
     reportEndDate.value = today
   } else if (preset === '30d') {
-    reportStartDate.value = isoDateOffset(30)
+    reportStartDate.value = isoDateOffset(29)
     reportEndDate.value = today
   } else if (preset === 'all') {
     reportStartDate.value = ''
@@ -105,6 +110,7 @@ const reportFilteredDevices = computed(() => {
 })
 
 async function loadReportData() {
+  const request = ++reportRequest
   reportLoading.value = true
   try {
     const params = new URLSearchParams()
@@ -116,16 +122,20 @@ async function loadReportData() {
     const res = await fetch(`/api/report?${params.toString()}`, { headers: { Accept: 'application/json' } })
     if (!res.ok) throw new Error('Report request failed')
     const data = await res.json()
+    if (request !== reportRequest) return
     Object.assign(reportData.summary, data.summary || {})
     reportData.devices = data.devices || []
     reportData.logs = data.logs || []
+    reportData.daily = data.daily || []
   } catch {
+    if (request !== reportRequest) return
     reportData.devices = []
     reportData.logs = []
+    reportData.daily = []
     reportData.summary = { uptime_pct: null, avg_bandwidth_mbps: null, total_checks: 0, passed_checks: 0, failed_checks: 0, online_count: 0, offline_count: 0 }
     flash('Report data is unavailable.')
   } finally {
-    reportLoading.value = false
+    if (request === reportRequest) reportLoading.value = false
   }
 }
 
@@ -136,33 +146,45 @@ const reportDisplayedLogs = computed(() => {
   return reportData.logs
 })
 
+const reportDeviceRows = computed(() => [...reportData.devices].sort((a, b) => {
+  if (reportSort.value === 'failures') return b.failed_checks - a.failed_checks || a.name.localeCompare(b.name)
+  return a.name.localeCompare(b.name)
+}))
+const reportBandwidthRows = computed(() => reportData.devices.filter(device => device.bandwidth_samples > 0)
+  .sort((a, b) => b.peak_bandwidth_mbps - a.peak_bandwidth_mbps || a.name.localeCompare(b.name)))
+
 function exportReportCsv() {
-  const rows = [
-    ['Device Name', 'IP Address', 'Category', 'Current Status', 'Total Checks', 'Passed', 'Failed', 'Uptime SLA %', 'Avg Bandwidth (Mbps)', 'Last Checked']
-  ]
-  reportData.devices.forEach(d => {
-    rows.push([
-      `"${(d.name || '').replace(/"/g, '""')}"`,
-      d.ip,
-      `"${(d.category || '').replace(/"/g, '""')}"`,
-      d.current_status,
-      d.total_checks,
-      d.passed_checks,
-      d.failed_checks,
-      `${d.uptime_pct}%`,
-      d.avg_bandwidth_mbps != null ? d.avg_bandwidth_mbps : 'N/A',
-      d.last_checked || '—'
-    ])
-  })
-  const csv = rows.map(r => r.join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
+  let rows
+  if (reportView.value === 'daily') {
+    rows = [
+      ['Date', 'Checks', 'Failed', 'Check success %', 'Bandwidth samples', 'Average Mbps', 'Peak Mbps'],
+      ...reportData.daily.map(d => [d.date, d.total_checks, d.failed_checks, d.uptime_pct,
+        d.bandwidth_samples, d.avg_bandwidth_mbps, d.peak_bandwidth_mbps])
+    ]
+  } else if (reportView.value === 'bandwidth') {
+    rows = [
+      ['Device', 'IP Address', 'Category', 'Bandwidth samples', 'Average Mbps', 'Peak Mbps', 'Last Check'],
+      ...reportBandwidthRows.value.map(d => [d.name, d.ip, d.category, d.bandwidth_samples,
+        d.avg_bandwidth_mbps, d.peak_bandwidth_mbps, d.last_checked])
+    ]
+  } else {
+    rows = [
+      ['Device', 'IP Address', 'Category', 'Current Status', 'Checks', 'Passed', 'Failed', 'Check success %', 'Average Mbps', 'Last Check'],
+      ...reportDeviceRows.value.map(d => [d.name, d.ip, d.category, d.current_status, d.total_checks,
+        d.passed_checks, d.failed_checks, d.uptime_pct, d.avg_bandwidth_mbps, d.last_checked])
+    ]
+  }
+  const csv = rows.map(row => row.map(cell => {
+    const value = String(cell ?? '')
+    const safe = typeof cell === 'string' && /^[\s]*[=+@-]/.test(value) ? `'${value}` : value
+    return `"${safe.replace(/"/g, '""')}"`
+  }).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
   const a = document.createElement('a')
   a.href = url
-  a.download = `rustping-sla-report-${reportStartDate.value || 'all'}-to-${reportEndDate.value || 'now'}.csv`
+  a.download = `rustping-${reportView.value}-${reportStartDate.value || 'all'}-to-${reportEndDate.value || 'now'}.csv`
   a.click()
   URL.revokeObjectURL(url)
-  flash('SLA data report exported as CSV.')
 }
 
 function generateCustomReport() {
@@ -1169,7 +1191,8 @@ function showGraphHover(e, title, val, sub) {
   hoverTooltip.visible = true
 }
 
-function handleGraphMouseMove(e, dataset, titlePrefix, unit, subInfo) {
+function handleGraphMouseMove(e, dataset, titlePrefix, unit, subInfo, timestamps = chartTimestamps.value) {
+  if (!dataset.length) return
   const container = e.currentTarget
   const rect = container.getBoundingClientRect()
   const mouseX = Math.min(Math.max(0, e.clientX - rect.left), rect.width)
@@ -1177,10 +1200,10 @@ function handleGraphMouseMove(e, dataset, titlePrefix, unit, subInfo) {
   const index = Math.min(Math.max(0, Math.floor(percent * dataset.length)), dataset.length - 1)
   const val = dataset[index]
 
-  const timestamp = chartTimestamps.value[index] || new Date().toLocaleTimeString('en-US', { hour12: false })
+  const timestamp = timestamps[index] || new Date().toLocaleTimeString('en-US', { hour12: false })
 
   let displayVal = val
-  if (typeof val === 'number' && unit === 'Mbps') displayVal = `${val.toFixed(1)} Mbps`
+  if (typeof val === 'number' && unit === 'Mbps') displayVal = `${Number(val.toPrecision(3))} Mbps`
   else if (typeof val === 'number' && unit === 'ms') displayVal = `${val} ms`
   else if (typeof val === 'boolean') displayVal = val ? '100% Operational' : 'Incident Logged'
 
@@ -1313,11 +1336,63 @@ const chartAxisLabels = computed(() => {
   return picks.map(t => formatClockTime(t))
 })
 
-const throughputData = ref([])
-const throughputMax = computed(() => {
-  const max = Math.max(...throughputData.value, 2)
-  return max <= 5 ? Math.ceil(max) : Math.ceil(max / 5) * 5
+const hostTraffic = ref({ interface: null, available: false, samples: [] })
+const hostTrafficLoading = ref(false)
+const hostTrafficError = ref(null)
+const trafficSamples = computed(() => hostTraffic.value.samples)
+const trafficTimes = computed(() => trafficSamples.value.map(sample =>
+  new Date(sample.timestamp).toLocaleTimeString('en-US', {
+    hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: userSettings.timeFormat === '12h'
+  })
+))
+const trafficAxis = computed(() => {
+  const times = trafficTimes.value
+  if (times.length < 2) return times
+  return [...new Set([0, Math.floor((times.length - 1) / 3), Math.floor((times.length - 1) * 2 / 3), times.length - 1])]
+    .map(index => times[index])
 })
+const trafficStatus = computed(() => {
+  if (hostTrafficError.value) return hostTrafficError.value
+  if (hostTrafficLoading.value && !hostTraffic.value.available) return 'Reading interface counters'
+  if (hostTraffic.value.available) return hostTraffic.value.interface || 'Default interface'
+  return hostTraffic.value.interface ? 'Waiting for the next sample' : 'No default interface readings'
+})
+function readableRate(value) {
+  return value == null ? '—' : `${Number(value.toPrecision(3))} Mbps`
+}
+function trafficScale(...values) {
+  const max = Math.max(...values, 0.001)
+  const step = 10 ** Math.floor(Math.log10(max))
+  return Number((Math.ceil(max / step) * step).toPrecision(3))
+}
+async function loadHostTraffic() {
+  if (hostTrafficLoading.value) return
+  hostTrafficLoading.value = true
+  try {
+    const response = await fetch('/api/host-traffic', {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    })
+    if (response.status === 404) {
+      hostTrafficError.value = 'Restart RustPing with the latest build to enable traffic monitoring.'
+      return
+    }
+    if (response.status === 401 || response.status === 403) {
+      hostTrafficError.value = 'Sign in to view traffic readings.'
+      return
+    }
+    if (!response.ok) throw new Error()
+    hostTraffic.value = await response.json()
+    hostTrafficError.value = null
+  } catch {
+    hostTrafficError.value = 'Could not reach the RustPing traffic service.'
+  } finally {
+    hostTrafficLoading.value = false
+  }
+}
+
+const throughputData = computed(() => trafficSamples.value.map(sample => sample.ingress_mbps + sample.egress_mbps))
+const throughputMax = computed(() => trafficScale(...throughputData.value))
 const polylinePoints = computed(() => {
   const raw = throughputData.value.length === 1 ? [throughputData.value[0], throughputData.value[0]] : throughputData.value
   if (!raw.length) return '44,148 548,148'
@@ -1349,12 +1424,9 @@ const latencyPolygon = computed(() => `44,148 ${latencyPolyline.value} 548,148`)
 
 const uptimeHistory = ref([])
 
-const trafficIngress = ref([])
-const trafficEgress = ref([])
-const trafficMax = computed(() => {
-  const max = Math.max(...trafficIngress.value, ...trafficEgress.value, 20)
-  return Math.ceil(max / 20) * 20
-})
+const trafficIngress = computed(() => trafficSamples.value.map(sample => sample.ingress_mbps))
+const trafficEgress = computed(() => trafficSamples.value.map(sample => sample.egress_mbps))
+const trafficMax = computed(() => trafficScale(...trafficIngress.value, ...trafficEgress.value))
 const ingressPolyline = computed(() => {
   const raw = trafficIngress.value.length === 1 ? [trafficIngress.value[0], trafficIngress.value[0]] : trafficIngress.value
   if (!raw.length) return '36,138 352,138'
@@ -1378,10 +1450,10 @@ const egressPolyline = computed(() => {
 })
 const egressPolygon = computed(() => `36,138 ${egressPolyline.value} 352,138`)
 
-const latestThroughput = computed(() => throughputData.value[throughputData.value.length - 1] ?? 0)
+const latestThroughput = computed(() => hostTrafficError.value || !hostTraffic.value.available ? null : throughputData.value.at(-1))
 const latestLatency = computed(() => latencyData.value[latencyData.value.length - 1] ?? 0)
-const latestIngress = computed(() => trafficIngress.value[trafficIngress.value.length - 1] ?? 0)
-const latestEgress = computed(() => trafficEgress.value[trafficEgress.value.length - 1] ?? 0)
+const latestIngress = computed(() => hostTrafficError.value || !hostTraffic.value.available ? null : trafficIngress.value.at(-1))
+const latestEgress = computed(() => hostTrafficError.value || !hostTraffic.value.available ? null : trafficEgress.value.at(-1))
 const uptimePercent = computed(() => {
   if (!uptimeHistory.value.length) return '—'
   const ok = uptimeHistory.value.filter(Boolean).length
@@ -1401,27 +1473,9 @@ function updateChartMetrics() {
   chartTimestamps.value.shift()
   chartTimestamps.value.push(nowTime)
 
-  // Hydrate initial historical points from logs when series is empty
-  if (!throughputData.value.length && logs.value.length) {
-    const recent = logs.value.slice(-16)
-    recent.forEach(l => {
-      const bw = parseFloat(String(l.bandwidth || '0'))
-      throughputData.value.push(!isNaN(bw) && bw >= 0 ? Number(bw.toFixed(2)) : 0)
-      trafficIngress.value.push(!isNaN(bw) && bw >= 0 ? Number(bw.toFixed(2)) : 0)
-      trafficEgress.value.push(!isNaN(bw) && bw >= 0 ? Number((bw * 0.4).toFixed(2)) : 0)
-      const ms = extractMsFloat(l.ping) ?? extractMsFloat(l.http)
-      if (ms !== null) latencyData.value.push(Math.round(ms * 10) / 10)
-    })
-  }
-
-  let totalBw = 0, bwCount = 0, totalLatency = 0, latencyCount = 0
+  let totalLatency = 0, latencyCount = 0
 
   devices.value.forEach(d => {
-    const bwVal = parseFloat(d.bandwidth ?? d.bandwidth_usage ?? d.throughput)
-    if (!isNaN(bwVal) && bwVal >= 0) {
-      totalBw += bwVal
-      bwCount++
-    }
     const candidates = [
       d.response_time,
       d.last_ping_ms,
@@ -1444,26 +1498,12 @@ function updateChartMetrics() {
       totalLatency += Number(b.latest)
       latencyCount++
     }
-    if (String(b.unit || '').toLowerCase().includes('mbps') && b.latest != null && !isNaN(Number(b.latest))) {
-      totalBw += Number(b.latest)
-      bwCount++
-    }
+
   })
 
   const append = (series, value) => {
     if (series.value.length >= 24) series.value.shift()
     series.value.push(value)
-  }
-
-  const currentBw = bwCount ? Number((totalBw / bwCount).toFixed(2)) : 0
-  const totalIng = bwCount ? Number(totalBw.toFixed(2)) : 0
-  append(throughputData, currentBw)
-  append(trafficIngress, totalIng)
-  append(trafficEgress, Number((totalIng * 0.45).toFixed(2)))
-  if (throughputData.value.length === 1) {
-    throughputData.value.push(currentBw)
-    trafficIngress.value.push(totalIng)
-    trafficEgress.value.push(Number((totalIng * 0.45).toFixed(2)))
   }
 
   const currentLat = latencyCount ? Number((totalLatency / latencyCount).toFixed(2)) : 0
@@ -2739,7 +2779,7 @@ function handleHash() {
 async function refreshData() {
   await loadDevices()
   await loadNotifications()
-  if (route.value === 'dashboard') { await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
   if (route.value === 'logs') { await loadLogs(); await loadTickets() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
@@ -2752,7 +2792,7 @@ watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
   await loadNotifications()
-  if (next === 'dashboard') { await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
@@ -2802,6 +2842,7 @@ onMounted(async () => {
     loadDeviceGroups()
     loadNotifications()
     loadSystemInfo()
+    if (route.value === 'dashboard') loadHostTraffic()
     resetInactivityTimer()
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
@@ -3075,7 +3116,7 @@ onBeforeUnmount(() => {
             <template v-if="route === 'dashboard'">
               <div class="page-title">
                 <div><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div>
-                <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add device</button>
+                <button v-if="currentUser?.permissions?.manage_devices" type="button" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add Device</button>
               </div>
               <section class="metric-grid">
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
@@ -3087,12 +3128,13 @@ onBeforeUnmount(() => {
                 <!-- Row 1: Balanced 6 + 6 Time-Series Charts -->
                 <article class="panel span-6">
                   <div class="panel-title">
-                    <div><small>NETWORK LOAD</small><h2>Throughput</h2></div>
-                    <span>{{ latestThroughput }} Mbps</span>
+                    <div><small>RUSTPING HOST<span v-if="hostTraffic.available && !hostTrafficError"> · {{ hostTraffic.interface }}</span></small><h2>Throughput</h2></div>
+                    <span>{{ readableRate(latestThroughput) }}</span>
                   </div>
-                  <div class="chart-box" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load | Optimal')" @mouseleave="hideGraphHover">
+                  <div v-if="!hostTraffic.available || hostTrafficError" class="traffic-empty">{{ trafficStatus }}</div>
+                  <div v-else class="chart-box host-traffic-chart" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Received + sent on the default interface', trafficTimes)" @mouseleave="hideGraphHover">
                     <template v-if="userSettings.graphStyle === 'Bar'">
-                      <div class="y-scale"><span>{{ throughputMax }}</span><span>{{ Math.round(throughputMax / 2) }}</span><span>0</span></div>
+                      <div class="y-scale"><span>{{ throughputMax }}</span><span>{{ Number((throughputMax / 2).toPrecision(3)) }}</span><span>0</span></div>
                       <div class="bar-plot">
                         <i v-for="(n,index) in throughputData" :key="index" :style="{height:`${Math.min(100, Math.round((n / throughputMax) * 100))}%`}"></i>
                       </div>
@@ -3103,14 +3145,14 @@ onBeforeUnmount(() => {
                         <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
                         <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
                         <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
-                        <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
+                        <text x="36" y="86" class="chart-y-label">{{ Number((throughputMax / 2).toPrecision(3)) }}</text>
                         <text x="36" y="151" class="chart-y-label">0</text>
                         <polygon v-if="userSettings.graphStyle === 'Area'" :points="polygonPoints" class="chart-area-primary" />
                         <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
                       </svg>
                     </template>
                   </div>
-                  <div class="axis"><span v-for="(lbl, idx) in chartAxisLabels" :key="idx">{{ lbl }}</span></div>
+                  <div class="axis"><span v-for="(lbl, idx) in trafficAxis" :key="idx">{{ lbl }}</span></div>
                 </article>
 
                 <article class="panel span-6">
@@ -3154,12 +3196,15 @@ onBeforeUnmount(() => {
                 </article>
 
                 <article class="panel span-4">
-                  <div class="panel-title"><div><small>BANDWIDTH</small><h2>Network Traffic</h2></div><span>LIVE</span></div>
-                  <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Egress: ${latestEgress} Mbps`)" @mouseleave="hideGraphHover">
+                  <div class="panel-title"><div><small>RUSTPING HOST</small><h2>Receive &amp; Send</h2></div><span>{{ hostTraffic.available && !hostTrafficError ? hostTraffic.interface : '—' }}</span></div>
+                  <div v-if="hostTraffic.available && !hostTrafficError" class="chart-box compact host-traffic-chart" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Current egress: ${readableRate(latestEgress)}`, trafficTimes)" @mouseleave="hideGraphHover">
                     <template v-if="userSettings.graphStyle === 'Bar'">
-                      <div class="y-scale"><span>{{ trafficMax }}</span><span>{{ Math.round(trafficMax / 2) }}</span><span>0</span></div>
+                      <div class="y-scale"><span>{{ trafficMax }}</span><span>{{ Number((trafficMax / 2).toPrecision(3)) }}</span><span>0</span></div>
                       <div class="bar-plot">
-                        <i v-for="(n,index) in trafficIngress" :key="index" :style="{height:`${Math.min(100, Math.round((n / trafficMax) * 100))}%`}"></i>
+                        <div v-for="(n,index) in trafficIngress" :key="index" class="traffic-bar-pair">
+                          <i :style="{height: `${n / trafficMax * 100}%`}"></i>
+                          <i class="bar-blue" :style="{height: `${trafficEgress[index] / trafficMax * 100}%`}"></i>
+                        </div>
                       </div>
                     </template>
                     <template v-else>
@@ -3168,7 +3213,7 @@ onBeforeUnmount(() => {
                         <line x1="36" y1="77" x2="352" y2="77" class="chart-grid-line" />
                         <line x1="36" y1="138" x2="352" y2="138" class="chart-axis-line" />
                         <text x="30" y="20" class="chart-y-label">{{ trafficMax }}</text>
-                        <text x="30" y="81" class="chart-y-label">{{ Math.round(trafficMax / 2) }}</text>
+                        <text x="30" y="81" class="chart-y-label">{{ Number((trafficMax / 2).toPrecision(3)) }}</text>
                         <text x="30" y="141" class="chart-y-label">0</text>
                         <polygon v-if="userSettings.graphStyle === 'Area'" :points="ingressPolygon" class="chart-area-primary" />
                         <polyline :points="ingressPolyline" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
@@ -3178,8 +3223,8 @@ onBeforeUnmount(() => {
                     </template>
                   </div>
                   <div class="health-legend">
-                    <span><i></i>Ingress <b>{{ latestIngress }} Mbps</b></span>
-                    <span><i style="background:var(--blue)"></i>Egress <b>{{ latestEgress }} Mbps</b></span>
+                    <span><i></i>Ingress <b>{{ readableRate(latestIngress) }}</b></span>
+                    <span><i style="background:var(--blue)"></i>Egress <b>{{ readableRate(latestEgress) }}</b></span>
                   </div>
                 </article>
 
@@ -3280,7 +3325,7 @@ onBeforeUnmount(() => {
                   <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="showGroupForm = !showGroupForm">
                     <FolderPlus :size="15" /> New Group
                   </button>
-                  <button v-if="currentUser?.permissions?.manage_devices" class="signal-button compact" @click="openAddDeviceModal">
+                  <button v-if="currentUser?.permissions?.manage_devices" type="button" class="signal-button compact" @click="openAddDeviceModal">
                     <Plus :size="15" /> Add Device
                   </button>
                 </div>
@@ -4278,22 +4323,29 @@ onBeforeUnmount(() => {
                 <!-- Report KPI Summary Cards -->
                 <section class="metric-grid" style="margin-bottom: 16px;">
                   <article><div><small>REPORT PERIOD</small><strong class="report-period-val">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
-                  <article><div><small>OVERALL SLA UPTIME</small><strong>{{ reportData.summary.uptime_pct ?? '—' }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
+                  <article><div><small>CHECK SUCCESS RATE</small><strong>{{ reportData.summary.uptime_pct ?? '—' }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
                   <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
-                  <article><div><small>AVG THROUGHPUT</small><strong>{{ reportData.summary.avg_bandwidth_mbps ?? '—' }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
+                  <article><div><small>AVG DEVICE BANDWIDTH</small><strong>{{ reportData.summary.avg_bandwidth_mbps ?? '—' }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
                 </section>
 
+                <div class="view-switch-bar report-view-switch" aria-label="Report type">
+                  <button :class="{active: reportView === 'availability'}" @click="reportView = 'availability'">Device Availability</button>
+                  <button :class="{active: reportView === 'daily'}" @click="reportView = 'daily'">Daily Trends</button>
+                  <button :class="{active: reportView === 'bandwidth'}" @click="reportView = 'bandwidth'">Device Bandwidth</button>
+                </div>
                 <!-- Per-Device SLA Data Report Table -->
-                <article class="panel span-12" style="margin-bottom: 16px;">
+                <article v-if="reportView === 'availability'" class="panel span-12" style="margin-bottom: 16px;">
                   <div class="panel-title">
                     <div><small>DEVICE AVAILABILITY BREAKDOWN</small><h2>Per-Device SLA Report</h2></div>
-                    <span>{{ reportData.devices.length }} HOSTS</span>
+                    <button class="outline-button compact" @click="reportSort = reportSort === 'name' ? 'failures' : 'name'">
+                      {{ reportSort === 'failures' ? 'Sort by name' : 'Sort by failures' }}
+                    </button>
                   </div>
                   <div class="data-table" style="border: 0;">
                     <div class="table-row report-device-row table-head">
-                      <span>Device</span><span>IP Address</span><span>Category</span><span>Status</span><span>Checks</span><span>Passed / Failed</span><span>SLA Uptime</span><span>Avg BW</span><span>Last Checked</span>
+                      <span>Device</span><span>IP Address</span><span>Category</span><span>Status</span><span>Checks</span><span>Passed / Failed</span><span>Check success</span><span>Avg BW</span><span>Last Checked</span>
                     </div>
-                    <div v-for="dev in reportData.devices" :key="dev.name + dev.ip" class="table-row report-device-row">
+                    <div v-for="dev in reportDeviceRows" :key="dev.name + dev.ip" class="table-row report-device-row">
                       <span class="device-cell"><i :class="{offline: dev.current_status === 'Down' || dev.current_status === 'Unreachable'}"></i><b>{{ dev.name }}</b></span>
                       <span class="mono">{{ dev.ip }}</span>
                       <span>{{ dev.category }}</span>
@@ -4314,65 +4366,40 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
-                <!-- Visual Summary Charts -->
-                <section class="dashboard-grid" style="margin-bottom: 16px;">
-                  <article class="panel span-4 report-panel">
-                    <div class="panel-title"><div><small>NETWORK LATENCY</small><h2>Global Ping Response</h2></div><span>{{ latestLatency }} ms</span></div>
-                    <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, latencyData, 'LATENCY', 'ms', 'Probe Response Time')" @mouseleave="hideGraphHover">
-                      <template v-if="userSettings.graphStyle === 'Bar'">
-                        <div class="y-scale"><span>{{ latencyMax }}ms</span><span>{{ Math.round(latencyMax / 2) }}ms</span><span>0</span></div>
-                        <div class="bar-plot">
-                          <i v-for="(n,index) in latencyData" :key="index" class="bar-blue" :style="{height:`${Math.max(4, Math.min(100, Math.round((n / latencyMax) * 100)))}%`}"></i>
-                        </div>
-                      </template>
-                      <template v-else>
-                        <svg viewBox="0 0 560 164" class="svg-chart">
-                          <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
-                          <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
-                          <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
-                          <text x="36" y="20" class="chart-y-label">{{ latencyMax }}</text>
-                          <text x="36" y="86" class="chart-y-label">{{ Math.round(latencyMax / 2) }}</text>
-                          <text x="36" y="151" class="chart-y-label">0</text>
-                          <polygon v-if="userSettings.graphStyle === 'Area'" :points="latencyPolygon" class="chart-area-blue" />
-                          <polyline :points="latencyPolyline" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
-                        </svg>
-                      </template>
+                <article v-else class="panel span-12 report-trend-panel">
+                  <div class="panel-title">
+                    <div><h2>{{ reportView === 'daily' ? 'Daily trends' : 'Device bandwidth' }}</h2></div>
+                  </div>
+                  <div class="report-table-scroll">
+                    <table class="report-trend-table" v-if="reportView === 'daily'">
+                      <thead><tr><th>Date</th><th>Checks</th><th>Failed</th><th>Check success</th><th>Bandwidth samples</th><th>Average</th><th>Peak</th></tr></thead>
+                      <tbody><tr v-for="day in reportData.daily" :key="day.date">
+                        <th scope="row">{{ day.date }}</th><td>{{ day.total_checks }}</td><td>{{ day.failed_checks }}</td><td>{{ day.uptime_pct }}%</td>
+                        <td>{{ day.bandwidth_samples }}</td><td>{{ readableRate(day.avg_bandwidth_mbps) }}</td><td>{{ readableRate(day.peak_bandwidth_mbps) }}</td>
+                      </tr></tbody>
+                    </table>
+                    <table class="report-trend-table" v-else>
+                      <thead><tr><th>Device</th><th>Category</th><th>Bandwidth samples</th><th>Average</th><th>Peak</th></tr></thead>
+                      <tbody><tr v-for="device in reportBandwidthRows" :key="device.name">
+                        <th scope="row">{{ device.name }}</th><td>{{ device.category }}</td>
+                        <td>{{ device.bandwidth_samples }}</td><td>{{ readableRate(device.avg_bandwidth_mbps) }}</td><td>{{ readableRate(device.peak_bandwidth_mbps) }}</td>
+                      </tr></tbody>
+                    </table>
+                  </div>
+                  <p v-if="reportView === 'daily' && !reportData.daily.length" class="report-empty">No checks in this period.</p>
+                  <p v-if="reportView === 'bandwidth' && !reportBandwidthRows.length" class="report-empty">No monitored-device bandwidth samples in this period.</p>
+                </article>
+
+                <article v-if="reportView === 'availability'" class="panel report-trend-panel">
+                  <div class="panel-title"><div><small>CURRENT INVENTORY</small><h2>Category Distribution</h2></div><span>{{ reportFilteredDevices.length }} HOSTS</span></div>
+                  <div class="stat-list">
+                    <div v-for="cat in categoryStats" :key="cat.name" class="stat-row">
+                      <span>{{ cat.name }}</span>
+                      <div class="stat-bar"><i :style="{ width: cat.percent + '%' }"></i></div>
+                      <b>{{ cat.count }}</b>
                     </div>
-                  </article>
-                  <article class="panel span-4 report-panel">
-                    <div class="panel-title"><div><small>BANDWIDTH</small><h2>Aggregated Throughput</h2></div><span>{{ latestThroughput }} Mbps</span></div>
-                    <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, throughputData, 'THROUGHPUT', 'Mbps', 'Network Load')" @mouseleave="hideGraphHover">
-                      <template v-if="userSettings.graphStyle === 'Bar'">
-                        <div class="y-scale"><span>{{ throughputMax }}</span><span>{{ Math.round(throughputMax / 2) }}</span><span>0</span></div>
-                        <div class="bar-plot">
-                          <i v-for="(n,index) in throughputData" :key="index" :style="{height:`${Math.max(4, Math.min(100, Math.round((n / throughputMax) * 100)))}%`}"></i>
-                        </div>
-                      </template>
-                      <template v-else>
-                        <svg viewBox="0 0 560 164" class="svg-chart">
-                          <line x1="44" y1="16" x2="548" y2="16" class="chart-grid-line" />
-                          <line x1="44" y1="82" x2="548" y2="82" class="chart-grid-line" />
-                          <line x1="44" y1="148" x2="548" y2="148" class="chart-axis-line" />
-                          <text x="36" y="20" class="chart-y-label">{{ throughputMax }}</text>
-                          <text x="36" y="86" class="chart-y-label">{{ Math.round(throughputMax / 2) }}</text>
-                          <text x="36" y="151" class="chart-y-label">0</text>
-                          <polygon v-if="userSettings.graphStyle === 'Area'" :points="polygonPoints" class="chart-area-primary" />
-                          <polyline :points="polylinePoints" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" />
-                        </svg>
-                      </template>
-                    </div>
-                  </article>
-                  <article class="panel span-4 report-panel">
-                    <div class="panel-title"><div><small>INVENTORY</small><h2>Category Distribution</h2></div><span>{{ reportFilteredDevices.length }} HOSTS</span></div>
-                    <div class="stat-list">
-                      <div v-for="cat in categoryStats" :key="cat.name" class="stat-row">
-                        <span>{{ cat.name }}</span>
-                        <div class="stat-bar"><i :style="{ width: cat.percent + '%' }"></i></div>
-                        <b>{{ cat.count }}</b>
-                      </div>
-                    </div>
-                  </article>
-                </section>
+                  </div>
+                </article>
 
                 <!-- Historical Check & Incident Data Log -->
                 <article class="panel span-12">
@@ -4519,9 +4546,9 @@ onBeforeUnmount(() => {
                   :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.name }))]"
                 />
                 <div style="display: flex;">
-                  <button :class="{active: logStatusFilter === 'all'}" @click="logStatusFilter = 'all'">All Logs</button>
-                  <button :class="{active: logStatusFilter === 'success'}" @click="logStatusFilter = 'success'">Success (OK)</button>
-                  <button :class="{active: logStatusFilter === 'fail'}" @click="logStatusFilter = 'fail'">Failures (FAIL)</button>
+                  <button type="button" :aria-pressed="logStatusFilter === 'all'" :class="{active: logStatusFilter === 'all'}" @click="logStatusFilter = 'all'">All Logs</button>
+                  <button type="button" :aria-pressed="logStatusFilter === 'success'" :class="{active: logStatusFilter === 'success'}" @click="logStatusFilter = 'success'">Success (OK)</button>
+                  <button type="button" :aria-pressed="logStatusFilter === 'fail'" :class="{active: logStatusFilter === 'fail'}" @click="logStatusFilter = 'fail'">Failures (FAIL)</button>
                 </div>
               </div>
               <section class="terminal-log"><div class="log-head"><span class="live-dot"></span><b>STREAM ACTIVE</b><small>{{ advancedFilteredLogs.length }} entries</small></div><div class="log-line" v-for="(log,index) in advancedFilteredLogs" :key="index"><span>{{ userSettings.timeFormat === '12h' ? new Date(log.timestamp).toLocaleString('en-US',{hour:'numeric',minute:'numeric',second:'numeric',hour12:true}).split(' ')[0] : log.timestamp.split(' ')[1] }}</span><b :class="{down: log.down}">{{ log.down ? 'FAIL' : 'OK' }}</b><strong>{{ log.device }}</strong><em>PING {{ log.ping || 'N/A' }}</em><em>HTTP {{ log.http || 'N/A' }}</em><small>{{ log.bandwidth || '—' }}</small></div><div v-if="!advancedFilteredLogs.length" class="empty-state"><TerminalSquare :size="24" /><strong>No logs match filter</strong><span>Try adjusting your search criteria.</span></div></section>

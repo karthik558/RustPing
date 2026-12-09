@@ -385,7 +385,8 @@ The console uses session-cookie authentication. Login, public display settings, 
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/report` | Query SLA & incident report data (`start_date`, `end_date`, `category`, `device`) |
+| `GET` | `/api/report` | Query per-device availability, daily check trends, and monitored-device bandwidth (`start_date`, `end_date`, `category`, `device`) |
+| `GET` | `/api/host-traffic` | Recent receive and send rates for the RustPing host’s default interface |
 | `GET` | `/api/settings` | Retrieve public display settings |
 | `GET` | `/api/settings/integrations` | Read alert settings and webhook configuration status with settings permission |
 | `POST` | `/api/settings` | Update supplied settings fields. Send a null webhook URL to clear it. |

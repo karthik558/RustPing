@@ -6,6 +6,7 @@ mod email;
 mod models;
 mod sensor_lab;
 mod sensors;
+mod traffic;
 
 use db::Database;
 use log::{debug, error, info};
@@ -33,7 +34,7 @@ use rocket::response::content::RawText;
 use rocket::serde::Serialize;
 use rocket::shield::{Permission, Shield};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 type SharedDevices = Arc<Mutex<Vec<ModelDevice>>>;
@@ -289,6 +290,7 @@ async fn get_report(
         failed: usize,
         bw_sum: f64,
         bw_count: usize,
+        bw_peak: Option<f64>,
         last_checked: String,
     }
 
@@ -299,6 +301,7 @@ async fn get_report(
     let mut global_bw_sum = 0.0f64;
     let mut global_bw_count = 0usize;
 
+    let mut daily = BTreeMap::<NaiveDate, Agg>::new();
     let mut recent_logs = Vec::new();
     db.visit_sensor_logs_by_date_range(start_clean, end_clean, |log| {
         let device_name = log["device_name"].as_str().unwrap_or("");
@@ -338,6 +341,17 @@ async fn get_report(
             global_bw_count += 1;
         }
 
+        if let Some(day) = ts.get(..10).and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()) {
+            let stats = daily.entry(day).or_default();
+            stats.total += 1;
+            stats.failed += usize::from(down);
+            if let Some(bw) = bw_val {
+                stats.bw_count += 1;
+                stats.bw_sum += bw;
+                stats.bw_peak = Some(stats.bw_peak.map_or(bw, |peak| peak.max(bw)));
+            }
+        }
+
         if let Some(id) = id {
             let agg = per_device.entry(id.to_owned()).or_default();
             agg.total += 1;
@@ -349,6 +363,7 @@ async fn get_report(
             if let Some(b) = bw_val {
                 agg.bw_sum += b;
                 agg.bw_count += 1;
+                agg.bw_peak = Some(agg.bw_peak.map_or(b, |peak| peak.max(b)));
             }
             if agg.last_checked.is_empty() {
                 agg.last_checked = ts;
@@ -382,6 +397,8 @@ async fn get_report(
                 "failed_checks": failed,
                 "uptime_pct": uptime_pct,
                 "avg_bandwidth_mbps": avg_bw,
+                "peak_bandwidth_mbps": agg.and_then(|a| a.bw_peak),
+                "bandwidth_samples": agg.map_or(0, |a| a.bw_count),
                 "last_checked": agg.map(|a| a.last_checked.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "—".to_string())
             })
         })
@@ -401,6 +418,16 @@ async fn get_report(
     let avg_bw = (global_bw_count > 0)
         .then(|| ((global_bw_sum / global_bw_count as f64) * 100.0).round() / 100.0);
 
+    let daily: Vec<_> = daily.into_iter().map(|(date, stats)| json!({
+        "date": date.to_string(),
+        "total_checks": stats.total,
+        "failed_checks": stats.failed,
+        "uptime_pct": ((stats.total - stats.failed) as f64 / stats.total as f64 * 1000.0).round() / 10.0,
+        "avg_bandwidth_mbps": (stats.bw_count > 0).then(|| (stats.bw_sum / stats.bw_count as f64 * 100.0).round() / 100.0),
+        "peak_bandwidth_mbps": stats.bw_peak,
+        "bandwidth_samples": stats.bw_count
+    })).collect();
+
     Ok(Json(json!({
         "summary": {
             "start_date": start_clean.unwrap_or("All"),
@@ -415,6 +442,7 @@ async fn get_report(
             "avg_bandwidth_mbps": avg_bw
         },
         "devices": device_rows,
+        "daily": daily,
         "logs": recent_logs
     })))
 }
@@ -2479,6 +2507,13 @@ async fn probe_single_device_api(
     })))
 }
 
+type HostTraffic = Arc<tokio::sync::RwLock<traffic::TrafficHistory>>;
+
+#[get("/api/host-traffic")]
+async fn get_host_traffic(_auth: Auth, history: &State<HostTraffic>) -> Json<traffic::TrafficHistory> {
+    Json(history.read().await.clone())
+}
+
 fn build_rocket(
     devices: SharedDevices,
     db: Database,
@@ -2491,6 +2526,7 @@ fn build_rocket(
         .manage(db)
         .manage(email_service)
         .manage(sensor_stores)
+        .manage(HostTraffic::default())
         .mount(
             "/",
             routes![
@@ -2535,6 +2571,7 @@ fn build_rocket(
                 get_maintenance_windows,
                 create_maintenance_window,
                 get_system_info,
+                get_host_traffic,
                 detect_subnet,
                 scan_network,
                 get_sensor_catalog,
@@ -2608,6 +2645,9 @@ async fn main() {
         email_service.clone(),
         sensor_stores,
     );
+
+    let history = rocket_instance.state::<HostTraffic>().expect("managed traffic history").clone();
+    tokio::spawn(traffic::sample_forever(history));
 
     // Spawn Background Multi-Protocol Synthetic Monitoring Engine Loop
     let devices_clone = devices.clone();
@@ -3533,11 +3573,41 @@ mod audit_tests {
     }
 
     #[rocket::async_test]
+    async fn host_traffic_returns_measured_rates_to_signed_in_users() {
+        let client = client().await;
+        let login = client
+            .post("/api/login")
+            .json(&json!({"username":"admin","password_hash":db::TEST_LOGIN}))
+            .dispatch()
+            .await;
+        assert_eq!(login.status(), Status::Ok);
+        let history = client.rocket().state::<HostTraffic>().unwrap();
+        {
+            let mut history = history.write().await;
+            history.interface = Some("en0".into());
+            history.available = true;
+            history.samples.push_back(traffic::TrafficSample {
+                timestamp: "2026-12-09T11:00:00+05:30".into(),
+                ingress_mbps: 2.0,
+                egress_mbps: 0.5,
+            });
+        }
+
+        let response = client.get("/api/host-traffic").dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let body: serde_json::Value = response.into_json().await.unwrap();
+        assert_eq!(body["interface"], "en0");
+        assert_eq!(body["samples"][0]["ingress_mbps"], 2.0);
+        assert_eq!(body["samples"][0]["egress_mbps"], 0.5);
+    }
+
+    #[rocket::async_test]
     async fn protected_routes_require_session_and_user_permissions() {
         let client = client().await;
         // Check guards before calling any collector or destructive handler.
         for (method, path) in [
             (Method::Get, "/devices"),
+            (Method::Get, "/api/host-traffic"),
             (Method::Get, "/logs_json"),
             (Method::Get, "/export_log"),
             (Method::Get, "/api/report"),
@@ -3691,6 +3761,9 @@ mod audit_tests {
             .unwrap();
         assert_eq!(report["summary"]["failed_checks"], 5001);
         assert_eq!(report["summary"]["avg_bandwidth_mbps"], 0.0);
+        assert_eq!(report["daily"][0]["failed_checks"], 5001);
+        assert_eq!(report["daily"][0]["uptime_pct"], 0.0);
+        assert_eq!(report["daily"][0]["peak_bandwidth_mbps"], 0.0);
         assert_eq!(report["logs"].as_array().unwrap().len(), 200);
         let empty: serde_json::Value = client
             .get("/api/report?device=two")
