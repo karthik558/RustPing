@@ -271,7 +271,7 @@ const commandPaletteItems = computed(() => {
   const items = [
     { type: 'nav', label: 'Go to Dashboard', icon: LayoutDashboard, action: () => go('dashboard') },
     { type: 'nav', label: 'Go to Device Inventory', icon: Server, action: () => go('devices') },
-    { type: 'nav', label: 'Go to Sensor Lab', icon: CircleGauge, action: () => go('sensors') },
+    { type: 'nav', label: 'Go to Sensors', icon: CircleGauge, action: () => go('sensors') },
     { type: 'nav', label: 'Go to Network Map', icon: Network, action: () => go('map') },
     ...(perms.view_logs ? [{ type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') }] : []),
     { type: 'nav', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
@@ -369,6 +369,7 @@ const unifiedDeviceSensors = computed(() => {
     categories: s.categories && s.categories.length ? s.categories : ['PRTG Sensor'],
     adapter: s.adapter || 'collector',
     kind: 'prtg',
+    spec: s,
   }))
   return [...coreItems, ...prtgItems]
 })
@@ -886,13 +887,60 @@ async function loadSystemInfo() {
 }
 
 // ==========================================
-// SENSOR LAB
+// SENSORS
 // ==========================================
 const sensorCatalog = ref([])
-const sensorCatalogMeta = reactive({ source: '', retrieved_utc: '', count: 0 })
+const sensorCatalogError = ref(false)
+let sensorCatalogRequest
+const sensorPage = ref('monitored')
+const sensorToAttach = ref(null)
+const sensorAttachDeviceId = ref('')
+const sensorAttachDevices = computed(() => {
+  const item = sensorToAttach.value
+  if (!item) return []
+  return devices.value
+    .filter(device => !getDeviceAttachedSensors(device).some(sensor => sensor.kind === item.kind && sensor.key === item.key))
+    .map(device => ({ label: device.name + ' · ' + device.ip, value: device.id }))
+})
+const sensorStatusBadge = {
+  up: 'prtg-badge-up',
+  warning: 'prtg-badge-warn',
+  down: 'prtg-badge-down',
+  paused: 'prtg-badge-paused',
+  unreachable: 'prtg-badge-warn',
+  blocked: 'prtg-badge-warn',
+}
+const monitoredSensorSearch = ref('')
+const monitoredSensorStatus = ref('all')
+const monitoredSensorRows = computed(() => devices.value.flatMap(device =>
+  getDeviceAttachedSensors(device).map(sensor => ({ device, sensor }))
+))
+const monitoredSensorCounts = computed(() => {
+  const counts = { all: monitoredSensorRows.value.length, up: 0, down: 0, warning: 0, paused: 0 }
+  for (const { sensor } of monitoredSensorRows.value) counts[sensor.state]++
+  return counts
+})
+const filteredMonitoredSensors = computed(() => {
+  const query = monitoredSensorSearch.value.trim().toLowerCase()
+  return monitoredSensorRows.value.filter(({ device, sensor }) =>
+    (monitoredSensorStatus.value === 'all' || sensor.state === monitoredSensorStatus.value) &&
+    (!query || [sensor.name, sensor.defaultName, device.name, device.ip].some(value => value?.toLowerCase().includes(query)))
+  )
+})
+const monitoredSensorFilters = [
+  { value: 'all', label: 'All sensors' },
+  { value: 'up', label: 'Up' },
+  { value: 'down', label: 'Down' },
+  { value: 'warning', label: 'Needs attention' },
+  { value: 'paused', label: 'Paused' },
+]
+const catalogLimit = ref(30)
 const sensorPresets = ref([])
 const presetResults = reactive({})
-const labDemoResults = reactive({})
+const presetLoadError = ref(false)
+const presetLoading = ref(false)
+const presetRunError = ref('')
+const presetErrors = reactive({})
 const runningPresetId = ref('')
 const runningAllPresets = ref(false)
 const sensorSearch = ref('')
@@ -902,6 +950,18 @@ const showSensorProbeModal = ref(false)
 const activeSensorSpec = ref(null)
 const runningCustomProbe = ref(false)
 const customProbeResult = ref(null)
+const customProbeError = ref('')
+const probeFields = computed(() => activeSensorSpec.value?.config_fields || [])
+const isSnmpProbe = computed(() => probeFields.value.some(field => field.key === 'community'))
+const extraProbeFields = computed(() => [
+  { key: 'port', label: 'Port', placeholder: 'Default port' },
+  { key: 'param', label: 'Sensor parameter' },
+  { key: 'username', label: 'Username or access key' },
+  { key: 'password', label: 'Password or secret' },
+  { key: 'region', label: 'Cloud region' },
+  { key: 'warning_ms', label: 'Warning threshold (ms)' },
+  { key: 'critical_ms', label: 'Critical threshold (ms)' },
+].filter(field => !probeFields.value.some(primaryField => primaryField.key === field.key)))
 const sensorProbeForm = reactive({
   sensor_id: '',
   target: '',
@@ -909,6 +969,7 @@ const sensorProbeForm = reactive({
   param: '',
   community: 'public',
   snmp_version: 'v2c',
+  snmp_username: '',
   snmp_security_level: 'authPriv',
   snmp_auth_protocol: 'SHA256',
   snmp_auth_password: '',
@@ -923,83 +984,95 @@ const sensorProbeForm = reactive({
   allow_opt_in: false,
 })
 
-const sensorCategoryOptions = computed(() => {
-  const cats = new Set()
-  sensorCatalog.value.forEach(s => (s.categories || []).forEach(c => cats.add(c)))
-  return [
-    { label: 'All Categories', value: 'all' },
-    ...[...cats].sort().map(c => ({ label: c, value: c }))
-  ]
-})
-
 const sensorLifecycleOptions = [
-  { label: 'All Lifecycles', value: 'all' },
-  { label: 'Implemented & Live', value: 'live_verified' },
-  { label: 'Integration / Emulator Tested', value: 'integration_tested' },
-  { label: 'Fixture / Implemented', value: 'implemented' },
-  { label: 'Opt-In Required (Script)', value: 'opt_in' },
-  { label: 'Host / External Blocked', value: 'blocked' },
+  { label: 'All support levels', value: 'all' },
+  { label: 'Essential monitoring', value: 'essential' },
+  { label: 'Live verified', value: 'live_verified' },
+  { label: 'Integration tested', value: 'integration_tested' },
+  { label: 'Implemented', value: 'implemented' },
+  { label: 'Fixture tested', value: 'fixture_tested' },
+  { label: 'Requires opt-in', value: 'opt_in' },
+  { label: 'Environment required', value: 'blocked' },
+  { label: 'Not applicable', value: 'not_applicable' },
 ]
-
-const sensorLabStats = computed(() => {
-  const all = sensorCatalog.value
-  const total = all.length || sensorCatalogMeta.count || 364
-  let liveCount = 0
-  let emuCount = 0
-  let blockedCount = 0
-  all.forEach(s => {
-    if (s.lifecycle === 'live_verified') liveCount++
-    else if (s.lifecycle === 'blocked' || s.lifecycle === 'not_applicable') blockedCount++
-    else emuCount++
-  })
-  const presetValues = Object.values(presetResults)
-  const presetsUp = presetValues.filter(r => r.status === 'up' || r.status === 'warning').length
-  return { total, liveCount, emuCount, blockedCount, presetsTested: presetValues.length, presetsUp }
-})
+const sensorLifecycleLabels = Object.fromEntries(sensorLifecycleOptions.map(option => [option.value, option.label]))
+watch([sensorSearch, sensorCategoryFilter, sensorLifecycleFilter], () => { catalogLimit.value = 30 })
 
 const filteredCatalogSensors = computed(() => {
   const q = sensorSearch.value.trim().toLowerCase()
-  return sensorCatalog.value.filter(s => {
-    if (sensorCategoryFilter.value !== 'all' && !(s.categories || []).includes(sensorCategoryFilter.value)) {
-      return false
-    }
-    if (sensorLifecycleFilter.value === 'opt_in' && !s.opt_in_required) return false
-    if (sensorLifecycleFilter.value !== 'all' && sensorLifecycleFilter.value !== 'opt_in' && s.lifecycle !== sensorLifecycleFilter.value) {
-      return false
-    }
-    if (!q) return true
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.id.toLowerCase().includes(q) ||
-      (s.adapter || '').toLowerCase().includes(q) ||
-      (s.categories || []).some(c => c.toLowerCase().includes(q))
-    )
+  return unifiedDeviceSensors.value.filter(item => {
+    const support = item.spec?.lifecycle || 'essential'
+    if (sensorCategoryFilter.value !== 'all' && !item.categories.includes(sensorCategoryFilter.value)) return false
+    if (sensorLifecycleFilter.value === 'opt_in' && !item.spec?.opt_in_required) return false
+    if (!['all', 'opt_in'].includes(sensorLifecycleFilter.value) && support !== sensorLifecycleFilter.value) return false
+    return !q || [item.name, item.key, item.adapter, ...item.categories].some(value => value.toLowerCase().includes(q))
   })
 })
 
-async function loadSensorLab() {
-  try {
-    const [catRes, preRes] = await Promise.all([
-      fetch('/api/sensors/catalog'),
-      fetch('/api/sensors/test-presets')
-    ])
-    if (catRes.ok) {
-      const data = await catRes.json()
-      sensorCatalog.value = Array.isArray(data.sensors) ? data.sensors : []
-      sensorCatalogMeta.source = data.source || ''
-      sensorCatalogMeta.retrieved_utc = data.retrieved_utc || ''
-      sensorCatalogMeta.count = data.count || sensorCatalog.value.length
-    }
-    if (preRes.ok) {
-      sensorPresets.value = await preRes.json()
-    }
-  } catch (e) {
-    console.warn('Failed to load Sensor Lab:', e)
+async function loadSensorCatalog() {
+  if (!sensorCatalogRequest) {
+    sensorCatalogRequest = fetch('/api/sensors/catalog')
+      .then(async response => {
+        if (!response.ok) throw new Error()
+        const { sensors } = await response.json()
+        if (!Array.isArray(sensors)) throw new Error()
+        sensorCatalog.value = sensors
+        sensorCatalogError.value = false
+      })
+      .catch(() => { sensorCatalogError.value = true })
+      .finally(() => { sensorCatalogRequest = null })
   }
+  return sensorCatalogRequest
+}
+
+async function loadSensorPresets() {
+  if (presetLoading.value) return
+  presetLoading.value = true
+  presetLoadError.value = false
+  try {
+    const response = await fetch('/api/sensors/test-presets')
+    if (!response.ok) throw new Error()
+    sensorPresets.value = await response.json()
+  } catch {
+    presetLoadError.value = true
+  } finally {
+    presetLoading.value = false
+  }
+}
+
+function showSensorPage(page) {
+  sensorPage.value = page
+  if (page === 'catalog' && !sensorCatalog.value.length) loadSensorCatalog()
+  if (page === 'diagnostics' && !sensorPresets.value.length) loadSensorPresets()
+}
+
+function chooseSensorDevice(item) {
+  sensorToAttach.value = item
+  sensorAttachDeviceId.value = sensorAttachDevices.value[0]?.value || ''
+}
+
+function prepareSensorAttachment(newDevice = false) {
+  const item = sensorToAttach.value
+  const device = devices.value.find(entry => entry.id === sensorAttachDeviceId.value)
+  if (!item || (!newDevice && (!device || !sensorAttachDevices.value.some(option => option.value === device.id)))) return
+  sensorToAttach.value = null
+  if (newDevice) openAddDeviceModal()
+  else editDevice(device)
+  if (!isUnifiedSensorSelected(item)) toggleUnifiedSensor(item)
+}
+
+function showSensorDetails(device, sensor) {
+  search.value = ''
+  statusFilter.value = 'all'
+  selectedCategoryFilter.value = 'all'
+  selectTreeDevice(device, sensor.uid)
+  go('devices')
 }
 
 async function runSensorPreset(preset) {
   runningPresetId.value = preset.id
+  delete presetErrors[preset.id]
+  delete presetResults[preset.id]
   try {
     const res = await fetch('/api/sensors/test', {
       method: 'POST',
@@ -1011,11 +1084,10 @@ async function runSensorPreset(preset) {
         param: preset.param,
       })
     })
-    if (res.ok) {
-      presetResults[preset.id] = await res.json()
-    }
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    presetResults[preset.id] = await res.json()
   } catch (e) {
-    flash('Sensor probe failed: ' + (e?.message || 'network error'))
+    presetErrors[preset.id] = 'Test could not be completed. ' + (e?.message || 'Network error.')
   } finally {
     runningPresetId.value = ''
   }
@@ -1023,46 +1095,23 @@ async function runSensorPreset(preset) {
 
 async function runAllSensorPresets() {
   runningAllPresets.value = true
+  presetRunError.value = ''
+  for (const preset of sensorPresets.value) {
+    delete presetErrors[preset.id]
+    delete presetResults[preset.id]
+  }
   try {
     const res = await fetch('/api/sensors/test-all', { method: 'POST' })
-    if (res.ok) {
-      const results = await res.json()
-      sensorPresets.value.forEach((p, idx) => {
-        if (results[idx]) presetResults[p.id] = results[idx]
-      })
-      flash(`Executed ${results.length} pre-configured sensor test items.`)
-    }
+    if (!res.ok) throw new Error()
+    const results = await res.json()
+    sensorPresets.value.forEach((preset, index) => {
+      if (results[index]) presetResults[preset.id] = results[index]
+    })
+    flash(`Ran ${results.length} diagnostic presets.`)
   } catch {
-    flash('Failed to execute test suite.')
+    presetRunError.value = 'Could not run the diagnostic presets. Try again.'
   } finally {
     runningAllPresets.value = false
-  }
-}
-
-async function triggerSamplePushAndPacketTest() {
-  try {
-    await fetch('/api/sensors/push/sensor-lab-demo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cpu_pct: 24.5, queue_depth: 3, throughput_rps: 410 })
-    })
-    await fetch('/api/sensors/packet/syslog_receiver', { method: 'POST' })
-    const pushRes = await fetch('/api/sensors/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sensor_id: 'http_push_data', target: 'sensor-lab-demo' })
-    })
-    const sysRes = await fetch('/api/sensors/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sensor_id: 'syslog_receiver', target: '' })
-    })
-  if (pushRes.ok) labDemoResults['lab_push_demo'] = await pushRes.json()
-    if (sysRes.ok) labDemoResults['lab_syslog_demo'] = await sysRes.json()
-    await loadFlowToplists()
-    flash('Push ingest + Syslog packet receiver test items verified!')
-  } catch {
-    flash('Failed to run Push & Packet verification.')
   }
 }
 
@@ -1222,27 +1271,18 @@ async function registerLocalEdgeProbe() {
   }
 }
 
-function smartDefaultTarget(spec) {
-  const id = (spec?.id || '').toLowerCase()
-  const a = (spec?.adapter || '').toLowerCase()
-  if (a.includes('http') || a.includes('ssl')) return id.includes('rest') || id.includes('json') ? 'https://api.github.com' : 'https://example.com'
-  if (a.includes('dns')) return 'github.com'
-  if (a.includes('sntp')) return 'time.google.com'
-  if (a.includes('storage_file')) return id.includes('folder') ? 'src' : 'Cargo.toml'
-  if (a.includes('os_ssh') || a.includes('internal')) return '127.0.0.1'
-  return '8.8.8.8'
-}
-
 function openSensorProbeModal(spec) {
   activeSensorSpec.value = spec
   customProbeResult.value = null
+  customProbeError.value = ''
   Object.assign(sensorProbeForm, {
     sensor_id: spec.id,
-    target: smartDefaultTarget(spec),
+    target: '',
     port: spec.default_port || null,
-    param: spec.id.includes('content') ? 'Example Domain' : spec.id.includes('file') ? 'RustPing' : '',
+    param: '',
     community: 'public',
     snmp_version: 'v2c',
+    snmp_username: '',
     snmp_security_level: 'authPriv',
     snmp_auth_protocol: 'SHA256',
     snmp_auth_password: '',
@@ -1261,19 +1301,26 @@ function openSensorProbeModal(spec) {
 
 async function executeCustomSensorProbe() {
   runningCustomProbe.value = true
+  customProbeResult.value = null
+  customProbeError.value = ''
   try {
     const res = await fetch('/api/sensors/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sensorProbeForm)
+      body: JSON.stringify({
+        ...sensorProbeForm,
+        port: sensorProbeForm.port || null,
+        warning_ms: sensorProbeForm.warning_ms === '' ? null : sensorProbeForm.warning_ms,
+        critical_ms: sensorProbeForm.critical_ms === '' ? null : sensorProbeForm.critical_ms,
+      })
     })
     if (res.ok) {
       customProbeResult.value = await res.json()
     } else {
-      flash('Probe request returned HTTP ' + res.status)
+      customProbeError.value = 'Test could not be completed (HTTP ' + res.status + ').'
     }
   } catch {
-    flash('Failed to execute sensor probe.')
+    customProbeError.value = 'Could not reach RustPing. Try again.'
   } finally {
     runningCustomProbe.value = false
   }
@@ -2814,7 +2861,7 @@ async function openAddDeviceModal() {
   })
   showDeviceModal.value = true
   await loadRemoteProbes()
-  if (!sensorCatalog.value.length) await loadSensorLab()
+  if (!sensorCatalog.value.length) await loadSensorCatalog()
 }
 
 async function editDevice(device) {
@@ -2848,7 +2895,7 @@ async function editDevice(device) {
   })
   showDeviceModal.value = true
   await loadRemoteProbes()
-  if (!sensorCatalog.value.length) await loadSensorLab()
+  if (!sensorCatalog.value.length) await loadSensorCatalog()
 }
 
 function closeDeviceModal() {
@@ -3088,8 +3135,8 @@ async function refreshData() {
   if (route.value === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines() }
-  if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
-  if (route.value === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); if (!sensorCatalog.value.length) await loadSensorLab(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
+  if (route.value === 'sensors' && !sensorCatalog.value.length && !sensorCatalogError.value) await loadSensorCatalog()
+  if (route.value === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); if (!sensorCatalog.value.length) await loadSensorCatalog(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
   if (route.value === 'integrations' || route.value === 'ha_cluster') await loadRemoteProbes()
 }
 
@@ -3101,12 +3148,13 @@ watch(route, async next => {
   if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
-  if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
-  if (next === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
+  if (next === 'sensors') await loadSensorCatalog()
+  if (next === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); await loadSensorCatalog(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig()])
   if (next === 'boards' || next === 'alerts') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages()]); syncDraftFromActive() }
+  if (['discovery', 'settings'].includes(next)) await loadFlowToplists()
   if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
 })
 
@@ -3137,6 +3185,8 @@ onMounted(async () => {
     loadSystemInfo()
     loadDashboardExtras()
     if (route.value === 'dashboard') loadHostTraffic()
+    if (route.value === 'sensors') loadSensorCatalog()
+    if (['discovery', 'settings'].includes(route.value)) loadFlowToplists()
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
 })
@@ -3321,7 +3371,7 @@ onBeforeUnmount(() => {
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
               <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
-              <button :class="{active: route === 'sensors'}" title="Sensor Lab" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensor Lab</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ sensorLabStats.total }}</b></button>
+              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
               <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
               <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
             </div>
@@ -4257,172 +4307,165 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'sensors'">
               <div class="page-title">
-                <div>
-                  <h1>Sensor Lab</h1>
-                  <p>Live protocol collectors, pre-configured test items, and searchable sensor catalog.</p>
-                </div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap">
-                  <button class="outline-button compact" @click="triggerSamplePushAndPacketTest">
-                    <Zap :size="14" /> Test Push &amp; Syslog
-                  </button>
-                  <button class="signal-button compact" :disabled="runningAllPresets" @click="runAllSensorPresets">
-                    <RefreshCw :class="{spin: runningAllPresets}" :size="14" /> {{ runningAllPresets ? 'Running Suite...' : 'Run All Test Items' }}
-                  </button>
-                </div>
+                <div><h1>Sensors</h1><p>Monitor device readings, add sensor types, and run diagnostics.</p></div>
               </div>
 
-              <!-- Sensor Coverage KPI Strip -->
-              <section class="metric-grid" style="margin-bottom:20px">
-                <article><div><small>SENSOR CATALOG</small><strong>{{ sensorLabStats.total }}</strong></div><span><CircleGauge :size="19" /></span></article>
-                <article><div><small>LIVE NETWORK COLLECTORS</small><strong>{{ sensorLabStats.liveCount }}</strong></div><span><Signal :size="19" /></span><p>ICMP, HTTP, TLS, DNS, SNTP, TCP &amp; Local</p></article>
-                <article><div><small>EMULATOR / WIRE PROBES</small><strong>{{ sensorLabStats.emuCount }}</strong></div><span><Server :size="19" /></span><p>MQTT, Modbus, OPC UA, LDAP, DB, HL7</p></article>
-                <article><div><small>PRE-BUILT TEST SUITE</small><strong>{{ sensorLabStats.presetsUp }}<sup>/{{ sensorPresets.length || 12 }}</sup></strong></div><span><ShieldCheck :size="19" /></span><p><b>{{ sensorLabStats.presetsTested }}</b> executed in session</p></article>
-              </section>
+              <div class="view-switch-bar sensor-page-switch" role="group" aria-label="Sensor views">
+                <button type="button" :class="{active: sensorPage === 'monitored'}" :aria-pressed="sensorPage === 'monitored'" @click="showSensorPage('monitored')">Monitored</button>
+                <button type="button" :class="{active: sensorPage === 'catalog'}" :aria-pressed="sensorPage === 'catalog'" @click="showSensorPage('catalog')">Sensor catalog</button>
+                <button v-if="currentUser?.permissions?.manage_devices" type="button" :class="{active: sensorPage === 'diagnostics'}" :aria-pressed="sensorPage === 'diagnostics'" @click="showSensorPage('diagnostics')">Diagnostics</button>
+              </div>
 
-              <!-- Dedicated Pre-Configured Test Items Area -->
-              <section class="panel" style="margin-bottom:20px">
-                <div class="panel-title">
-                  <div>
-                    <small>DEDICATED TEST BENCH</small>
-                    <h2>Pre-Configured Sensor Test Items ({{ sensorPresets.length }})</h2>
-                  </div>
-                  <div style="display:flex;gap:8px;align-items:center">
-                    <span v-if="labDemoResults['lab_push_demo']" class="status-pill"><Check :size="11" /> Push: {{ labDemoResults['lab_push_demo'].summary }}</span>
-                    <span v-if="labDemoResults['lab_syslog_demo']" class="status-pill"><Check :size="11" /> Syslog: {{ labDemoResults['lab_syslog_demo'].summary }}</span>
-                  </div>
+              <template v-if="sensorPage === 'monitored'">
+                <div class="sensor-status-filters" role="group" aria-label="Filter by sensor status">
+                  <button
+                    v-for="filter in monitoredSensorFilters"
+                    :key="filter.value"
+                    type="button"
+                    :class="['sensor-status-filter', filter.value]"
+                    :aria-pressed="monitoredSensorStatus === filter.value"
+                    @click="monitoredSensorStatus = filter.value"
+                  >
+                    <span>{{ filter.label }}</span>
+                    <strong>{{ monitoredSensorCounts[filter.value] }}</strong>
+                  </button>
                 </div>
-                <div class="sensor-preset-grid">
-                  <article v-for="preset in sensorPresets" :key="preset.id" class="sensor-preset-card">
-                    <div class="preset-top">
-                      <div>
-                        <span class="preset-kind">{{ preset.kind.toUpperCase() }}</span>
-                        <h3>{{ preset.label }}</h3>
-                      </div>
-                      <button class="signal-button compact" style="min-height:30px;padding:0 12px;font-size:11px" :disabled="runningPresetId === preset.id || runningAllPresets" @click="runSensorPreset(preset)">
-                        <RefreshCw v-if="runningPresetId === preset.id" class="spin" :size="12" />
-                        <span>{{ runningPresetId === preset.id ? 'Testing' : 'Run Test' }}</span>
-                      </button>
-                    </div>
-                    <p class="preset-desc">{{ preset.description }}</p>
-                    <div class="preset-meta">
-                      <span class="mono">{{ preset.sensor_id }}</span>
-                      <span class="mono">{{ preset.target }}{{ preset.port ? ':' + preset.port : '' }}</span>
-                    </div>
-                    <div v-if="presetResults[preset.id]" class="preset-result">
-                      <div class="preset-result-head">
-                        <em :class="['status-pill', {offline: presetResults[preset.id].status === 'down', unreachable: presetResults[preset.id].status === 'unreachable' || presetResults[preset.id].status === 'blocked' || presetResults[preset.id].status === 'warning'}]">
-                          <i></i>{{ presetResults[preset.id].status.toUpperCase() }}
-                        </em>
-                        <span class="mono">{{ presetResults[preset.id].latency_ms }} ms</span>
-                      </div>
-                      <div class="preset-summary">{{ presetResults[preset.id].summary }}</div>
-                      <div v-if="presetResults[preset.id].channels?.length" class="preset-channels">
-                        <span v-for="ch in presetResults[preset.id].channels.slice(0, 4)" :key="ch.name">
-                          <b>{{ ch.name }}:</b> {{ ch.value }}
-                        </span>
-                      </div>
-                    </div>
-                  </article>
-                </div>
-              </section>
 
-              <!-- 364-Sensor Complete Registry Table -->
-              <section class="panel">
-                <div class="panel-title">
-                  <div>
-                    <small>SENSOR CATALOG</small>
-                    <h2>All {{ sensorLabStats.total }} Sensors ({{ filteredCatalogSensors.length }} shown)</h2>
-                  </div>
-                  <span>REAL PROTOCOLS ONLY</span>
-                </div>
-                <div class="table-tools" style="margin-top:14px;flex-wrap:wrap;gap:12px">
-                  <label style="flex:1;min-width:240px">
-                    <Search :size="16" />
-                    <input v-model="sensorSearch" placeholder="Search sensor name, ID, category, or adapter (e.g. ping, mqtt, ssl, snmp, modbus)" />
+                <div class="panel sensor-directory-tools">
+                  <label class="sensor-directory-field">
+                    <span>Find a sensor</span>
+                    <input v-model="monitoredSensorSearch" type="search" placeholder="Sensor name, device name, or IP address" />
                   </label>
-                  <div style="display:flex;gap:10px;flex-wrap:wrap">
-                    <CustomSelect v-model="sensorCategoryFilter" min-width="210px" :options="sensorCategoryOptions" />
-                    <CustomSelect v-model="sensorLifecycleFilter" min-width="210px" :options="sensorLifecycleOptions" />
-                  </div>
+                  <span class="sensor-result-count">{{ filteredMonitoredSensors.length }} of {{ monitoredSensorCounts.all }} sensors</span>
                 </div>
-                <div class="data-table" style="max-height:560px;overflow-y:auto">
-                  <div class="table-row sensor-catalog-row table-head">
-                    <span>Sensor Name</span>
-                    <span>Categories</span>
-                    <span>Collector Adapter</span>
-                    <span>Lifecycle</span>
-                    <span>Defaults</span>
-                    <span style="text-align:right">Probe Test</span>
-                  </div>
-                  <div v-for="spec in filteredCatalogSensors" :key="spec.id" class="table-row sensor-catalog-row">
-                    <span class="sensor-name-cell">
-                      <b>{{ spec.name }}</b>
-                      <small class="mono">{{ spec.id }}<em v-if="spec.beta" class="beta-tag">BETA</em></small>
-                    </span>
-                    <span class="sensor-list"><b v-for="cat in spec.categories" :key="cat">{{ cat }}</b></span>
-                    <span class="mono" style="font-size:11px">{{ spec.adapter }}</span>
-                    <span>
-                      <em :class="['status-pill', {unreachable: spec.lifecycle === 'blocked', offline: spec.opt_in_required}]">
-                        <i></i>{{ spec.lifecycle }}
-                      </em>
-                    </span>
-                    <span class="mono" style="font-size:11px">
-                      {{ spec.default_port ? ':' + spec.default_port : 'auto' }} · {{ spec.default_interval_secs }}s
-                    </span>
-                    <span style="text-align:right">
-                      <button class="outline-button compact" style="min-height:28px;padding:0 12px;font-size:11px" @click="openSensorProbeModal(spec)">
-                        Test Sensor
-                      </button>
-                    </span>
-                  </div>
-                  <div v-if="!filteredCatalogSensors.length" class="empty-state">
-                    <Search :size="24" />
-                    <strong>No matching sensors</strong>
-                    <span>Clear your search or category filter to inspect all 364 sensors.</span>
-                  </div>
-                </div>
-              </section>
 
-              <!-- Live UDP Flow & Syslog Toplist Panel -->
-              <section class="panel" style="margin-top:20px">
-                <div class="panel-title">
-                  <div>
-                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
-                    <h2>Flow Toplists &amp; Packet Listeners</h2>
+                <section v-if="filteredMonitoredSensors.length" class="sensor-card-grid" aria-label="Monitored sensors">
+                  <article v-for="{ device, sensor } in filteredMonitoredSensors" :key="device.id + ':' + sensor.uid" class="panel sensor-card">
+                    <div class="sensor-card-top">
+                      <span class="sensor-card-icon"><Activity :size="17" aria-hidden="true" /></span>
+                      <span :class="['sensor-badge', sensorStatusBadge[sensor.state]]">{{ sensor.label }}</span>
+                    </div>
+                    <div class="sensor-card-body">
+                      <h2>{{ sensor.name }}</h2>
+                      <p><Server :size="13" aria-hidden="true" /> {{ device.name }}</p>
+                    </div>
+                    <div class="sensor-card-reading">
+                      <span>Latest reading</span>
+                      <strong>{{ sensor.reading }}</strong>
+                    </div>
+                    <div class="sensor-card-actions">
+                      <button type="button" class="outline-button compact" :aria-label="`${sensor.name} on ${device.name}`" @click="showSensorDetails(device, sensor)">
+                        View details <ArrowRight :size="14" />
+                      </button>
+                    </div>
+                  </article>
+                </section>
+                <div v-else class="panel empty-state" role="status">
+                  <template v-if="deviceReadError && !lastDeviceRead">
+                    <strong>Sensor readings unavailable</strong>
+                    <button type="button" class="outline-button compact" @click="loadDevices">Retry</button>
+                  </template>
+                  <strong v-else-if="!lastDeviceRead">Loading sensors…</strong>
+                  <template v-else-if="monitoredSensorCounts.all">
+                    <strong>No sensors match your filters</strong>
+                    <button type="button" class="outline-button compact" @click="monitoredSensorSearch = ''; monitoredSensorStatus = 'all'">Clear filters</button>
+                  </template>
+                  <template v-else>
+                    <strong>No monitored sensors yet</strong>
+                    <button type="button" class="outline-button compact" @click="showSensorPage('catalog')">Browse sensor catalog</button>
+                  </template>
+                </div>
+              </template>
+
+              <template v-else-if="sensorPage === 'catalog'">
+                <div class="panel sensor-directory-tools">
+                  <label class="sensor-directory-field">
+                    <span>Find a sensor type</span>
+                    <input v-model="sensorSearch" type="search" placeholder="Search for Ping, DNS, SNMP, HTTP…" />
+                  </label>
+                  <div class="sensor-directory-field">
+                    <span>Category</span>
+                    <CustomSelect v-model="sensorCategoryFilter" label="Category" min-width="0" :options="[{ label: 'All categories', value: 'all' }, ...deviceSensorCategoryOptions]" />
                   </div>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <span class="mono" style="font-size:11px;color:var(--muted)">
-                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
-                    </span>
-                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
+                  <div class="sensor-directory-field">
+                    <span>Support level</span>
+                    <CustomSelect v-model="sensorLifecycleFilter" label="Support level" min-width="0" :options="sensorLifecycleOptions" />
                   </div>
                 </div>
-                <div class="dashboard-grid" style="margin-top:12px">
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
-                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
-                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ t.key }}</span>
-                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
-                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
-                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ p.key }}</span>
-                      <b>{{ p.packets }} pkts</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
-                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
-                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
-                    </div>
-                  </article>
+                <div v-if="sensorCatalogError || !sensorCatalog.length" class="panel sensor-catalog-notice" role="status">
+                  <span>{{ sensorCatalogError ? 'Essential sensors are available. The extended catalog could not be loaded.' : 'Loading the extended sensor catalog…' }}</span>
+                  <button v-if="sensorCatalogError" type="button" class="outline-button compact" @click="loadSensorCatalog">Retry</button>
                 </div>
-              </section>
+                <section v-if="filteredCatalogSensors.length" class="sensor-card-grid" aria-label="Sensor types">
+                  <article v-for="item in filteredCatalogSensors.slice(0, catalogLimit)" :key="item.uid" class="panel sensor-card">
+                    <div class="sensor-card-top">
+                      <span class="sensor-card-icon"><CircleGauge :size="18" aria-hidden="true" /></span>
+                      <span :class="['sensor-badge', { 'prtg-badge-up': item.kind === 'core' || item.spec?.lifecycle === 'live_verified' }]">
+                        {{ sensorLifecycleLabels[item.spec?.lifecycle || 'essential'] || item.spec?.lifecycle }}
+                      </span>
+                    </div>
+                    <div class="sensor-card-body">
+                      <h2>{{ item.name.replace(' (Continuous)', '') }}</h2>
+                      <p>{{ item.categories.map(category => category.replace('Core · ', '')).join(' · ') }}</p>
+                    </div>
+                    <div v-if="currentUser?.permissions?.manage_devices" class="sensor-card-actions">
+                      <button type="button" class="signal-button compact" :aria-label="`Add ${item.name} to device`" @click="chooseSensorDevice(item)"><Plus :size="14" /> Add to device</button>
+                      <button v-if="item.spec" type="button" class="outline-button compact" :aria-label="`Test ${item.name}`" @click="openSensorProbeModal(item.spec)">Test</button>
+                    </div>
+                  </article>
+                </section>
+                <div v-else class="panel empty-state" role="status">
+                  <strong>No sensor types match your filters</strong>
+                  <button type="button" class="outline-button compact" @click="sensorSearch = ''; sensorCategoryFilter = 'all'; sensorLifecycleFilter = 'all'">Clear filters</button>
+                </div>
+                <div class="sensor-catalog-footer">
+                  <span class="sensor-result-count">{{ Math.min(catalogLimit, filteredCatalogSensors.length) }} of {{ filteredCatalogSensors.length }} matching sensor types · {{ unifiedDeviceSensors.length }} total</span>
+                  <button v-if="catalogLimit < filteredCatalogSensors.length" type="button" class="outline-button compact" @click="catalogLimit += 30">Show more</button>
+                </div>
+              </template>
+
+              <template v-else-if="currentUser?.permissions?.manage_devices">
+                <section class="panel sensor-diagnostics">
+                  <div class="panel-title">
+                    <div><h2>Diagnostic presets</h2><p>Run preconfigured checks against the targets shown on the cards.</p></div>
+                    <button type="button" class="outline-button compact" :disabled="runningAllPresets || !!runningPresetId || !sensorPresets.length" @click="runAllSensorPresets">
+                      <RefreshCw :class="{spin: runningAllPresets}" :size="14" /> {{ runningAllPresets ? 'Running presets…' : 'Run all presets' }}
+                    </button>
+                  </div>
+                  <p v-if="presetRunError" class="form-error" role="alert">{{ presetRunError }}</p>
+                  <div v-if="presetLoadError" class="empty-state" role="status">
+                    <strong>Diagnostic presets unavailable</strong>
+                    <button type="button" class="outline-button compact" @click="loadSensorPresets">Retry</button>
+                  </div>
+                  <div v-else-if="!sensorPresets.length" class="empty-state" role="status">{{ presetLoading ? 'Loading diagnostic presets…' : 'No diagnostic presets available' }}</div>
+                  <div v-else class="sensor-card-grid">
+                    <article v-for="preset in sensorPresets" :key="preset.id" class="panel sensor-card">
+                      <div class="sensor-card-top">
+                        <span class="sensor-card-icon"><Activity :size="17" aria-hidden="true" /></span>
+                        <span v-if="presetResults[preset.id]" :class="['sensor-badge', sensorStatusBadge[presetResults[preset.id].status]]">{{ presetResults[preset.id].status }}</span>
+                      </div>
+                      <div class="sensor-card-body">
+                        <h2>{{ preset.label }}</h2>
+                        <p>{{ preset.description }}</p>
+                      </div>
+                      <div class="sensor-card-reading"><span>Target</span><strong>{{ preset.target }}{{ preset.port ? ':' + preset.port : '' }}</strong></div>
+                      <div v-if="presetResults[preset.id]" class="preset-result" role="status">
+                        <div class="preset-summary">{{ presetResults[preset.id].summary }}</div>
+                        <div class="sensor-result-count">{{ presetResults[preset.id].latency_ms }} ms</div>
+                        <div v-if="presetResults[preset.id].channels?.length" class="preset-channels">
+                          <span v-for="ch in presetResults[preset.id].channels" :key="ch.name">{{ ch.name }} {{ ch.value }} {{ ch.unit }}</span>
+                        </div>
+                      </div>
+                      <p v-if="presetErrors[preset.id]" class="form-error" role="alert">{{ presetErrors[preset.id] }}</p>
+                      <div class="sensor-card-actions">
+                        <button type="button" class="outline-button compact" :disabled="!!runningPresetId || runningAllPresets" @click="runSensorPreset(preset)">
+                          {{ runningPresetId === preset.id ? 'Testing…' : 'Run test' }}
+                        </button>
+                      </div>
+                    </article>
+                  </div>
+                </section>
+              </template>
             </template>
 
             <template v-else-if="route === 'discovery'">
@@ -4497,7 +4540,7 @@ onBeforeUnmount(() => {
                 <div class="dashboard-grid" style="margin-top:12px">
                   <article class="span-4" style="border:1px solid var(--line);padding:12px">
                     <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
-                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
+                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No traffic records received yet.</div>
                     <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
                       <span class="mono">{{ t.key }}</span>
                       <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
@@ -5252,7 +5295,7 @@ onBeforeUnmount(() => {
                 <div class="dashboard-grid" style="margin-top:12px">
                   <article class="span-4" style="border:1px solid var(--line);padding:12px">
                     <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
-                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Send UDP NetFlow/Syslog packets or click "Test Push &amp; Syslog".</div>
+                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No traffic records received yet.</div>
                     <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
                       <span class="mono">{{ t.key }}</span>
                       <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
@@ -5476,91 +5519,104 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<div style="margin-top:8px"><CustomSelect v-model="userForm.role" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" /></div></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
 
+      <div v-if="sensorToAttach" class="modal-backdrop" @click.self="sensorToAttach = null">
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="attach-sensor-title">
+          <div class="modal-head">
+            <div><small>{{ sensorToAttach.name }}</small><h2 id="attach-sensor-title">Add sensor to device</h2></div>
+            <button type="button" aria-label="Close" @click="sensorToAttach = null"><X :size="19" /></button>
+          </div>
+          <div v-if="sensorAttachDevices.length" class="sensor-directory-field">
+            <span>Device</span>
+            <CustomSelect v-model="sensorAttachDeviceId" label="Device" min-width="0" :options="sensorAttachDevices" />
+          </div>
+          <p v-else>{{ devices.length ? 'This sensor type is already attached to every device.' : 'Create a device to start monitoring this sensor.' }}</p>
+          <div class="sensor-card-actions sensor-attach-actions">
+            <button type="button" class="outline-button compact" @click="prepareSensorAttachment(true)">Create device</button>
+            <button v-if="sensorAttachDevices.length" type="button" class="signal-button compact" :disabled="!sensorAttachDeviceId" @click="prepareSensorAttachment()">Continue to device settings <ArrowRight :size="14" /></button>
+          </div>
+        </section>
+      </div>
+
       <!-- Sensor Custom Probe Modal -->
-      <div v-if="showSensorProbeModal && activeSensorSpec" class="modal-backdrop" @click.self="showSensorProbeModal = false">
+      <div v-if="showSensorProbeModal && activeSensorSpec" class="modal-backdrop" @click.self="!runningCustomProbe && (showSensorProbeModal = false)">
         <section class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="sensor-probe-title">
           <div class="modal-head">
             <div>
-              <small>SENSOR PROBE RUNNER · {{ activeSensorSpec.adapter }}</small>
+              <small>SENSOR TEST</small>
               <h2 id="sensor-probe-title">{{ activeSensorSpec.name }}</h2>
             </div>
-            <button aria-label="Close" @click="showSensorProbeModal = false"><X :size="19" /></button>
+            <button type="button" aria-label="Close" :disabled="runningCustomProbe" @click="showSensorProbeModal = false"><X :size="19" /></button>
           </div>
-          <p style="font-size:12px;color:var(--muted);margin:0 0 14px">{{ activeSensorSpec.notes }}</p>
-          <div class="field-grid">
-            <label>Target Host / URL / File Path
-              <input v-model="sensorProbeForm.target" placeholder="e.g. 8.8.8.8 or https://example.com" />
-            </label>
-            <label>Port (Optional)
-              <input type="number" v-model.number="sensorProbeForm.port" placeholder="Default port" />
-            </label>
-            <label>Parameter (Keyword / JSON key / OID / Share / Cmd)
-              <input v-model="sensorProbeForm.param" placeholder="Optional sensor parameter" />
-            </label>
-            <label>SNMP Community (if SNMP)
-              <input v-model="sensorProbeForm.community" placeholder="public" />
-            </label>
-            <label>Warning Threshold (ms)
-              <input type="number" v-model.number="sensorProbeForm.warning_ms" placeholder="e.g. 150" />
-            </label>
-            <label>Critical Threshold (ms)
-              <input type="number" v-model.number="sensorProbeForm.critical_ms" placeholder="e.g. 500" />
-            </label>
-            <label>SNMP Version
-              <CustomSelect v-model="sensorProbeForm.snmp_version" min-width="100%" :options="snmpVersionOptions" />
-            </label>
-            <label>Enterprise Username / SNMPv3 / AWS Key ID
-              <input v-model="sensorProbeForm.username" placeholder="Optional WinRM / vSphere / SNMPv3 user" />
-            </label>
-            <label>Enterprise Password / AWS Secret
-              <input type="password" v-model="sensorProbeForm.password" autocomplete="new-password" placeholder="Optional password / secret key" />
-            </label>
-            <label>Cloud Region (if AWS)
-              <input v-model="sensorProbeForm.region" placeholder="us-east-1" />
-            </label>
-            <template v-if="sensorProbeForm.snmp_version === 'v3'">
-              <label>SNMPv3 Security Level
-                <CustomSelect v-model="sensorProbeForm.snmp_security_level" min-width="100%" :options="snmpSecLevelOptions" />
-              </label>
-              <label>SNMPv3 Auth Protocol
-                <CustomSelect v-model="sensorProbeForm.snmp_auth_protocol" min-width="100%" :options="snmpAuthProtoOptions" />
-              </label>
-              <label>SNMPv3 Auth Password <input type="password" v-model="sensorProbeForm.snmp_auth_password" autocomplete="new-password" /></label>
-              <label>SNMPv3 Priv Protocol
-                <CustomSelect v-model="sensorProbeForm.snmp_priv_protocol" min-width="100%" :options="snmpPrivProtoOptions" />
-              </label>
-              <label>SNMPv3 Priv Password <input type="password" v-model="sensorProbeForm.snmp_priv_password" autocomplete="new-password" /></label>
-            </template>
-          </div>
-          <div class="rp-toggle-row" style="margin-top:12px">
-            <label class="rp-toggle-box">
-              <input type="checkbox" v-model="sensorProbeForm.insecure_tls" />
-              <span>Allow self-signed TLS certificates on HTTPS / VMware / Redfish / WinRM</span>
-            </label>
-            <label v-if="activeSensorSpec.opt_in_required || activeSensorSpec.beta" class="rp-toggle-box">
-              <input type="checkbox" v-model="sensorProbeForm.allow_opt_in" />
-              <span>Explicitly authorize Beta / Opt-In execution for this probe</span>
-            </label>
-          </div>
-          <div v-if="customProbeResult" class="preset-result" style="margin-top:16px">
-            <div class="preset-result-head">
-              <em :class="['status-pill', {offline: customProbeResult.status === 'down', unreachable: customProbeResult.status === 'unreachable' || customProbeResult.status === 'blocked' || customProbeResult.status === 'warning'}]">
-                <i></i>{{ customProbeResult.status.toUpperCase() }}
-              </em>
-              <span class="mono">{{ customProbeResult.latency_ms }} ms · {{ customProbeResult.timestamp_utc }}</span>
+          <form @submit.prevent="executeCustomSensorProbe">
+            <div class="field-grid">
+              <template v-for="field in probeFields" :key="field.key">
+                <label v-if="field.key !== 'community' || sensorProbeForm.snmp_version !== 'v3'">
+                  {{ field.label }}
+                  <input v-if="field.key === 'port'" v-model.number="sensorProbeForm.port" type="number" min="1" max="65535" :required="field.required" :placeholder="field.placeholder" />
+                  <input v-else v-model="sensorProbeForm[field.key]" :type="field.key === 'password' ? 'password' : 'text'" :required="field.required" :placeholder="field.placeholder" :autocomplete="field.key === 'password' ? 'new-password' : undefined" />
+                </label>
+              </template>
+              <template v-if="isSnmpProbe">
+                <div class="sensor-directory-field">
+                  <span>SNMP version</span>
+                  <CustomSelect v-model="sensorProbeForm.snmp_version" label="SNMP version" min-width="0" :options="snmpVersionOptions" />
+                </div>
+                <template v-if="sensorProbeForm.snmp_version === 'v3'">
+                  <label>SNMPv3 username <input v-model="sensorProbeForm.snmp_username" required /></label>
+                  <div class="sensor-directory-field">
+                    <span>Security level</span>
+                    <CustomSelect v-model="sensorProbeForm.snmp_security_level" label="Security level" min-width="0" :options="snmpSecLevelOptions" />
+                  </div>
+                  <template v-if="sensorProbeForm.snmp_security_level !== 'noAuthNoPriv'">
+                    <div class="sensor-directory-field"><span>Authentication protocol</span><CustomSelect v-model="sensorProbeForm.snmp_auth_protocol" label="Authentication protocol" min-width="0" :options="snmpAuthProtoOptions" /></div>
+                    <label>Authentication password <input v-model="sensorProbeForm.snmp_auth_password" type="password" autocomplete="new-password" required /></label>
+                  </template>
+                  <template v-if="sensorProbeForm.snmp_security_level === 'authPriv'">
+                    <div class="sensor-directory-field"><span>Privacy protocol</span><CustomSelect v-model="sensorProbeForm.snmp_priv_protocol" label="Privacy protocol" min-width="0" :options="snmpPrivProtoOptions" /></div>
+                    <label>Privacy password <input v-model="sensorProbeForm.snmp_priv_password" type="password" autocomplete="new-password" required /></label>
+                  </template>
+                </template>
+              </template>
             </div>
-            <div class="preset-summary">{{ customProbeResult.summary }}</div>
-            <div v-if="customProbeResult.channels?.length" class="preset-channels">
-              <span v-for="ch in customProbeResult.channels" :key="ch.name">
-                <b>{{ ch.name }}:</b> {{ ch.value }} ({{ ch.unit }})
-              </span>
+            <label v-if="activeSensorSpec.opt_in_required" class="rp-toggle-box sensor-probe-option">
+              <input v-model="sensorProbeForm.allow_opt_in" type="checkbox" required />
+              <span>Enable opt-in execution for this test</span>
+            </label>
+            <details class="sensor-probe-advanced">
+              <summary>Advanced options</summary>
+              <div class="field-grid">
+                <label v-for="field in extraProbeFields" :key="field.key">
+                  {{ field.label }}
+                  <input v-if="field.key === 'port' || field.key.endsWith('_ms')" v-model.number="sensorProbeForm[field.key]" type="number" :min="field.key === 'port' ? 1 : 0" :max="field.key === 'port' ? 65535 : undefined" :placeholder="field.placeholder" />
+                  <input v-else v-model="sensorProbeForm[field.key]" :type="field.key === 'password' ? 'password' : 'text'" :placeholder="field.placeholder" :autocomplete="field.key === 'password' ? 'new-password' : undefined" />
+                </label>
+              </div>
+              <label class="rp-toggle-box sensor-probe-option">
+                <input v-model="sensorProbeForm.insecure_tls" type="checkbox" />
+                <span>Allow self-signed TLS certificates for this test</span>
+              </label>
+            </details>
+            <p v-if="customProbeError" class="form-error" role="alert">{{ customProbeError }}</p>
+            <div v-if="customProbeResult" class="preset-result" style="margin-top:16px">
+              <div class="preset-result-head">
+                <em :class="['status-pill', {offline: customProbeResult.status === 'down', unreachable: customProbeResult.status === 'unreachable' || customProbeResult.status === 'blocked' || customProbeResult.status === 'warning'}]">
+                  <i></i>{{ customProbeResult.status.toUpperCase() }}
+                </em>
+                <span class="mono">{{ customProbeResult.latency_ms }} ms · {{ customProbeResult.timestamp_utc }}</span>
+              </div>
+              <div class="preset-summary">{{ customProbeResult.summary }}</div>
+              <div v-if="customProbeResult.channels?.length" class="preset-channels">
+                <span v-for="ch in customProbeResult.channels" :key="ch.name">
+                  <b>{{ ch.name }}:</b> {{ ch.value }} ({{ ch.unit }})
+                </span>
+              </div>
             </div>
-          </div>
-          <button class="signal-button modal-action" :disabled="runningCustomProbe" @click="executeCustomSensorProbe">
-            <RefreshCw v-if="runningCustomProbe" class="spin" :size="15" />
-            <span>{{ runningCustomProbe ? 'Running Live Probe...' : 'Run Sensor Probe' }}</span>
-            <ArrowRight v-if="!runningCustomProbe" :size="15" />
-          </button>
+            <button type="submit" class="signal-button modal-action" :disabled="runningCustomProbe">
+              <RefreshCw v-if="runningCustomProbe" class="spin" :size="15" />
+              <span>{{ runningCustomProbe ? 'Running test…' : 'Run test' }}</span>
+              <ArrowRight v-if="!runningCustomProbe" :size="15" />
+            </button>
+          </form>
         </section>
       </div>
     </template>

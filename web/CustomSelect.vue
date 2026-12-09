@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, ChevronDown } from 'lucide-vue-next'
 
 const props = defineProps({
+  label: { type: String, default: '' },
   modelValue: { type: [String, Number], default: '' },
   options: { type: Array, default: () => [] },
   placeholder: { type: String, default: 'Select option' },
@@ -59,6 +60,7 @@ onBeforeUnmount(() => {
     <button
       type="button"
       class="rp-select-trigger"
+      :aria-label="label ? label + ': ' + selectedLabel : undefined"
       :aria-expanded="open"
       @click="open = !open"
     >
