@@ -3313,22 +3313,26 @@ onBeforeUnmount(() => {
             </button>
           </div>
           
-          <nav>
-            <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
-            <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed">{{ devices.length }}</b></button>
-            <button :class="{active: route === 'sensors'}" title="Sensor Lab" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensor Lab</span> <b v-if="!sidebarCollapsed">{{ sensorLabStats.total }}</b></button>
-            <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
-            <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
-            <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
-            <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
-            <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
-            <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
-            <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
-            <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event stream</span></button>
-            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
-            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
-            <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
-            <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
+          <nav aria-label="Console">
+            <div class="nav-primary" role="group" aria-label="Monitoring">
+              <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
+              <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ devices.length }}</b></button>
+              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
+              <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
+              <button :class="{active: route === 'sensors'}" title="Sensor Lab" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensor Lab</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ sensorLabStats.total }}</b></button>
+              <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
+              <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
+            </div>
+            <div class="nav-secondary" role="group" aria-label="System and administration">
+              <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
+              <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
+              <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
+            </div>
           </nav>
           <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small>{{ currentUser?.role }} operator</small></div></div></div>
         </aside>
@@ -3347,19 +3351,19 @@ onBeforeUnmount(() => {
             </span>
             <div ref="notifArea" class="top-actions">
               <button aria-label="Refresh data" @click="refreshData"><RefreshCw :class="{spin: loading}" :size="17" /></button>
-              <button aria-label="Notifications" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
+              <button type="button" aria-label="Notifications" :aria-expanded="showNotificationWindow" aria-controls="notification-popover" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
                 <Bell :size="17" /><i v-if="notifications.length > 0"></i>
               </button>
 
               <!-- Notification Window Dropdown (Synced with SQLite) -->
-              <div v-if="showNotificationWindow" class="notification-popover">
+              <div v-if="showNotificationWindow" id="notification-popover" class="notification-popover">
                 <div class="notification-card">
                   <div class="notification-head">
                     <div>
                       <small>SYSTEM ALERTS · {{ notifications.length }}</small>
                       <h2>Notifications</h2>
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px">
+                    <div class="notification-head-actions">
                       <button v-if="notifications.length > 0" type="button" class="notif-clear-btn" @click="clearAllNotifications">
                         <Eraser :size="13" /> Clear all
                       </button>
@@ -5278,11 +5282,6 @@ onBeforeUnmount(() => {
             <div class="app-footer-left">
               <img class="brand-mark" style="width:18px;height:18px" :src="brandIcon" alt="" />
               <span>© 2026 RustPing. All rights reserved.</span>
-            </div>
-            <div class="app-footer-right">
-              <span>Self-Hosted Network Observability</span>
-              <span class="app-footer-dot">·</span>
-              <span class="mono">Refresh {{ Math.round(userSettings.refreshRate / 1000) }}s</span>
             </div>
           </footer>
         </div>
