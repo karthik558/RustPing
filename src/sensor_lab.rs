@@ -2055,10 +2055,13 @@ async fn run_http_push_read(
 }
 
 async fn run_tls_check(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorProbeResult {
-    let host = clean_host(&req.target);
-    let port = req.port.or(spec.default_port).unwrap_or(443);
+    let Some((host, url_port)) = crate::sensors::tls_target_parts(&req.target) else {
+        return make_result(spec, &req.target, ProbeStatus::Down, "Invalid certificate target".into(), 0, vec![], Some("invalid_target"));
+    };
+    let port = req.port.or(url_port).or(spec.default_port).unwrap_or(443);
+    let address = crate::sensors::tls_connect_address(&host, port);
     let start = Instant::now();
-    let cmd = r#"echo | openssl s_client -connect "$1:$2" -servername "$1" 2>/dev/null | openssl x509 -noout -enddate -subject 2>/dev/null"#;
+    let cmd = r#"echo | openssl s_client -connect "$2" -servername "$1" 2>/dev/null | openssl x509 -noout -enddate -subject 2>/dev/null"#;
     match timeout(
         Duration::from_secs(8),
         Command::new("sh")
@@ -2066,7 +2069,7 @@ async fn run_tls_check(spec: &SensorDefinition, req: &SensorRunRequest) -> Senso
             .arg(cmd)
             .arg("rustping")
             .arg(&host)
-            .arg(port.to_string())
+            .arg(&address)
             .output(),
     )
     .await
@@ -2090,7 +2093,7 @@ async fn run_tls_check(spec: &SensorDefinition, req: &SensorRunRequest) -> Senso
                     };
                     return make_result(
                         spec,
-                        &format!("{}:{}", host, port),
+                        &address,
                         status.clone(),
                         format!(
                             "Certificate valid — {} days remaining (expires {})",
@@ -2111,13 +2114,13 @@ async fn run_tls_check(spec: &SensorDefinition, req: &SensorRunRequest) -> Senso
             // Fallback TCP port 443 check if openssl unavailable
             match timeout(
                 Duration::from_secs(3),
-                TcpStream::connect(format!("{}:{}", host, port)),
+                TcpStream::connect(&address),
             )
             .await
             {
                 Ok(Ok(_)) => make_result(
                     spec,
-                    &format!("{}:{}", host, port),
+                    &address,
                     ProbeStatus::Down,
                     "Certificate unavailable".into(),
                     ms,
@@ -2126,7 +2129,7 @@ async fn run_tls_check(spec: &SensorDefinition, req: &SensorRunRequest) -> Senso
                 ),
                 _ => make_result(
                     spec,
-                    &format!("{}:{}", host, port),
+                    &address,
                     ProbeStatus::Down,
                     format!("TLS endpoint {}:{} unreachable", host, port),
                     ms,

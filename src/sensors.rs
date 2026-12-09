@@ -273,18 +273,46 @@ pub async fn monitor_snmp_bandwidth_creds(
         .map(|m| m.rate_mbps)
 }
 
+pub fn tls_target_parts(target: &str) -> Option<(String, Option<u16>)> {
+    let target = target.trim();
+    if let Ok(ip) = target.parse::<std::net::Ipv6Addr>() {
+        return Some((ip.to_string(), None));
+    }
+    let url = if target.contains("://") {
+        reqwest::Url::parse(target)
+    } else {
+        reqwest::Url::parse(&format!("https://{target}"))
+    }.ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.port() == Some(0) {
+        return None;
+    }
+    Some((url.host_str()?.trim_matches(['[', ']']).to_owned(), url.port()))
+}
+
+pub fn tls_connect_address(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 // 5. SSL/TLS Certificate — real expiry via openssl CLI
 pub async fn monitor_ssl_cert(host: &str) -> String {
-    let clean_host = clean_hostname(host);
+    let Some((clean_host, port)) = tls_target_parts(host) else {
+        return "FAIL (invalid certificate target)".into();
+    };
+    let address = tls_connect_address(&clean_host, port.unwrap_or(443));
     debug!("Checking SSL certificate for {}", clean_host);
-    let cmd = r#"echo | openssl s_client -connect "$1:443" -servername "$1" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null"#;
+    let cmd = r#"echo | openssl s_client -connect "$2" -servername "$1" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null"#;
     match timeout(
         Duration::from_secs(10),
         Command::new("sh")
             .arg("-c")
             .arg(cmd)
             .arg("rustping")
-            .arg(clean_host)
+            .arg(&clean_host)
+            .arg(address)
             .output(),
     )
     .await

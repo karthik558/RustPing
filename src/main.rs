@@ -1022,16 +1022,77 @@ async fn update_device(
     Status::Ok
 }
 
-#[put("/devices/<id>/sensors/<key>", data = "<input>")]
-async fn update_device_sensor(
+#[derive(Deserialize)]
+struct AttachDeviceSensor {
+    kind: String,
+    sensor_id: String,
+    settings: SensorSettings,
+}
+
+#[post("/devices/<id>/sensors", data = "<input>")]
+async fn attach_device_sensor(
     auth: ManageDevices,
     id: &str,
-    key: &str,
-    input: Json<SensorSettings>,
+    input: Json<AttachDeviceSensor>,
     db: &State<Database>,
     devices: &State<SharedDevices>,
 ) -> Result<Status, Status> {
-    let mut input = input.into_inner();
+    let AttachDeviceSensor { kind, sensor_id, mut settings } = input.into_inner();
+    validate_sensor_settings(&mut settings)?;
+    let core = match kind.as_str() {
+        "core" => Some(parse_core_sensor(&sensor_id).ok_or(Status::BadRequest)?),
+        "prtg" => {
+            let spec = sensor_lab::find_sensor_by_id(&sensor_id).ok_or(Status::BadRequest)?;
+            if spec.id != sensor_id {
+                return Err(Status::BadRequest);
+            }
+            None
+        }
+        _ => return Err(Status::BadRequest),
+    };
+    let key = format!("{kind}:{sensor_id}");
+    if is_certificate_sensor(&key) {
+        settings.port = Some(certificate_website_port(settings.target.as_deref()).ok_or(Status::BadRequest)?);
+    }
+
+    let mut devices = devices.lock().await;
+    let device = devices.iter_mut().find(|device| device.id.as_deref() == Some(id)).ok_or(Status::NotFound)?;
+    if device.has_sensor(&key)
+        || device.sensor_instances.iter().any(|attachment| attachment.kind == kind && attachment.sensor_id == sensor_id)
+    {
+        return Err(Status::Conflict);
+    }
+    let mut updated = device.clone();
+    if let Some(core) = core {
+        updated.sensors.push(core);
+    } else {
+        updated.prtg_sensors.push(sensor_id);
+    }
+    if settings != SensorSettings::default() {
+        updated.sensor_settings.insert(key.clone(), settings);
+    }
+    db.save_device(&updated).map_err(|error| {
+        error!("Failed to attach sensor: {error}");
+        Status::InternalServerError
+    })?;
+    *device = updated;
+    let _ = db.log_audit(&auth.0.email, "ATTACH_SENSOR", &format!("{key} on {}", device.name));
+    Ok(Status::Created)
+}
+
+fn is_certificate_sensor(key: &str) -> bool {
+    matches!(key.split('@').next(), Some("core:SslCert" | "prtg:ssl_tls_certificate"))
+}
+
+fn certificate_website_port(target: Option<&str>) -> Option<u16> {
+    let url = reqwest::Url::parse(target?).ok()?;
+    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    url.port_or_known_default().filter(|port| *port != 0)
+}
+
+fn validate_sensor_settings(input: &mut SensorSettings) -> Result<(), Status> {
     for value in [
         &mut input.label,
         &mut input.target,
@@ -1072,6 +1133,23 @@ async fn update_device_sensor(
         .any(|value| value.chars().any(char::is_control))
     {
         return Err(Status::BadRequest);
+    }
+    Ok(())
+}
+
+#[put("/devices/<id>/sensors/<key>", data = "<input>")]
+async fn update_device_sensor(
+    auth: ManageDevices,
+    id: &str,
+    key: &str,
+    input: Json<SensorSettings>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Status, Status> {
+    let mut input = input.into_inner();
+    validate_sensor_settings(&mut input)?;
+    if is_certificate_sensor(key) && input.target.as_deref().is_some_and(|target| target.contains("://")) {
+        input.port = Some(certificate_website_port(input.target.as_deref()).ok_or(Status::BadRequest)?);
     }
     change_device_sensor(auth, id, key, Some(input), db, devices).await
 }
@@ -5370,6 +5448,7 @@ fn build_rocket(
                 add_web_device,
                 delete_web_device,
                 update_device,
+                attach_device_sensor,
                 update_device_sensor,
                 remove_device_sensor,
                 get_email_config,
@@ -5678,6 +5757,53 @@ mod e2e_tests {
             .dispatch()
             .await;
         assert_eq!(response.status(), Status::Ok);
+    }
+
+    #[rocket::async_test]
+    async fn catalog_attachment_persists_certificate_settings_without_rewriting_device() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        assert_eq!(
+            client.post("/devices").json(&json!({
+                "name": "certificate-test", "ip": "localhost", "category": "Lab",
+                "sensors": ["Ping"], "port": 22, "paused": true
+            })).dispatch().await.status(),
+            Status::Ok
+        );
+        let db = client.rocket().state::<Database>().unwrap();
+        let original = db.get_devices().unwrap().pop().unwrap();
+        let id = original.id.as_deref().unwrap();
+        let path = format!("/devices/{id}/sensors");
+        for (kind, sensor_id, key) in [
+            ("core", "SslCert", "core:SslCert"),
+            ("prtg", "ssl_tls_certificate", "prtg:ssl_tls_certificate"),
+        ] {
+            let mut body = json!({"kind": kind, "sensor_id": sensor_id, "settings": {"target": "http://example.test"}});
+            assert_eq!(client.post(&path).json(&body).dispatch().await.status(), Status::BadRequest);
+            body["settings"] = json!({"target": "https://example.test:8443/status", "label": "Public site"});
+            assert_eq!(client.post(&path).json(&body).dispatch().await.status(), Status::Created);
+            assert_eq!(client.post(&path).json(&body).dispatch().await.status(), Status::Conflict);
+
+            let stored = db.get_devices().unwrap().pop().unwrap();
+            assert_eq!(stored.ip, original.ip);
+            assert_eq!(stored.port, Some(22));
+            assert!(stored.paused && stored.has_sensor("core:Ping") && stored.has_sensor(key));
+            let settings = &stored.sensor_settings[key];
+            assert_eq!(settings.target.as_deref(), Some("https://example.test:8443/status"));
+            assert_eq!(settings.port, Some(8443));
+            assert_eq!(settings.label.as_deref(), Some("Public site"));
+
+            let edit = format!("{path}/{}", key.replace(':', "%3A"));
+            let settings = json!({"target": "https://updated.example.test", "label": "Updated site"});
+            assert_eq!(client.put(&edit).json(&settings).dispatch().await.status(), Status::Ok);
+            let stored = db.get_devices().unwrap().pop().unwrap();
+            assert_eq!(stored.sensor_settings[key].port, Some(443));
+            assert_eq!(stored.sensor_settings[key].target.as_deref(), Some("https://updated.example.test"));
+        }
+        assert_eq!(
+            sensors::tls_target_parts("https://example.test:8443/status"),
+            Some(("example.test".to_owned(), Some(8443)))
+        );
     }
 
     #[rocket::async_test]

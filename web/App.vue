@@ -899,13 +899,52 @@ const sensorAttachDevices = computed(() => {
   if (!item) return []
   return devices.value.map(device => {
     const existing = getDeviceAttachedSensors(device).find(sensor => sensor.kind === item.kind && sensor.key === item.key)
-    const label = device.name + ' · ' + device.ip + (existing ? ' · Already attached' : '')
-    return { value: device.id, label, device, existing }
+    return { value: device.id, device, existing }
   })
+})
+const sensorAttachGroups = computed(() => {
+  const groups = new Map()
+  for (const option of sensorAttachDevices.value) {
+    const category = option.device.category || 'Network'
+    if (!groups.has(category)) groups.set(category, [])
+    groups.get(category).push(option)
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b))
 })
 const selectedSensorAttachDevice = computed(() =>
   sensorAttachDevices.value.find(option => option.value === sensorAttachDeviceId.value)
 )
+const sensorAttachForm = ref({})
+const sensorAttachSaving = ref(false)
+const sensorAttachError = ref('')
+function isCertificateSensor(item) {
+  return item?.key === 'SslCert' || item?.key === 'ssl_tls_certificate'
+}
+const sensorAttachFields = computed(() => {
+  const item = sensorToAttach.value
+  if (!item) return []
+  if (isCertificateSensor(item)) {
+    return [{ key: 'target', label: 'Website URL', placeholder: 'https://example.com', type: 'url', required: true }]
+  }
+  if (item.spec?.config_fields?.length) {
+    return item.spec.config_fields.map(field => ({
+      ...field,
+      type: ['password', 'community'].includes(field.key) ? 'password' : field.key === 'port' ? 'number' : 'text',
+      required: field.required && !['username', 'password', 'target'].includes(field.key),
+    }))
+  }
+  const fields = [{ key: 'target', label: ['http', 'ws'].includes(item.adapter) ? 'Endpoint URL' : 'Target host or IP address' }]
+  if (item.adapter === 'tcp') fields.push({ key: 'port', label: 'Port', type: 'number' })
+  if (item.adapter.includes('snmp')) fields.push({ key: 'community', label: 'SNMP community', type: 'password' })
+  if (item.key === 'DiskSpace') fields[0] = { key: 'target', label: 'Path or device address' }
+  return fields
+})
+watch([sensorToAttach, sensorAttachDeviceId, () => selectedSensorAttachDevice.value?.existing?.uid], () => {
+  const selected = selectedSensorAttachDevice.value
+  const settings = selected?.device.sensor_settings?.[selected.existing?.uid] || {}
+  sensorAttachForm.value = { ...settings }
+  sensorAttachError.value = ''
+})
 const sensorStatusBadge = {
   up: 'prtg-badge-up',
   warning: 'prtg-badge-warn',
@@ -1056,18 +1095,75 @@ function chooseSensorDevice(item) {
   sensorAttachDeviceId.value = (options.find(option => !option.existing) || options[0])?.value || ''
 }
 
-function prepareSensorAttachment(newDevice = false) {
+async function saveCatalogSensor() {
   const item = sensorToAttach.value
   const selected = selectedSensorAttachDevice.value
-  if (!item || (!newDevice && !selected)) return
-  sensorToAttach.value = null
-  if (!newDevice && selected.existing) {
-    showSensorDetails(selected.device, selected.existing)
-    return
+  if (!item || !selected || sensorAttachSaving.value) return
+  const { device, existing } = selected
+  const settings = { ...sensorAttachForm.value }
+  for (const key of ['label', ...sensorAttachFields.value.map(field => field.key)]) {
+    settings[key] = typeof settings[key] === 'string' ? settings[key].trim() || null : settings[key] ?? null
   }
-  if (newDevice) openAddDeviceModal()
-  else editDevice(selected.device)
-  if (!isUnifiedSensorSelected(item)) toggleUnifiedSensor(item)
+  if (settings.port != null) settings.port = Number(settings.port)
+  if (isCertificateSensor(item)) {
+    try {
+      const url = new URL(settings.target || '')
+      if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.port === '0') throw new Error()
+    } catch {
+      sensorAttachError.value = 'Enter a valid HTTPS website URL, such as https://example.com.'
+      return
+    }
+  }
+
+  sensorAttachSaving.value = true
+  sensorAttachError.value = ''
+  try {
+    const path = `/devices/${encodeURIComponent(device.id)}/sensors`
+    const response = await fetch(existing ? `${path}/${encodeURIComponent(existing.uid)}` : path, {
+      method: existing ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(existing ? settings : { kind: item.kind, sensor_id: item.key, settings }),
+    })
+    if (response.status === 409) {
+      await loadDevices()
+      sensorAttachError.value = 'This sensor was already added. Review its current settings before saving.'
+      return
+    }
+    if (response.status === 404) {
+      await loadDevices()
+      const currentDevice = devices.value.find(entry => entry.id === device.id)
+      if (deviceReadError.value) {
+        sensorAttachError.value = 'RustPing could not refresh the device list. Try again when the server is reachable.'
+      } else if (!currentDevice) {
+        sensorAttachError.value = 'This device is no longer in the device list. Choose another device.'
+      } else if (existing && !getDeviceAttachedSensors(currentDevice).some(sensor => sensor.uid === existing.uid)) {
+        sensorAttachError.value = 'This sensor was removed. Review the device selection and try again.'
+      } else {
+        sensorAttachError.value = 'The running RustPing server lacks this sensor endpoint. Launch the current build and try again.'
+      }
+      return
+    }
+    if (!response.ok) {
+      sensorAttachError.value = ({
+        400: 'Check the sensor fields and try again.',
+        401: 'Your session has expired. Sign in again to save this sensor.',
+        403: 'Your account needs Manage Devices permission to save this sensor.',
+        422: 'Check the sensor fields and try again.',
+      })[response.status] || 'Could not save the sensor. Try again.'
+      return
+    }
+    const previousScan = deviceProbeResults.value[device.id]
+    if (previousScan && existing) {
+      previousScan.results = previousScan.results.filter(result => result.attachment_key !== existing.uid)
+    }
+    sensorToAttach.value = null
+    await loadDevices()
+    flash(existing ? 'Sensor settings saved.' : `Added ${item.name} to ${device.name}.`)
+  } catch {
+    sensorAttachError.value = 'Could not reach RustPing. Try again.'
+  } finally {
+    sensorAttachSaving.value = false
+  }
 }
 
 function showSensorDetails(device, sensor) {
@@ -1895,6 +1991,7 @@ const selectedSensorDefaultTarget = computed(() => {
 })
 
 const selectedSensorTargetLabel = computed(() => {
+  if (isCertificateSensor(selectedSensorObj.value)) return 'Website URL'
   return selectedSensorObj.value?.fields?.find(field => field.key === 'target')?.label || 'Target Host / IP / URL'
 })
 
@@ -5526,21 +5623,49 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<div style="margin-top:8px"><CustomSelect v-model="userForm.role" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" /></div></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
 
-      <div v-if="sensorToAttach" class="modal-backdrop" @click.self="sensorToAttach = null">
-        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="attach-sensor-title">
+      <div v-if="sensorToAttach" class="modal-backdrop" @click.self="!sensorAttachSaving && (sensorToAttach = null)">
+        <section class="modal-card sensor-attach-modal" role="dialog" aria-modal="true" aria-labelledby="attach-sensor-title">
           <div class="modal-head">
             <div><small>{{ sensorToAttach.name }}</small><h2 id="attach-sensor-title">Add sensor to device</h2></div>
-            <button type="button" aria-label="Close" @click="sensorToAttach = null"><X :size="19" /></button>
+            <button type="button" aria-label="Close" :disabled="sensorAttachSaving" @click="sensorToAttach = null"><X :size="19" /></button>
           </div>
-          <div v-if="sensorAttachDevices.length" class="sensor-directory-field">
-            <span>Device</span>
-            <CustomSelect v-model="sensorAttachDeviceId" label="Device" min-width="0" :options="sensorAttachDevices" />
-          </div>
-          <p v-else>Create a device to start monitoring this sensor.</p>
-          <p v-if="selectedSensorAttachDevice?.existing" class="sensor-result-count">This device already has this sensor type attached.</p>
-          <div class="sensor-card-actions sensor-attach-actions">
-            <button type="button" class="outline-button compact" @click="prepareSensorAttachment(true)">Create device</button>
-            <button v-if="sensorAttachDevices.length" type="button" class="signal-button compact" :disabled="!sensorAttachDeviceId" @click="prepareSensorAttachment()">{{ selectedSensorAttachDevice?.existing ? 'View existing sensor' : 'Continue to device settings' }} <ArrowRight :size="14" /></button>
+          <form v-if="sensorAttachDevices.length" class="sensor-attach-form" @submit.prevent="saveCatalogSensor">
+            <fieldset class="sensor-attach-picker" :disabled="sensorAttachSaving">
+              <legend>Choose a device · {{ sensorAttachDevices.length }} {{ sensorAttachDevices.length === 1 ? 'device' : 'devices' }}</legend>
+              <div v-for="[category, options] in sensorAttachGroups" :key="category" class="sensor-attach-group">
+                <h3>{{ category }}</h3>
+                <label v-for="option in options" :key="option.value" class="sensor-attach-option">
+                  <input v-model="sensorAttachDeviceId" type="radio" class="sensor-attach-radio" name="sensor-attach-device" :value="option.value" />
+                  <span class="sensor-attach-device"><strong>{{ option.device.name }}</strong><small>{{ option.device.ip }}</small></span>
+                  <span v-if="option.existing" class="sensor-badge">Already attached</span>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset v-if="selectedSensorAttachDevice" class="sensor-attach-settings" :disabled="sensorAttachSaving">
+              <legend>Sensor settings</legend>
+              <p v-if="selectedSensorAttachDevice.existing">Save changes to the existing sensor on this device.</p>
+              <div class="field-grid">
+                <label>Display name
+                  <input v-model="sensorAttachForm.label" :placeholder="sensorToAttach.name" />
+                </label>
+                <label v-for="field in sensorAttachFields" :key="field.key">
+                  {{ field.label }}
+                  <input v-if="field.type === 'number'" v-model.number="sensorAttachForm[field.key]" type="number" min="1" max="65535" :required="field.required" :placeholder="field.placeholder || 'Use device default'" />
+                  <input v-else v-model="sensorAttachForm[field.key]" :type="field.type || 'text'" :required="field.required" :placeholder="field.placeholder || (field.key === 'target' ? selectedSensorAttachDevice.device.ip : undefined)" :autocomplete="field.type === 'password' ? 'new-password' : undefined" />
+                </label>
+              </div>
+            </fieldset>
+            <p v-if="sensorAttachError" class="form-error" role="alert">{{ sensorAttachError }}</p>
+            <div class="sensor-card-actions sensor-attach-actions">
+              <button type="button" class="outline-button compact" :disabled="sensorAttachSaving" @click="sensorToAttach = null">Cancel</button>
+              <button type="submit" class="signal-button compact" :disabled="!selectedSensorAttachDevice || sensorAttachSaving">
+                {{ sensorAttachSaving ? 'Saving…' : selectedSensorAttachDevice?.existing ? 'Save sensor' : 'Add sensor' }}
+              </button>
+            </div>
+          </form>
+          <div v-else class="empty-state">
+            <strong>No devices available</strong>
+            <button type="button" class="outline-button compact" @click="sensorToAttach = null; go('devices')">Open Devices</button>
           </div>
         </section>
       </div>
@@ -5599,7 +5724,7 @@ onBeforeUnmount(() => {
                   <input v-else v-model="sensorProbeForm[field.key]" :type="field.key === 'password' ? 'password' : 'text'" :placeholder="field.placeholder" :autocomplete="field.key === 'password' ? 'new-password' : undefined" />
                 </label>
               </div>
-              <label class="rp-toggle-box sensor-probe-option">
+              <label v-if="activeSensorSpec.id !== 'ssl_tls_certificate'" class="rp-toggle-box sensor-probe-option">
                 <input v-model="sensorProbeForm.insecure_tls" type="checkbox" />
                 <span>Allow self-signed TLS certificates for this test</span>
               </label>

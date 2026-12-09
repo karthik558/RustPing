@@ -2062,6 +2062,49 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 .sensor-card-reading span { color: var(--muted); font-size: 11px; }
 .sensor-card-reading strong { font-size: 13px; }
 .sensor-card-actions { margin-top: auto; }
+.sensor-attach-picker { min-width: 0; margin: 0; padding: 0; border: 0; }
+.sensor-attach-picker legend { padding: 0; color: var(--muted-2); font-weight: 600; font-size: 13px; }
+.sensor-attach-group { display: grid; gap: 4px; margin-top: 10px; }
+.sensor-attach-group h3 { margin: 0 0 2px; color: var(--muted); font-size: 11px; }
+.modal-card .sensor-attach-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  background: var(--ink);
+  color: var(--muted-2);
+  cursor: pointer;
+}
+.modal-card .sensor-attach-option:has(:checked) { border-color: var(--lime); }
+.modal-card input.sensor-attach-radio[type="radio"] {
+  appearance: auto;
+  accent-color: var(--brand-green);
+  flex: none;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 0;
+  outline: revert;
+}
+.sensor-attach-device { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sensor-attach-device small { margin-left: 6px; color: var(--muted); font-weight: 400; }
+.sensor-attach-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 16px;
+  align-items: start;
+}
+.sensor-attach-settings { min-width: 0; margin: 0; padding: 0; border: 0; }
+.sensor-attach-settings legend { padding: 0; color: var(--muted-2); font-weight: 600; font-size: 13px; }
+.sensor-attach-settings p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.sensor-attach-settings .field-grid { grid-template-columns: 1fr; gap: 10px; margin-top: 10px; }
+.sensor-attach-form > .form-error, .sensor-attach-form > .sensor-attach-actions { grid-column: 1 / -1; }
+.sensor-attach-form .sensor-attach-actions { margin-top: 0; }
+@media (max-width: 520px) {
+  .sensor-attach-form { grid-template-columns: 1fr; }
+}
 .sensor-attach-actions { margin-top: 16px; justify-content: flex-end; }
 .panel.sensor-catalog-notice { flex-direction: row; margin-bottom: 12px; padding: 10px 12px; font-size: 12px; }
 .sensor-catalog-footer { padding-top: 12px; }
