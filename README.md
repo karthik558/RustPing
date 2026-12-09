@@ -21,7 +21,7 @@
   </a>
 </p>
 
-**RustPing** is a self-hosted network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 device sensor types with a **364-entry reference registry and Sensor Lab** backed by 18 real-protocol adapters, interactive network topology mapping, custom-date SLA & data reports, branded HTML SMTP email alerts, SQLite-synced notifications, role-based access control, status pages, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
+**RustPing** is a self-hosted enterprise network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 core device sensor types (including **SNMPv3** auth/priv, **Windows WMI/WinRM**, **VMware**, **Hyper-V**, **AWS CloudWatch**, and vendor **Redfish/Proxmox** probes) with a **364-entry reference registry and Sensor Lab**, deep multi-protocol **Auto Discovery**, a publishable **Custom Dashboard & Map Builder**, sustained/volume **Alert Rules**, **High Availability** cluster failover, **Distributed Remote Probes** (`--probe`), customizable **Scheduled Reports**, interactive network topology mapping, branded HTML SMTP alerts, SQLite-synced notifications, RBAC, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
 
 🌐 **Production Deployment:** [https://rustping.samsproject.in/](https://rustping.samsproject.in/)
 
@@ -44,12 +44,32 @@
 | :---: | :---: |
 | <img src="screenshots/reports-dark.png" width="500" alt="Reports Dark" /> | <img src="screenshots/reports-light.png" width="500" alt="Reports Light" /> |
 
-### Device Inventory & Management
+### Device Inventory & Group Tree
 | Dark Mode | Light Mode |
 | :---: | :---: |
 | <img src="screenshots/devDashBoard-dark.png" width="500" alt="Devices Dark" /> | <img src="screenshots/devDashBoard-light.png" width="500" alt="Devices Light" /> |
 
-### Diagnostic Event Stream
+### Deep Auto-Discovery (Network, SNMPv3, VMware, Docker, WMI)
+| Dark Mode | Light Mode |
+| :---: | :---: |
+| <img src="screenshots/discovery-dark.png" width="500" alt="Auto Discovery Dark" /> | <img src="screenshots/discovery-light.png" width="500" alt="Auto Discovery Light" /> |
+
+### Custom Dashboards & Map Builder
+| Dark Mode | Light Mode |
+| :---: | :---: |
+| <img src="screenshots/boards-dark.png" width="500" alt="Custom Boards Dark" /> | <img src="screenshots/boards-light.png" width="500" alt="Custom Boards Light" /> |
+
+### Advanced Alert Rules (Thresholds, Sustained & Volume)
+| Dark Mode | Light Mode |
+| :---: | :---: |
+| <img src="screenshots/alerts-dark.png" width="500" alt="Alert Rules Dark" /> | <img src="screenshots/alerts-light.png" width="500" alt="Alert Rules Light" /> |
+
+### High Availability Cluster & Distributed Remote Probes
+| Dark Mode | Light Mode |
+| :---: | :---: |
+| <img src="screenshots/haCluster-dark.png" width="500" alt="HA Cluster and Probes Dark" /> | <img src="screenshots/haCluster-light.png" width="500" alt="HA Cluster and Probes Light" /> |
+
+### Diagnostic Event Stream, Incident Tickets & System Error Logs
 | Dark Mode | Light Mode |
 | :---: | :---: |
 | <img src="screenshots/liveLog-dark.png" width="500" alt="Event Stream Dark" /> | <img src="screenshots/liveLog-light.png" width="500" alt="Event Stream Light" /> |
@@ -69,11 +89,12 @@
 - [Prerequisites](#prerequisites)
 - [Installation & Build Guide](#installation--build-guide)
 - [Quick Start](#quick-start)
-- [Default Login Credentials](#default-login-credentials)
+- [First administrator login](#first-administrator-login)
 - [Device Configuration](#device-configuration)
 - [REST API Reference](#rest-api-reference)
 - [Role-Based Access Control](#role-based-access-control)
-- [Auto Network Discovery](#auto-network-discovery)
+- [Deep Auto-Discovery](#auto-network-discovery)
+- [Distributed Probes & High Availability](#distributed-probes--high-availability)
 - [Host System Telemetry](#host-system-telemetry)
 - [Status Pages](#status-pages)
 - [Maintenance Windows](#maintenance-windows)
@@ -91,16 +112,19 @@
 | **Sensor Lab (`#/sensors`)** | 12 pre-configured live/local test items, Run All suite, Push & Syslog tester, searchable 364-sensor catalog, custom Probe Runner Modal |
 | **Network Sensors** | ICMP Ping (3-attempt majority vote), Ping Jitter & MOS, Traceroute, TCP Port / Port Range, HTTP/HTTPS, DNS resolution |
 | **Application Sensors** | SSL/TLS certificate expiry (real days remaining), WebSocket handshake, REST JSON path extraction, HTTP Content match, Apache ModStatus |
-| **Infrastructure & IIoT** | SNMPv2c (`snmp`), SSH local OS (`uptime`, `df`), SMTP/IMAP/POP3, NTP (UDP 123), FTP, LDAP BER, RADIUS, SIP, PostgreSQL/MySQL, MQTT, Modbus TCP, OPC UA, HL7 MLLP, DICOM |
+| **Infrastructure & IIoT** | SNMPv2c & **SNMPv3** (MD5/SHA-1/SHA-256 auth + DES/AES-128/AES-256 encryption), SSH, **Windows WMI/WinRM**, **VMware**, **Hyper-V**, **AWS CloudWatch**, **Redfish/Proxmox**, SMTP/IMAP/POP3, NTP, FTP, LDAP, RADIUS, SIP, PostgreSQL/MySQL, MQTT, Modbus TCP, OPC UA, HL7 MLLP, DICOM |
+| **Deep Auto-Discovery** | Subnet CIDR scan, **SNMPv3 interface enumeration**, **Docker** containers, **VMware/Hyper-V VMs**, and **Windows WMI** inspection with one-click device/sensor provisioning |
+| **Custom Dashboards** | Publishable custom wallboards (`#/boards` & `/dashboard/<slug>`) built from KPI summary, device status grid, topology widget, traffic/latency charts, alert feeds, and external embeds |
+| **Advanced Alert Rules** | Per-sensor thresholds, sustained condition duration (`sustained_secs`), traffic rate (`Mbps`), and transferred volume (`MB`) triggers with email/webhook notifications |
+| **High Availability & Probes** | Multi-server HA cluster with primary/standby lease & automatic failover (`#/ha_cluster`), plus deployable remote probes (`--probe` CLI) syncing config and reporting check results |
 | **Topology Engine** | Ring, Star Hub, Grid Mesh, Tree Hierarchy — interactive SVG canvas with search highlight & host inspector |
-| **SLA & Data Reports** | Tabular outage, uptime, & latency analytics with custom website-styled date picker, category/device filters, CSV/print export |
-| **Auto Discovery** | Subnet auto-detection (`/detect_subnet`) + concurrent CIDR ping sweep & open port detection (`/scan_network`) |
+| **SLA & Scheduled Reports** | Tabular outage, uptime, & bandwidth analytics with custom date picker, customizable team templates, and scheduled hourly/daily/weekly/monthly HTML/CSV report generation |
+| **Event Stream & Web Logs** | Live check stream, automated incident tickets, and **System & Errors** tab capturing server/engine logs on the web console instead of cluttering the terminal (`RUSTPING_LOG_STDERR=1` optional) |
 | **Host Telemetry** | Live hostname, OS name/version, CPU brand, RAM, disk partitions, uptime, and active network interfaces |
-| **Status Pages** | Public-facing hosted status pages per workspace with custom slugs |
-| **Maintenance Windows** | Scheduled maintenance with alert suppression during windows |
-| **RBAC & Audit** | Owner / Admin / Operator / Viewer roles with granular permissions and SQLite audit log trail |
-| **SMTP & Notifications** | Branded HTML SMTP email alerts on state transitions + SQLite-persisted notification center (per-item clear & clear-all sync) |
-| **Themes & UI** | Enterprise Light Mode default in console; standardized Dark Home/Login landing pages; website-styled custom dropdowns & date pickers; full-width layout |
+| **Status Pages & Maintenance** | Public-facing hosted status pages per workspace (`/status/<slug>`) and scheduled maintenance windows with alert suppression |
+| **RBAC & Sessions** | Owner / Admin / Operator / Viewer roles, SQLite audit trail, and persistent 365-day sliding sessions without automatic idle logouts |
+| **SMTP & Notifications** | Branded HTML SMTP email alerts on state transitions + SQLite-persisted notification center |
+| **Themes & UI** | Enterprise Light & Dark modes, slim sharp sidebar with accent-green active state, theme-adaptive custom scrollbars, custom dropdowns & date pickers |
 | **One-Click Launchers** | `run.sh` (macOS/Linux) & `run.bat` (Windows) with online git pull / offline bypass, dependency auto-build, and browser launch |
 
 ---
@@ -345,6 +369,8 @@ The console uses session-cookie authentication. Login, public display settings, 
 | `GET` | `/logs_json` | Retrieve recent monitoring log entries as JSON |
 | `DELETE` | `/logs` | Clear all historical event logs (Admin only) |
 | `GET` | `/export_log` | Export filtered logs as CSV or plaintext |
+| `GET` | `/api/system-logs` | Retrieve in-memory server/engine error, warning, and info logs for the web UI |
+| `DELETE` | `/api/system-logs` | Clear buffered system & error logs (requires settings permission) |
 
 ### Sensor Lab Endpoints
 
@@ -394,6 +420,26 @@ The console uses session-cookie authentication. Login, public display settings, 
 | `GET` | `/system_info` | Real-time host OS, CPU, RAM, disk, and network info |
 | `GET` | `/detect_subnet` | Auto-detect local host IPv4 CIDR subnet |
 | `GET` | `/scan_network?subnet=<CIDR>` | Scan a subnet CIDR and return live hosts with open ports |
+| `POST` | `/api/discovery/inspect` | Deep-inspect Network, SNMPv3, Docker, VMware, Hyper-V, or Windows WMI targets |
+| `POST` | `/api/discovery/provision` | Provision discovered interfaces/VMs/containers as monitored devices and sensors |
+| `GET` / `POST` | `/api/custom-dashboards` | List or save custom widget dashboards |
+| `DELETE` | `/api/custom-dashboards/<id>` | Delete a custom dashboard |
+| `GET` | `/dashboard/<slug>` | Render a published public custom dashboard |
+| `GET` / `POST` | `/api/alert-rules` | List or create threshold, sustained-breach, traffic-rate, and volume alert rules |
+| `PUT` / `DELETE` | `/api/alert-rules/<id>` | Update or delete an alert rule |
+| `GET` / `POST` | `/api/report-templates` | List or create customizable team report templates |
+| `POST` | `/api/report-templates/<id>/generate` | Generate a report from a template for a custom date range |
+| `GET` / `POST` | `/api/report-schedules` | List or create scheduled recurring reports |
+| `POST` | `/api/report-schedules/<id>/run` | Trigger a scheduled report run immediately |
+| `GET` | `/api/generated-reports` | List generated report archive entries |
+| `GET` / `POST` | `/api/cluster/config` | Read or update HA cluster configuration |
+| `GET` / `POST` | `/api/cluster/nodes` | List or register HA cluster peer nodes |
+| `POST` | `/api/cluster/heartbeat` | Send HA cluster lease heartbeat |
+| `POST` | `/api/cluster/failover` | Trigger HA failover election |
+| `GET` / `POST` | `/api/probes` | List or register distributed remote branch probes |
+| `GET` | `/api/probes/<id>/config` | Fetch assigned devices and sensor config for a remote probe |
+| `POST` | `/api/probes/<id>/heartbeat` | Record remote probe heartbeat |
+| `POST` | `/api/probes/<id>/results` | Submit remote probe check results back to central server |
 
 ---
 
@@ -412,11 +458,29 @@ Manage users under **Settings → Operators**.
 
 ## Auto Network Discovery
 
-Navigate to **Auto Discovery** in the sidebar to scan your local subnet for live hosts:
+Navigate to **Auto Discovery** in the sidebar to inspect and provision infrastructure:
 
-1. Enter a CIDR range (e.g., `192.168.1.0/24`) or leave blank to auto-detect.
-2. Click **Scan Subnet** — RustPing concurrently pings up to 30 IPs and checks common service ports (80, 443, 22, 3306, 5432, 27017).
-3. Click **+ Import** next to any discovered host to pre-fill the Add Device form.
+1. **Subnet & Port Sweep:** Enter a CIDR range (or auto-detect) and run **Scan Subnet** to discover live hosts and open ports.
+2. **Deep Discovery:** Choose **SNMPv3**, **VMware / Hyper-V**, **Docker**, or **Windows WMI** to enumerate individual network interfaces, virtual machines, containers, or host services, then click **Provision Selected** to create devices and sensors in one step.
+
+---
+
+## Distributed Probes & High Availability
+
+### Remote Branch Probes (`--probe`)
+Register a remote probe under **HA & Probes** (`#/ha_cluster`), copy its generated token, and run the RustPing binary at your branch site:
+
+```bash
+./target/release/RustPing --probe \
+  --server http://central-rustping:8000 \
+  --probe-id probe-branch-1 \
+  --probe-token <YOUR_PROBE_TOKEN> \
+  --name "Branch NYC" \
+  --location "New York"
+```
+
+### High Availability Cluster
+Configure **Local Node HA Configuration** under **HA & Probes** (`#/ha_cluster`) with a shared `X-Cluster-Secret`, election priority, heartbeat interval, and failover timeout to coordinate primary/standby failover across multiple RustPing nodes.
 
 ---
 
