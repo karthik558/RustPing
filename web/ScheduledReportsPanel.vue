@@ -6,6 +6,7 @@ import { Play, Download, Eye, Trash2, Save, X, RefreshCw, Calendar } from 'lucid
 
 const props = defineProps({
   deviceGroups: { type: Array, default: () => [] },
+  canView: { type: Boolean, default: true },
   canManage: { type: Boolean, default: true }
 })
 
@@ -23,6 +24,7 @@ const archive = ref([])
 const previewReport = ref(null)
 const loading = ref(false)
 const runningId = ref('')
+const retryingId = ref('')
 const generatingCustom = ref(false)
 const editingTplId = ref('')
 const editingSchedId = ref('')
@@ -38,6 +40,7 @@ const availableSections = [
   { id: 'summary', label: 'Executive Summary & SLA' },
   { id: 'availability', label: 'Device Availability Table' },
   { id: 'bandwidth', label: 'Bandwidth & Throughput' },
+  { id: 'traffic_volume', label: 'Transferred Volume Ledger' },
   { id: 'incidents', label: 'Incidents & Downtime Logs' },
   { id: 'baselines', label: 'Channel Baselines & Anomalies' }
 ]
@@ -51,7 +54,18 @@ const frequencyOptions = [
   { label: 'Hourly', value: 'hourly' },
   { label: 'Daily', value: 'daily' },
   { label: 'Weekly', value: 'weekly' },
-  { label: 'Monthly', value: 'monthly' }
+  { label: 'Monthly (Calendar Month)', value: 'monthly' }
+]
+
+const timezoneOptions = [
+  { label: 'UTC', value: 'UTC' },
+  { label: 'Server Local', value: 'Local' },
+  { label: '+05:30 (IST)', value: '+05:30' },
+  { label: '+00:00 (Europe/London)', value: 'Europe/London' },
+  { label: '+01:00 (Europe/Berlin)', value: 'Europe/Berlin' },
+  { label: '-05:00 (America/New_York)', value: 'America/New_York' },
+  { label: '-08:00 (America/Los_Angeles)', value: 'America/Los_Angeles' },
+  { label: '+09:00 (Asia/Tokyo)', value: 'Asia/Tokyo' }
 ]
 
 const templateOptions = computed(() =>
@@ -62,7 +76,7 @@ const tplForm = reactive({
   name: '',
   team: 'NOC',
   description: '',
-  include_sections: ['summary', 'availability', 'bandwidth', 'incidents'],
+  include_sections: ['summary', 'availability', 'bandwidth', 'traffic_volume', 'incidents'],
   categoriesText: '',
   sla_target_pct: 99.5,
   format: 'html',
@@ -75,7 +89,9 @@ const schedForm = reactive({
   template_id: '',
   team: 'NOC',
   frequency: 'daily',
+  timezone: 'UTC',
   period_days: 7,
+  max_retries: 3,
   recipients: '',
   deliver_email: true,
   deliver_webhook: true,
@@ -226,7 +242,9 @@ function resetSchedForm() {
     template_id: templates.value[0]?.id || '',
     team: 'NOC',
     frequency: 'daily',
+    timezone: 'UTC',
     period_days: 7,
+    max_retries: 3,
     recipients: '',
     deliver_email: true,
     deliver_webhook: true,
@@ -241,7 +259,9 @@ function editSched(s) {
     template_id: s.template_id,
     team: s.team || 'NOC',
     frequency: s.frequency || 'daily',
+    timezone: s.timezone || 'UTC',
     period_days: Number(s.period_days || 7),
+    max_retries: Number(s.max_retries ?? 3),
     recipients: s.recipients || '',
     deliver_email: Boolean(s.deliver_email),
     deliver_webhook: Boolean(s.deliver_webhook),
@@ -260,7 +280,9 @@ async function saveSchedule() {
     template_id: schedForm.template_id,
     team: schedForm.team.trim() || 'Operations',
     frequency: schedForm.frequency,
+    timezone: schedForm.timezone || 'UTC',
     period_days: Math.max(1, Number(schedForm.period_days || 7)),
+    max_retries: Math.max(0, Math.min(10, Number(schedForm.max_retries ?? 3))),
     recipients: schedForm.recipients.trim(),
     deliver_email: schedForm.deliver_email,
     deliver_webhook: schedForm.deliver_webhook,
@@ -285,16 +307,47 @@ async function runScheduleNow(s) {
   runningId.value = s.id
   try {
     const res = await fetch(`/api/report-schedules/${encodeURIComponent(s.id)}/run`, { method: 'POST' })
+    if (res.status === 409) {
+      emit('flash', 'This scheduled slot is already claimed or running.')
+      return
+    }
     if (!res.ok) throw new Error()
     const rep = await res.json()
     await loadAll()
     previewReport.value = rep
-    emit('flash', `Generated report "${rep.template_name}" (${rep.team}).`)
+    emit('flash', `Generated "${rep.template_name}" (delivery: ${rep.delivery_state || 'done'}).`)
   } catch {
     emit('flash', 'Failed to run scheduled report.')
   } finally {
     runningId.value = ''
   }
+}
+
+async function retryDelivery(r) {
+  retryingId.value = r.id
+  try {
+    const res = await fetch(`/api/generated-reports/${encodeURIComponent(r.id)}/retry-delivery`, { method: 'POST' })
+    if (res.status === 429) {
+      emit('flash', 'Maximum retry attempts reached for this report.')
+      return
+    }
+    if (!res.ok) throw new Error()
+    const updated = await res.json()
+    await loadAll()
+    if (previewReport.value?.id === updated.id) previewReport.value = updated
+    emit('flash', `Delivery retry outcome: ${updated.delivery_state}`)
+  } catch {
+    emit('flash', 'Delivery retry failed.')
+  } finally {
+    retryingId.value = ''
+  }
+}
+
+function reportSlaBadge(r) {
+  if (r.summary_json?.insufficient_data || r.summary_json?.sla_status === 'insufficient_data') {
+    return { text: 'INSUFFICIENT DATA', offline: false, warn: true }
+  }
+  return r.sla_met ? { text: 'MET', offline: false, warn: false } : { text: 'MISS', offline: true, warn: false }
 }
 
 async function deleteSchedule(id) {
@@ -331,7 +384,7 @@ onMounted(loadAll)
 <template>
   <div data-testid="scheduled-reports-panel">
     <!-- On-Demand Custom Date Range Team Report Recording -->
-    <section v-if="canManage && templates.length" class="custom-run-bar">
+    <section v-if="canView && templates.length" class="custom-run-bar">
       <div class="filter-field">
         <span>Team Template</span>
         <CustomSelect v-model="customRun.template_id" compact min-width="210px" :options="templateOptions" />
@@ -408,10 +461,14 @@ onMounted(loadAll)
           <label>Report Template
             <CustomSelect v-model="schedForm.template_id" min-width="100%" :options="templateOptions" />
           </label>
-          <label>Frequency
+          <label>Frequency (Monthly = Calendar Month)
             <CustomSelect v-model="schedForm.frequency" min-width="100%" :options="frequencyOptions" />
           </label>
+          <label>Schedule Timezone
+            <CustomSelect v-model="schedForm.timezone" min-width="100%" :options="timezoneOptions" />
+          </label>
           <label>Reporting Window (days) <input type="number" min="1" v-model.number="schedForm.period_days" /></label>
+          <label>Max Delivery Retries <input type="number" min="0" max="10" v-model.number="schedForm.max_retries" /></label>
           <label>Team Tag <input v-model="schedForm.team" placeholder="NOC" /></label>
           <label>Email Recipients (comma-separated) <input v-model="schedForm.recipients" placeholder="noc@company.com, ops@company.com" /></label>
         </div>
@@ -425,11 +482,19 @@ onMounted(loadAll)
         </div>
 
         <div class="data-table">
-          <div class="table-row table-head sched-row"><span>Schedule</span><span>Cadence</span><span>Next Run</span><span style="text-align:right">Actions</span></div>
+          <div class="table-row table-head sched-row"><span>Schedule</span><span>Cadence</span><span>Next Run / Delivery</span><span style="text-align:right">Actions</span></div>
           <div v-for="s in schedules" :key="s.id" class="table-row sched-row">
-            <span><b>{{ s.name }}</b><br><small class="mono" style="color:var(--muted)">{{ templateName(s.template_id) }}</small></span>
-            <span class="mono">{{ s.frequency }} ({{ s.period_days }}d)</span>
-            <span class="mono">{{ s.next_run_at }}</span>
+            <span>
+              <b>{{ s.name }}</b><br>
+              <small class="mono" style="color:var(--muted)">{{ templateName(s.template_id) }} · {{ s.recipients || 'No recipients' }}</small>
+            </span>
+            <span class="mono">{{ s.frequency }} ({{ s.period_days }}d)<br><small style="color:var(--muted)">{{ s.timezone || 'UTC' }}</small></span>
+            <span class="mono">
+              {{ s.next_run_at }}<br>
+              <small v-if="s.last_delivery_status" :style="{ color: s.last_delivery_status === 'failed' || s.last_delivery_status === 'partial_failure' ? 'var(--danger)' : 'var(--muted)' }">
+                last: {{ s.last_delivery_status }}{{ s.last_delivery_error ? ` · ${s.last_delivery_error}` : '' }}
+              </small>
+            </span>
             <span class="row-action-btns">
               <button v-if="canManage" class="signal-button compact" :disabled="runningId === s.id" @click="runScheduleNow(s)">
                 <Play :size="11" /> {{ runningId === s.id ? '...' : 'Run' }}
@@ -452,15 +517,28 @@ onMounted(loadAll)
       </div>
       <div class="data-table">
         <div class="table-row table-head archive-row">
-          <span>Report Template</span><span>Team</span><span>Period</span><span>SLA</span><span>Generated At</span><span style="text-align:right">Download / View</span>
+          <span>Report Template</span><span>Team</span><span>Period</span><span>SLA / Delivery</span><span>Generated At</span><span style="text-align:right">Download / View</span>
         </div>
         <div v-for="r in archive" :key="r.id" class="table-row archive-row">
           <span><b>{{ r.template_name }}</b></span>
           <span class="mono">{{ r.team }}</span>
           <span class="mono">{{ r.period_start }} .. {{ r.period_end }}</span>
-          <span><em :class="['status-pill', { offline: !r.sla_met }]"><i></i>{{ r.sla_met ? 'MET' : 'MISS' }}</em></span>
+          <span>
+            <em :class="['status-pill', { offline: reportSlaBadge(r).offline, unreachable: reportSlaBadge(r).warn }]"><i></i>{{ reportSlaBadge(r).text }}</em>
+            <br>
+            <small class="mono" :style="{ color: r.delivery_state === 'failed' || r.delivery_state === 'partial_failure' ? 'var(--danger)' : 'var(--muted)' }">
+              {{ r.delivery_state || 'manual' }} · smtp:{{ r.email_status || 'skipped' }} · wh:{{ r.webhook_status || 'skipped' }}
+              <template v-if="r.delivery_attempts > 0"> ({{ r.delivery_attempts }}x)</template>
+            </small>
+            <small v-if="r.email_error || r.webhook_error" style="display:block;color:var(--danger);font-size:11px">
+              {{ [r.email_error && `SMTP: ${r.email_error}`, r.webhook_error && `Webhook: ${r.webhook_error}`].filter(Boolean).join(' · ') }}
+            </small>
+          </span>
           <span class="mono">{{ r.generated_at }}</span>
           <span class="row-action-btns">
+            <button v-if="canManage && (r.email_status === 'failed' || r.webhook_status === 'failed')" class="signal-button compact" :disabled="retryingId === r.id" @click="retryDelivery(r)">
+              {{ retryingId === r.id ? '...' : 'Retry' }}
+            </button>
             <button class="outline-button compact" aria-label="Preview report" @click="openPreview(r)"><Eye :size="12" /></button>
             <a :href="`/api/generated-reports/${encodeURIComponent(r.id)}/download?format=html`" class="outline-button compact">HTML</a>
             <a :href="`/api/generated-reports/${encodeURIComponent(r.id)}/download?format=csv`" class="outline-button compact">CSV</a>

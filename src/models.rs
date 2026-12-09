@@ -34,6 +34,15 @@ impl SensorType {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SensorAttachment {
+    pub id: String,
+    pub kind: String,
+    pub sensor_id: String,
+    pub object_id: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SensorSettings {
     pub label: Option<String>,
     pub target: Option<String>,
@@ -54,6 +63,12 @@ pub struct SensorSettings {
     pub insecure_tls: bool,
 }
 
+impl ProbeDeviceConfig {
+    pub fn effective_attachments(&self) -> Vec<SensorAttachment> {
+        Device::effective_attachments_from(&self.sensors, &self.prtg_sensors, &self.sensor_instances)
+    }
+}
+
 fn serialize_sensor_settings<S: Serializer>(
     settings: &HashMap<String, SensorSettings>,
     serializer: S,
@@ -72,7 +87,8 @@ fn serialize_sensor_settings<S: Serializer>(
     settings.serialize(serializer)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Device {
     pub id: Option<String>,
     pub name: String,
@@ -81,6 +97,8 @@ pub struct Device {
     pub sensors: Vec<SensorType>,
     #[serde(default)]
     pub prtg_sensors: Vec<String>,
+    #[serde(default)]
+    pub sensor_instances: Vec<SensorAttachment>,
     #[serde(default, serialize_with = "serialize_sensor_settings")]
     pub sensor_settings: HashMap<String, SensorSettings>,
     #[serde(default)]
@@ -157,12 +175,59 @@ pub struct Device {
 
 impl Device {
     pub fn has_sensor(&self, key: &str) -> bool {
-        self.sensors
-            .iter()
-            .any(|sensor| sensor.attachment_key() == key)
+        self.sensor_instances.iter().any(|att| att.id == key)
+            || self
+                .sensors
+                .iter()
+                .any(|sensor| sensor.attachment_key() == key)
             || key
                 .strip_prefix("prtg:")
                 .is_some_and(|key| self.prtg_sensors.iter().any(|sensor| sensor == key))
+    }
+
+    pub fn effective_attachments_from(
+        sensors: &[SensorType],
+        prtg_sensors: &[String],
+        sensor_instances: &[SensorAttachment],
+    ) -> Vec<SensorAttachment> {
+        let mut out = sensor_instances.to_vec();
+        let has_key = |k: &str, list: &[SensorAttachment]| list.iter().any(|a| a.id == k);
+        for s in sensors {
+            let k = s.attachment_key();
+            let sname = format!("{s:?}");
+            if !has_key(&k, &out)
+                && !out
+                    .iter()
+                    .any(|a| a.kind == "core" && a.sensor_id == sname)
+            {
+                out.push(SensorAttachment {
+                    id: k,
+                    kind: "core".into(),
+                    sensor_id: sname,
+                    object_id: None,
+                });
+            }
+        }
+        for sid in prtg_sensors {
+            let k = format!("prtg:{sid}");
+            if !has_key(&k, &out)
+                && !out
+                    .iter()
+                    .any(|a| a.kind == "prtg" && a.sensor_id == *sid)
+            {
+                out.push(SensorAttachment {
+                    id: k,
+                    kind: "prtg".into(),
+                    sensor_id: sid.clone(),
+                    object_id: None,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn effective_attachments(&self) -> Vec<SensorAttachment> {
+        Self::effective_attachments_from(&self.sensors, &self.prtg_sensors, &self.sensor_instances)
     }
 
     pub fn sensor_enabled(&self, sensor: SensorType) -> bool {
@@ -192,6 +257,7 @@ impl Device {
             && self.ip == other.ip
             && self.sensors == other.sensors
             && self.prtg_sensors == other.prtg_sensors
+            && self.sensor_instances == other.sensor_instances
             && self.sensor_settings == other.sensor_settings
             && self.http_path == other.http_path
             && self.port == other.port
@@ -323,6 +389,8 @@ pub struct DeviceTemplate {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct IncidentTicket {
     pub id: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
     pub device_name: String,
     pub device_ip: String,
     pub title: String,
@@ -519,6 +587,38 @@ pub struct ReportTemplate {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
+pub struct DeviceAlertState {
+    pub device_id: String,
+    pub last_health: String,
+    pub alerted_down: bool,
+    pub last_checked_utc: String,
+    pub last_source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct TrafficSampleReport {
+    pub sensor_key: String,
+    pub rate_mbps: Option<f64>,
+    pub bytes_delta: Option<i64>,
+    pub raw_counter_bytes: Option<u64>,
+    pub window_start_utc: Option<String>,
+    pub window_end_utc: Option<String>,
+    pub interval_secs: f64,
+    pub accounting_mode: String,
+    pub is_estimated: bool,
+}
+
+fn default_report_tz() -> String {
+    "UTC".to_string()
+}
+
+fn default_max_retries() -> u32 {
+    3
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct ReportSchedule {
     pub id: String,
     pub name: String,
@@ -530,9 +630,28 @@ pub struct ReportSchedule {
     pub deliver_email: bool,
     pub deliver_webhook: bool,
     pub enabled: bool,
+    #[serde(default = "default_report_tz")]
+    pub timezone: String,
     pub last_run_at: Option<String>,
     pub next_run_at: String,
+    pub last_delivery_status: Option<String>,
+    pub last_delivery_error: Option<String>,
+    pub retry_count: u32,
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    pub last_claimed_slot: Option<String>,
     pub created_at: String,
+}
+
+impl ReportSchedule {
+    pub fn redacted_for_viewer(&self) -> Self {
+        let mut out = self.clone();
+        if !out.recipients.trim().is_empty() {
+            out.recipients = "Restricted".to_string();
+        }
+        out.last_delivery_error = None;
+        out
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -551,7 +670,31 @@ pub struct GeneratedReport {
     pub rendered_csv: String,
     pub sla_met: bool,
     pub recipients_notified: String,
+    pub email_status: String,
+    pub email_error: Option<String>,
+    pub email_attempted_at: Option<String>,
+    pub webhook_status: String,
+    pub webhook_error: Option<String>,
+    pub webhook_attempted_at: Option<String>,
+    pub delivery_attempts: u32,
+    pub delivery_state: String,
     pub generated_at: String,
+}
+
+impl GeneratedReport {
+    pub fn redacted_for_viewer(&self) -> Self {
+        let mut out = self.clone();
+        if !out.recipients_notified.trim().is_empty() {
+            out.recipients_notified = "Restricted".to_string();
+        }
+        if out.email_error.is_some() {
+            out.email_error = Some("Delivery error details require settings permission".into());
+        }
+        if out.webhook_error.is_some() {
+            out.webhook_error = Some("Delivery error details require settings permission".into());
+        }
+        out
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -659,6 +802,7 @@ pub struct ProbeDeviceConfig {
     pub category: String,
     pub sensors: Vec<SensorType>,
     pub prtg_sensors: Vec<String>,
+    pub sensor_instances: Vec<SensorAttachment>,
     pub sensor_settings: HashMap<String, SensorSettings>,
     pub paused: bool,
     pub http_path: Option<String>,
@@ -716,6 +860,9 @@ pub struct ProbeDeviceResult {
     pub ws_status: Option<String>,
     pub sensor_readings: HashMap<String, String>,
     pub channel_values: Vec<(String, f64, String)>,
+    pub result_id: Option<String>,
+    pub sample_interval_secs: Option<f64>,
+    pub traffic_samples: Vec<TrafficSampleReport>,
     pub checked_at_utc: String,
 }
 

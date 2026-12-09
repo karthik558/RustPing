@@ -284,15 +284,18 @@ pub fn evaluate_alert_rules(
                 "transferred_volume_mb" => {
                     let since = (now_utc - ChronoDuration::minutes(rule.window_minutes.max(1) as i64))
                         .to_rfc3339();
-                    db.sum_traffic_volume_mb(dev_id, &since).ok().and_then(|(mb, _, cnt)| {
-                        (cnt > 0).then(|| {
-                            (
-                                compare_numeric(mb, &rule.operator, rule.threshold_value),
-                                (mb * 100.0).round() / 100.0,
-                                format!("{mb:.2} MB / {}m", rule.window_minutes.max(1)),
-                            )
+                    let until = (now_utc + ChronoDuration::milliseconds(1)).to_rfc3339();
+                    db.sum_traffic_volume_mb_at(dev_id, &since, &until)
+                        .ok()
+                        .and_then(|(mb, _, cnt)| {
+                            (cnt > 0).then(|| {
+                                (
+                                    compare_numeric(mb, &rule.operator, rule.threshold_value),
+                                    (mb * 100.0).round() / 100.0,
+                                    format!("{mb:.2} MB / {}m", rule.window_minutes.max(1)),
+                                )
+                            })
                         })
-                    })
                 }
                 _ => {
                     // Numeric extraction from explicit custom/prtg sensor reading string
@@ -451,6 +454,7 @@ mod tests {
             cpu_load: None,
             disk_space: None,
             ws_status: None,
+            sensor_instances: Vec::new(),
         };
 
         // 1. Sustained latency rule requiring 2 consecutive breaches and >= 10s sustained

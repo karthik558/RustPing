@@ -1,7 +1,7 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Map as MapIcon, Plus, Trash2, ExternalLink, Save, Globe, Lock, Eye, Edit3, RefreshCw, ArrowRight } from 'lucide-vue-next'
+import { Map as MapIcon, Plus, Trash2, ExternalLink, Save, Globe, Lock, Eye, Edit3, RefreshCw } from 'lucide-vue-next'
 
 const props = defineProps({
   devices: { type: Array, default: () => [] },
@@ -17,6 +17,32 @@ const mode = ref('preview')
 const loading = ref(false)
 const saving = ref(false)
 const draggingId = ref(null)
+const resizingId = ref(null)
+let refreshTimer = null
+
+function scheduleAutoRefresh() {
+  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null }
+  const id = activeBoard.value?.id
+  if (!id) return
+  const secs = Math.max(5, Math.min(300, Number(activeBoard.value?.refresh_seconds || 30)))
+  refreshTimer = setInterval(() => { refreshLiveData(id) }, secs * 1000)
+}
+
+function safeBoardUrl(url, allowRelative = false) {
+  const s = (url || '').trim()
+  if (!s) return ''
+  if (s.startsWith('http://') || s.startsWith('https://') || (allowRelative && s.startsWith('/'))) return s
+  return ''
+}
+
+function moveWidget(idx, delta) {
+  const arr = activeBoard.value?.widgets
+  if (!arr) return
+  const target = idx + delta
+  if (target < 0 || target >= arr.length) return
+  const [item] = arr.splice(idx, 1)
+  arr.splice(target, 0, item)
+}
 
 const newConn = reactive({ from_widget_id: '', to_widget_id: '', label: '', style: 'solid' })
 
@@ -210,7 +236,7 @@ function filteredWidgetDevices(w) {
 
 function chartPointsForWidget(w) {
   const raw = liveData.value?.series?.[w.id] || []
-  if (!raw.length) return { points: '', last: 'No samples', min: 0, max: 0 }
+  if (!raw.length) return { points: '', last: 'No channel samples recorded yet', min: 0, max: 0 }
   const rawVals = raw.map(s => Number(s.value) || 0).reverse()
   const vals = rawVals.length === 1 ? [rawVals[0], rawVals[0]] : rawVals
   const min = Math.min(...vals)
@@ -244,7 +270,7 @@ function connCoords(conn) {
 }
 
 function startDrag(wid, ev) {
-  if (mode.value !== 'builder') return
+  if (mode.value !== 'builder' || resizingId.value) return
   draggingId.value = { wid, startX: ev.clientX, startY: ev.clientY, origX: 0, origY: 0 }
   const w = activeBoard.value?.widgets.find(x => x.id === wid)
   if (w) {
@@ -253,8 +279,24 @@ function startDrag(wid, ev) {
   }
 }
 
+function startResize(wid, ev) {
+  if (mode.value !== 'builder') return
+  ev.stopPropagation()
+  const w = activeBoard.value?.widgets.find(x => x.id === wid)
+  if (!w) return
+  resizingId.value = { wid, startX: ev.clientX, startY: ev.clientY, origW: Number(w.w || 230), origH: Number(w.h || 120) }
+}
+
 function onCanvasMove(ev) {
-  if (!draggingId.value || !activeBoard.value) return
+  if (!activeBoard.value) return
+  if (resizingId.value) {
+    const w = activeBoard.value.widgets.find(x => x.id === resizingId.value.wid)
+    if (!w) return
+    w.w = Math.max(180, Math.round(resizingId.value.origW + (ev.clientX - resizingId.value.startX)))
+    w.h = Math.max(100, Math.round(resizingId.value.origH + (ev.clientY - resizingId.value.startY)))
+    return
+  }
+  if (!draggingId.value) return
   const w = activeBoard.value.widgets.find(x => x.id === draggingId.value.wid)
   if (!w) return
   w.x = Math.max(8, Math.round(draggingId.value.origX + (ev.clientX - draggingId.value.startX)))
@@ -263,9 +305,12 @@ function onCanvasMove(ev) {
 
 function stopDrag() {
   draggingId.value = null
+  resizingId.value = null
 }
 
-onMounted(loadBoards)
+watch(() => [activeBoard.value?.id, activeBoard.value?.refresh_seconds], scheduleAutoRefresh)
+onMounted(() => { loadBoards(); scheduleAutoRefresh() })
+onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 </script>
 
 <template>
@@ -367,11 +412,22 @@ onMounted(loadBoards)
           </div>
 
           <div v-if="activeBoard.widgets.length" style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
-            <div v-for="w in activeBoard.widgets" :key="w.id" class="field-grid widget-config-row">
+            <div v-for="(w, idx) in activeBoard.widgets" :key="w.id" class="field-grid widget-config-row">
               <label>Title ({{ w.widget_type }}) <input v-model="w.title" /></label>
               <label v-if="activeBoard.kind === 'dashboard'">Grid Width
                 <CustomSelect v-model="w.col_span" min-width="100%" :options="colSpanOptions" />
               </label>
+              <label v-if="activeBoard.kind === 'dashboard'">Min Height (px)
+                <input type="number" min="100" max="900" v-model.number="w.h" />
+              </label>
+              <template v-if="activeBoard.kind === 'map'">
+                <label>X / Y (px)
+                  <div style="display:flex;gap:6px"><input type="number" min="0" v-model.number="w.x" /><input type="number" min="0" v-model.number="w.y" /></div>
+                </label>
+                <label>W / H (px)
+                  <div style="display:flex;gap:6px"><input type="number" min="180" v-model.number="w.w" /><input type="number" min="100" v-model.number="w.h" /></div>
+                </label>
+              </template>
               <label v-if="w.widget_type === 'metric_chart'">Target Device
                 <CustomSelect v-model="w.device_id" min-width="100%" :options="deviceOptions" />
               </label>
@@ -386,7 +442,11 @@ onMounted(loadBoards)
                 <label>Image Preview URL (Optional) <input v-model="w.image_url" placeholder="https://..." /></label>
                 <label>Notes <input v-model="w.notes" placeholder="Runbook or label" /></label>
               </template>
-              <button type="button" class="outline-button compact danger-button" style="height:40px" @click="removeWidget(w.id)"><Trash2 :size="13" /> Remove</button>
+              <div style="display:flex;gap:6px;align-items:flex-end">
+                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" style="height:40px" :disabled="idx === 0" @click="moveWidget(idx, -1)">Up</button>
+                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" style="height:40px" :disabled="idx === activeBoard.widgets.length - 1" @click="moveWidget(idx, 1)">Down</button>
+                <button type="button" class="outline-button compact danger-button" style="height:40px" @click="removeWidget(w.id)"><Trash2 :size="13" /> Remove</button>
+              </div>
             </div>
           </div>
 
@@ -417,7 +477,7 @@ onMounted(loadBoards)
         <div
           v-if="activeBoard.kind === 'map'"
           class="board-map-stage"
-          :style="activeBoard.background_url ? { backgroundImage: `url(${activeBoard.background_url})`, backgroundSize: 'cover' } : {}"
+          :style="safeBoardUrl(activeBoard.background_url, true) ? { backgroundImage: `url(${safeBoardUrl(activeBoard.background_url, true)})`, backgroundSize: 'cover' } : {}"
           @mousemove="onCanvasMove"
           @mouseup="stopDrag"
           @mouseleave="stopDrag"
@@ -450,14 +510,30 @@ onMounted(loadBoards)
             <div v-if="w.widget_type === 'kpi_summary'" style="font-size:12px">
               <b>{{ fleetKpis.up }}/{{ fleetKpis.total }}</b> Up · <span>{{ fleetKpis.pct }}% SLA</span>
             </div>
+            <div v-else-if="w.widget_type === 'device_list'" style="font-size:11px">
+              <div v-for="d in filteredWidgetDevices(w).slice(0, 4)" :key="d.id" style="display:flex;justify-content:space-between;padding:2px 0">
+                <span>{{ d.name }}</span><span>{{ d.health_status || 'Checking' }}</span>
+              </div>
+              <div v-if="!filteredWidgetDevices(w).length" style="color:var(--muted)">No matching devices</div>
+            </div>
+            <div v-else-if="w.widget_type === 'metric_chart'" style="font-size:11px">
+              <div class="mono" style="color:var(--lime)">{{ chartPointsForWidget(w).last }}</div>
+              <svg v-if="chartPointsForWidget(w).points" viewBox="0 0 300 95" style="width:100%;height:54px"><polyline :points="chartPointsForWidget(w).points" fill="none" stroke="var(--lime)" stroke-width="2" /></svg>
+            </div>
+            <div v-else-if="w.widget_type === 'alert_feed'" style="font-size:11px">
+              <div v-for="st in (liveData?.alert_states || []).slice(0, 3)" :key="st.rule_id + st.target_key">{{ st.device_name }} · {{ st.active_alert ? 'FIRING' : 'BREACH' }}</div>
+              <div v-if="!(liveData?.alert_states || []).length" style="color:var(--muted)">No active alert breaches</div>
+            </div>
+            <div v-else-if="w.widget_type === 'traffic_volume'" style="font-size:11px">
+              <div v-for="v in (liveData?.traffic_volume || []).slice(0, 3)" :key="v.device_id + v.device_name">{{ v.device_name }}: {{ v.total_mb ?? 0 }} MB</div>
+              <div v-if="!(liveData?.traffic_volume || []).length" style="color:var(--muted)">Awaiting traffic samples</div>
+            </div>
             <div v-else-if="w.widget_type === 'external_object'" style="font-size:11px">
-              <img v-if="w.image_url" :src="w.image_url" alt="" style="max-width:100%;max-height:70px;display:block;margin-bottom:6px" />
+              <img v-if="safeBoardUrl(w.image_url, true)" :src="safeBoardUrl(w.image_url, true)" alt="" style="max-width:100%;max-height:70px;display:block;margin-bottom:6px" />
               <div v-if="w.notes" style="color:var(--muted);margin-bottom:4px">{{ w.notes }}</div>
-              <a v-if="w.external_url" :href="w.external_url" target="_blank" rel="noopener" style="color:var(--lime)">Open Link <ArrowRight :size="11" /></a>
+              <a v-if="safeBoardUrl(w.external_url, false)" :href="safeBoardUrl(w.external_url, false)" target="_blank" rel="noopener noreferrer" style="color:var(--lime)">Open Link</a>
             </div>
-            <div v-else style="font-size:11px;color:var(--muted)">
-              {{ filteredWidgetDevices(w).length }} targets mapped
-            </div>
+            <div v-if="mode === 'builder'" title="Drag to resize widget" style="position:absolute;right:4px;bottom:4px;width:12px;height:12px;cursor:nwse-resize;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted)" @mousedown="startResize(w.id, $event)"></div>
           </div>
         </div>
 
@@ -466,7 +542,7 @@ onMounted(loadBoards)
             v-for="w in activeBoard.widgets"
             :key="w.id"
             class="board-widget-card"
-            :style="{ gridColumn: `span ${w.col_span || 6}` }"
+            :style="{ gridColumn: `span ${w.col_span || 6}`, minHeight: `${w.h || 120}px` }"
           >
             <div class="panel-title" style="margin-bottom:10px">
               <div><small>{{ w.widget_type.toUpperCase() }}</small><h2>{{ w.title }}</h2></div>
@@ -482,8 +558,9 @@ onMounted(loadBoards)
             <div v-else-if="w.widget_type === 'device_list'">
               <div v-for="d in filteredWidgetDevices(w)" :key="d.id" style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px">
                 <span><b>{{ d.name }}</b> <small class="mono">({{ d.category }})</small></span>
-                <em :class="['status-pill', { offline: d.health_status === 'Down' }]"><i></i>{{ d.health_status }}</em>
+                <em :class="['status-pill', { offline: d.health_status === 'Down' }]"><i></i>{{ d.health_status || 'Checking' }}</em>
               </div>
+              <div v-if="!filteredWidgetDevices(w).length" style="font-size:12px;color:var(--muted)">No matching devices in scope.</div>
             </div>
 
             <div v-else-if="w.widget_type === 'metric_chart'">
@@ -502,17 +579,17 @@ onMounted(loadBoards)
             </div>
 
             <div v-else-if="w.widget_type === 'traffic_volume'">
-              <div v-for="v in (liveData?.traffic_volume || []).slice(0, 6)" :key="v.device_name + v.sensor_key" style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px">
-                <span><b>{{ v.device_name }}</b> ({{ v.sensor_key }})</span>
-                <span class="mono">{{ v.transferred_mb }} MB · Peak {{ v.peak_mbps }} Mbps</span>
+              <div v-for="v in (liveData?.traffic_volume || []).slice(0, 6)" :key="v.device_id + v.device_name" style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px">
+                <span><b>{{ v.device_name }}</b> <small class="mono">({{ v.measured_mb ?? 0 }}m / {{ v.estimated_mb ?? 0 }}e MB)</small></span>
+                <span class="mono">{{ v.total_mb ?? 0 }} MB · Peak {{ v.peak_mbps }} Mbps</span>
               </div>
               <div v-if="!(liveData?.traffic_volume || []).length" style="font-size:12px;color:var(--muted)">Awaiting traffic volume ledger samples.</div>
             </div>
 
             <div v-else-if="w.widget_type === 'external_object'" style="font-size:12px">
-              <img v-if="w.image_url" :src="w.image_url" alt="" style="max-width:100%;max-height:140px;margin-bottom:8px;display:block" />
+              <img v-if="safeBoardUrl(w.image_url, true)" :src="safeBoardUrl(w.image_url, true)" alt="" style="max-width:100%;max-height:140px;margin-bottom:8px;display:block" />
               <p v-if="w.notes" style="margin:0 0 8px;color:var(--muted)">{{ w.notes }}</p>
-              <a v-if="w.external_url" :href="w.external_url" target="_blank" rel="noopener" class="outline-button compact">
+              <a v-if="safeBoardUrl(w.external_url, false)" :href="safeBoardUrl(w.external_url, false)" target="_blank" rel="noopener noreferrer" class="outline-button compact">
                 <ExternalLink :size="13" /> Open External Object
               </a>
             </div>

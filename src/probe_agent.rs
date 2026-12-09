@@ -8,7 +8,7 @@
 use crate::alerts::{classify_reading_status, parse_first_number};
 use crate::models::{
     Device as ModelDevice, ProbeConfigSync, ProbeDeviceConfig, ProbeDeviceResult,
-    ProbeResultsBatch, SensorSettings, SensorType,
+    ProbeResultsBatch, RemoteProbe, SensorSettings, SensorType, TrafficSampleReport,
 };
 use crate::sensor_lab::{run_sensor_probe, ProbeStatus, SensorRunRequest, SensorRuntimeStores};
 use crate::sensors::{self, clean_hostname};
@@ -18,6 +18,44 @@ use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+/// Single source of truth for device monitoring ownership across central scheduler,
+/// remote probe config pulls (`/api/probes/<id>/config`), and result ingestion
+/// (`/api/probes/<id>/results`).
+///
+/// Precedence:
+/// 1. Explicit `device.probe_id == Some("local")`: always `"local"`.
+/// 2. Explicit `device.probe_id == Some(pid)`: `"pid"` if that probe exists and `status == "online"`,
+///    otherwise falls back to `"local"` until the probe recovers.
+/// 3. Unassigned explicit probe: deterministically selects at most one online probe whose
+///    `assigned_groups` matches `device.category` (ordered by `(created_at, id)`), else `"local"`.
+pub fn resolve_device_owner(device: &ModelDevice, probes: &[RemoteProbe]) -> String {
+    if let Some(pid) = device.probe_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if pid.eq_ignore_ascii_case("local") {
+            return "local".to_string();
+        }
+        if probes
+            .iter()
+            .any(|p| p.id == pid && p.status.eq_ignore_ascii_case("online"))
+        {
+            return pid.to_string();
+        }
+        return "local".to_string();
+    }
+
+    probes
+        .iter()
+        .filter(|p| {
+            p.status.eq_ignore_ascii_case("online")
+                && p.assigned_groups
+                    .iter()
+                    .any(|g| g.trim().eq_ignore_ascii_case(device.category.trim()))
+        })
+        .min_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)))
+        .map(|p| p.id.clone())
+        .unwrap_or_else(|| "local".to_string())
+}
 
 pub fn hash_probe_token(token: &str) -> String {
     let mut h = Sha256::new();
@@ -72,6 +110,7 @@ pub fn device_to_probe_config(dev: &ModelDevice) -> ProbeDeviceConfig {
         credential_password: dev.credential_password.clone(),
         cloud_region: dev.cloud_region.clone(),
         insecure_tls: dev.insecure_tls,
+        sensor_instances: dev.effective_attachments(),
     }
 }
 
@@ -98,15 +137,59 @@ pub fn build_snmp_creds_for(
     )
 }
 
+fn parse_core_sensor_name(name: &str) -> Option<SensorType> {
+    match name {
+        "Ping" => Some(SensorType::Ping),
+        "Http" => Some(SensorType::Http),
+        "Https" => Some(SensorType::Https),
+        "Bandwidth" => Some(SensorType::Bandwidth),
+        "Port" => Some(SensorType::Port),
+        "Snmp" => Some(SensorType::Snmp),
+        "SslCert" => Some(SensorType::SslCert),
+        "Dns" => Some(SensorType::Dns),
+        "Database" => Some(SensorType::Database),
+        "Ssh" => Some(SensorType::Ssh),
+        "Smtp" => Some(SensorType::Smtp),
+        "Ntp" => Some(SensorType::Ntp),
+        "Ftp" => Some(SensorType::Ftp),
+        "Jitter" => Some(SensorType::Jitter),
+        "HttpLatency" => Some(SensorType::HttpLatency),
+        "PacketLoss" => Some(SensorType::PacketLoss),
+        "CpuLoad" => Some(SensorType::CpuLoad),
+        "DiskSpace" => Some(SensorType::DiskSpace),
+        "WebSocket" => Some(SensorType::WebSocket),
+        _ => None,
+    }
+}
+
 pub async fn run_attached_catalog_sensors(
     cfg: &ProbeDeviceConfig,
     stores: &SensorRuntimeStores,
     total_devices: usize,
 ) -> (HashMap<String, String>, Vec<(String, f64, String)>) {
+    let (r, c, _) = run_attached_catalog_sensors_full(cfg, stores, total_devices).await;
+    (r, c)
+}
+
+pub async fn run_attached_catalog_sensors_full(
+    cfg: &ProbeDeviceConfig,
+    stores: &SensorRuntimeStores,
+    total_devices: usize,
+) -> (
+    HashMap<String, String>,
+    Vec<(String, f64, String)>,
+    Vec<TrafficSampleReport>,
+) {
     let mut readings = HashMap::new();
     let mut channel_vals = Vec::new();
-    for sid in &cfg.prtg_sensors {
-        let key = format!("prtg:{sid}");
+    let mut traffic_samples = Vec::new();
+    for att in cfg
+        .effective_attachments()
+        .into_iter()
+        .filter(|a| a.kind == "prtg")
+    {
+        let key = att.id.clone();
+        let sid = att.sensor_id.clone();
         let settings = cfg.sensor_settings.get(&key);
         if settings.is_some_and(|s| s.paused) {
             continue;
@@ -163,11 +246,39 @@ pub async fn run_attached_catalog_sensors(
             ..Default::default()
         };
         let res = run_sensor_probe(&req, stores, total_devices).await;
+        let ch_prefix = settings
+            .and_then(|s| s.label.as_deref())
+            .filter(|l| !l.trim().is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| {
+                if att.object_id.is_some() {
+                    key.clone()
+                } else {
+                    sid.clone()
+                }
+            });
         let text = match res.status {
             ProbeStatus::Up => {
                 if let Some(ch) = res.channels.first() {
                     if let Some(n) = ch.numeric_value {
-                        channel_vals.push((format!("{sid}:{}", ch.name), n, ch.unit.clone()));
+                        channel_vals.push((
+                            format!("{ch_prefix}:{}", ch.name),
+                            n,
+                            ch.unit.clone(),
+                        ));
+                        if sid == "snmp_traffic_v2" && n.is_finite() && n >= 0.0 {
+                            traffic_samples.push(TrafficSampleReport {
+                                sensor_key: key.clone(),
+                                rate_mbps: None,
+                                bytes_delta: None,
+                                raw_counter_bytes: Some(n as u64),
+                                window_start_utc: None,
+                                window_end_utc: Some(Utc::now().to_rfc3339()),
+                                interval_secs: 0.0,
+                                accounting_mode: "measured_counter".into(),
+                                is_estimated: false,
+                            });
+                        }
                     }
                 }
                 res.summary.clone()
@@ -178,7 +289,7 @@ pub async fn run_attached_catalog_sensors(
         };
         readings.insert(key, text);
     }
-    (readings, channel_vals)
+    (readings, channel_vals, traffic_samples)
 }
 
 pub async fn execute_probe_device_checks(
@@ -186,13 +297,24 @@ pub async fn execute_probe_device_checks(
     stores: &SensorRuntimeStores,
     total_devices: usize,
 ) -> ProbeDeviceResult {
+    execute_probe_device_checks_with_interval(cfg, stores, total_devices, None).await
+}
+
+pub async fn execute_probe_device_checks_with_interval(
+    cfg: &ProbeDeviceConfig,
+    stores: &SensorRuntimeStores,
+    total_devices: usize,
+    sample_interval_secs: Option<f64>,
+) -> ProbeDeviceResult {
     if cfg.paused {
         return ProbeDeviceResult {
+            result_id: Some(Uuid::new_v4().to_string()),
             device_id: cfg.id.clone(),
             device_name: cfg.name.clone(),
             device_ip: cfg.ip.clone(),
             health_status: "Paused".into(),
             checked_at_utc: Utc::now().to_rfc3339(),
+            sample_interval_secs,
             ..Default::default()
         };
     }
@@ -262,6 +384,7 @@ pub async fn execute_probe_device_checks(
         .cloned();
 
     let mut bandwidth_usage = None;
+    let mut traffic_samples: Vec<TrafficSampleReport> = Vec::new();
     for sensor in [SensorType::Snmp, SensorType::Bandwidth] {
         if enabled(sensor) {
             let sset = cfg.sensor_settings.get(&sensor.attachment_key());
@@ -282,21 +405,33 @@ pub async fn execute_probe_device_checks(
                 .and_then(|n| n.parse::<u32>().ok())
                 .unwrap_or(1);
             let port = sport(sensor).unwrap_or(161);
-            let bw = sensors::monitor_snmp_bandwidth_creds(
+            let meas = sensors::monitor_snmp_bandwidth_creds_detailed(
                 clean_hostname(&starget(sensor, &cfg.ip)),
                 port,
                 &creds,
                 if_idx,
             )
             .await;
-            let text = bw.map_or_else(
+            let text = meas.as_ref().map_or_else(
                 || "FAIL (SNMP unavailable)".into(),
-                |v| format!("{v:.2} Mbps"),
+                |m| format!("{:.2} Mbps", m.rate_mbps),
             );
-            readings.insert(sensor.attachment_key(), text);
-            if let Some(v) = bw {
-                channels.push(("Bandwidth".into(), v, "Mbps".into()));
-                bandwidth_usage = Some(v);
+            let skey = sensor.attachment_key();
+            readings.insert(skey.clone(), text);
+            if let Some(m) = meas {
+                channels.push(("Bandwidth".into(), m.rate_mbps, "Mbps".into()));
+                bandwidth_usage = Some(m.rate_mbps);
+                traffic_samples.push(TrafficSampleReport {
+                    sensor_key: skey,
+                    rate_mbps: Some(m.rate_mbps),
+                    bytes_delta: Some(m.window_bytes_delta as i64),
+                    raw_counter_bytes: Some(m.curr_counter_octets),
+                    window_start_utc: Some(m.window_start_utc),
+                    window_end_utc: Some(m.window_end_utc),
+                    interval_secs: m.elapsed_secs,
+                    accounting_mode: "measured_counter".into(),
+                    is_estimated: false,
+                });
             }
         }
     }
@@ -375,10 +510,105 @@ pub async fn execute_probe_device_checks(
         None
     };
 
-    let (prtg_readings, prtg_chans) =
-        run_attached_catalog_sensors(cfg, stores, total_devices).await;
+    let (prtg_readings, prtg_chans, prtg_traffic) =
+        run_attached_catalog_sensors_full(cfg, stores, total_devices).await;
     readings.extend(prtg_readings);
     channels.extend(prtg_chans);
+    traffic_samples.extend(prtg_traffic);
+
+    // Also poll object-scoped core instances individually (e.g. multiple discovered Ports / Bandwidth interfaces)
+    for att in cfg
+        .effective_attachments()
+        .into_iter()
+        .filter(|a| a.kind == "core" && a.object_id.is_some())
+    {
+        let sset = cfg.sensor_settings.get(&att.id);
+        if sset.is_some_and(|s| s.paused) {
+            continue;
+        }
+        let Some(st) = parse_core_sensor_name(&att.sensor_id) else {
+            continue;
+        };
+        let t = sset
+            .and_then(|s| s.target.as_deref())
+            .unwrap_or(&cfg.ip);
+        let p = sset.and_then(|s| s.port).or(cfg.port);
+        let label = sset
+            .and_then(|s| s.label.as_deref())
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or(&att.id);
+
+        match st {
+            SensorType::Bandwidth | SensorType::Snmp => {
+                let creds = build_snmp_creds_for(
+                    cfg.snmp_version.as_deref(),
+                    cfg.snmp_community.as_deref(),
+                    cfg.snmp_username.as_deref(),
+                    cfg.snmp_security_level.as_deref(),
+                    cfg.snmp_auth_protocol.as_deref(),
+                    cfg.snmp_auth_password.as_deref(),
+                    cfg.snmp_priv_protocol.as_deref(),
+                    cfg.snmp_priv_password.as_deref(),
+                    sset,
+                );
+                let if_idx = sset
+                    .and_then(|s| s.param.as_deref())
+                    .and_then(|pv| pv.rsplit('.').next())
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(1);
+                let meas = sensors::monitor_snmp_bandwidth_creds_detailed(
+                    clean_hostname(t),
+                    p.unwrap_or(161),
+                    &creds,
+                    if_idx,
+                )
+                .await;
+                let text = meas.as_ref().map_or_else(
+                    || "FAIL (SNMP unavailable)".into(),
+                    |m| format!("{:.2} Mbps", m.rate_mbps),
+                );
+                readings.insert(att.id.clone(), text);
+                if let Some(m) = meas {
+                    channels.push((format!("{label}:Bandwidth"), m.rate_mbps, "Mbps".into()));
+                    if bandwidth_usage.is_none() {
+                        bandwidth_usage = Some(m.rate_mbps);
+                    }
+                    traffic_samples.push(TrafficSampleReport {
+                        sensor_key: att.id.clone(),
+                        rate_mbps: Some(m.rate_mbps),
+                        bytes_delta: Some(m.window_bytes_delta as i64),
+                        raw_counter_bytes: Some(m.curr_counter_octets),
+                        window_start_utc: Some(m.window_start_utc),
+                        window_end_utc: Some(m.window_end_utc),
+                        interval_secs: m.elapsed_secs,
+                        accounting_mode: "measured_counter".into(),
+                        is_estimated: false,
+                    });
+                }
+            }
+            SensorType::Port => {
+                let ok = match p {
+                    Some(port) => sensors::monitor_tcp_port(t, port).await,
+                    None => false,
+                };
+                readings.insert(att.id.clone(), if ok { "Up" } else { "Down" }.to_string());
+            }
+            SensorType::Http | SensorType::Https => {
+                let scheme = if matches!(st, SensorType::Https) { "https" } else { "http" };
+                let url = if t.contains("://") { t.to_string() } else { format!("{scheme}://{t}") };
+                let ok = sensors::monitor_http(&url).await;
+                readings.insert(att.id.clone(), if ok { "Up" } else { "Down" }.to_string());
+            }
+            SensorType::DiskSpace => {
+                let s = sensors::monitor_disk_space(t).await;
+                readings.insert(att.id.clone(), s);
+            }
+            _ => {
+                let ok = sensors::monitor_ping(t).await;
+                readings.insert(att.id.clone(), if ok { "Up" } else { "Down" }.to_string());
+            }
+        }
+    }
 
     let mut health = "Checking";
     for item in [
@@ -419,6 +649,7 @@ pub async fn execute_probe_device_checks(
     }
 
     ProbeDeviceResult {
+        result_id: Some(Uuid::new_v4().to_string()),
         device_id: cfg.id.clone(),
         device_name: cfg.name.clone(),
         device_ip: cfg.ip.clone(),
@@ -444,6 +675,8 @@ pub async fn execute_probe_device_checks(
         sensor_readings: readings,
         channel_values: channels,
         checked_at_utc: Utc::now().to_rfc3339(),
+        sample_interval_secs,
+        traffic_samples,
     }
 }
 
@@ -493,10 +726,13 @@ pub async fn run_remote_probe_daemon(
         let rtt_ms = loop_start.elapsed().as_millis().max(1) as u64;
         if let Some(ref sync) = cached_config {
             let total = sync.devices.len();
+            let interval = Some(sync.poll_interval_secs.max(1) as f64);
             let results: Vec<ProbeDeviceResult> = futures::stream::iter(sync.devices.clone())
                 .map(|cfg| {
                     let st = &stores;
-                    async move { execute_probe_device_checks(&cfg, st, total).await }
+                    async move {
+                        execute_probe_device_checks_with_interval(&cfg, st, total, interval).await
+                    }
                 })
                 .buffer_unordered(16)
                 .collect()

@@ -246,20 +246,31 @@ pub async fn monitor_snmp_bandwidth(ip: &str, community: &str) -> Option<f64> {
     monitor_snmp_bandwidth_creds(ip, 161, &creds, 1).await
 }
 
+pub async fn monitor_snmp_bandwidth_creds_detailed(
+    ip: &str,
+    port: u16,
+    creds: &crate::snmpv3::SnmpCredentials,
+    if_index: u32,
+) -> Option<crate::snmpv3::SnmpBandwidthMeasurement> {
+    debug!("SNMP bandwidth check for {}:{} (v{:?})", ip, port, creds.version);
+    let meas = crate::snmpv3::monitor_snmp_bandwidth_with_creds_detailed(ip, port, creds, if_index).await;
+    if let Some(ref m) = meas {
+        info!("SNMP bandwidth for {}: {:.2} Mbps ({} bytes / {:.2}s)", ip, m.rate_mbps, m.window_bytes_delta, m.elapsed_secs);
+    } else {
+        error!("SNMP bandwidth failed for {} — verify SNMP agent/credentials", ip);
+    }
+    meas
+}
+
 pub async fn monitor_snmp_bandwidth_creds(
     ip: &str,
     port: u16,
     creds: &crate::snmpv3::SnmpCredentials,
     if_index: u32,
 ) -> Option<f64> {
-    debug!("SNMP bandwidth check for {}:{} (v{:?})", ip, port, creds.version);
-    let mbps = crate::snmpv3::monitor_snmp_bandwidth_with_creds(ip, port, creds, if_index).await;
-    if let Some(val) = mbps {
-        info!("SNMP bandwidth for {}: {:.2} Mbps", ip, val);
-    } else {
-        error!("SNMP bandwidth failed for {} — verify SNMP agent/credentials", ip);
-    }
-    mbps
+    monitor_snmp_bandwidth_creds_detailed(ip, port, creds, if_index)
+        .await
+        .map(|m| m.rate_mbps)
 }
 
 // 5. SSL/TLS Certificate — real expiry via openssl CLI

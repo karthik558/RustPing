@@ -1392,12 +1392,22 @@ fn v2_to_value(val: V2Value<'_>) -> SnmpValue {
     }
 }
 
-pub async fn monitor_snmp_bandwidth_with_creds(
+#[derive(Debug, Clone)]
+pub struct SnmpBandwidthMeasurement {
+    pub rate_mbps: f64,
+    pub window_bytes_delta: u64,
+    pub curr_counter_octets: u64,
+    pub window_start_utc: String,
+    pub window_end_utc: String,
+    pub elapsed_secs: f64,
+}
+
+pub async fn monitor_snmp_bandwidth_with_creds_detailed(
     ip: &str,
     port: u16,
     creds: &SnmpCredentials,
     if_index: u32,
-) -> Option<f64> {
+) -> Option<SnmpBandwidthMeasurement> {
     let oid_hc = vec![1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 6, if_index];
     let oid_32 = vec![1, 3, 6, 1, 2, 1, 2, 2, 1, 10, if_index];
     let (use_oid, t1) = match snmp_get(ip, port, creds, &oid_hc).await {
@@ -1407,12 +1417,33 @@ pub async fn monitor_snmp_bandwidth_with_creds(
             (oid_32, v.as_u64()?)
         }
     };
+    let start_utc = chrono::Utc::now();
     let sampled = Instant::now();
     tokio::time::sleep(Duration::from_millis(900)).await;
     let t2 = snmp_get(ip, port, creds, &use_oid).await.ok()?.as_u64()?;
-    let delta = t2.checked_sub(t1)? as f64;
+    let end_utc = chrono::Utc::now();
+    let delta_bytes = t2.checked_sub(t1)?;
     let elapsed = sampled.elapsed().as_secs_f64().max(0.1);
-    Some((delta * 8.0 / elapsed / 1_000_000.0 * 100.0).round() / 100.0)
+    let rate_mbps = (delta_bytes as f64 * 8.0 / elapsed / 1_000_000.0 * 100.0).round() / 100.0;
+    Some(SnmpBandwidthMeasurement {
+        rate_mbps,
+        window_bytes_delta: delta_bytes,
+        curr_counter_octets: t2,
+        window_start_utc: start_utc.to_rfc3339(),
+        window_end_utc: end_utc.to_rfc3339(),
+        elapsed_secs: elapsed,
+    })
+}
+
+pub async fn monitor_snmp_bandwidth_with_creds(
+    ip: &str,
+    port: u16,
+    creds: &SnmpCredentials,
+    if_index: u32,
+) -> Option<f64> {
+    monitor_snmp_bandwidth_with_creds_detailed(ip, port, creds, if_index)
+        .await
+        .map(|m| m.rate_mbps)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

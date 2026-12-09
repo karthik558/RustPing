@@ -267,16 +267,17 @@ function handleGlobalKeydown(e) {
 }
 
 const commandPaletteItems = computed(() => {
+  const perms = currentUser.value?.permissions || {}
   const items = [
     { type: 'nav', label: 'Go to Dashboard', icon: LayoutDashboard, action: () => go('dashboard') },
     { type: 'nav', label: 'Go to Device Inventory', icon: Server, action: () => go('devices') },
     { type: 'nav', label: 'Go to Sensor Lab', icon: CircleGauge, action: () => go('sensors') },
     { type: 'nav', label: 'Go to Network Map', icon: Network, action: () => go('map') },
-    { type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') },
+    ...(perms.view_logs ? [{ type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') }] : []),
     { type: 'nav', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
     { type: 'nav', label: 'Go to Auto Discovery', icon: Search, action: () => go('discovery') },
     { type: 'action', label: 'Toggle Light/Dark Theme', icon: Sun, action: () => toggleTheme() },
-    { type: 'action', label: 'Add New Device', icon: Plus, action: () => { openAddDeviceModal(); go('devices'); } }
+    ...(perms.manage_devices ? [{ type: 'action', label: 'Add New Device', icon: Plus, action: () => { openAddDeviceModal(); go('devices'); } }] : [])
   ]
   
   if (cmdQuery.value) {
@@ -636,8 +637,8 @@ async function deleteDeviceGroup(group) {
   }
 }
 
-function getDeviceSensorStatus(device, sensorName, kind) {
-  const attachmentKey = `${kind}:${sensorName}`
+function getDeviceSensorStatus(device, sensorName, kind, attachmentId = null) {
+  const attachmentKey = attachmentId || `${kind}:${sensorName}`
   if (device.sensor_settings?.[attachmentKey]?.paused || deviceAggregateState(device) === 'paused') return { state: 'paused', label: 'Paused', reading: 'Paused' }
   const cached = deviceProbeResults.value[device.id]?.results?.find(r => r.attachment_key === attachmentKey)
   if (cached && kind !== 'core') {
@@ -645,7 +646,18 @@ function getDeviceSensorStatus(device, sensorName, kind) {
     const firstCh = cached.channels && cached.channels.length ? `${cached.channels[0].value} ${cached.channels[0].unit || ''}`.trim() : cached.status
     return { state, label: cached.status, reading: firstCh }
   }
-  if (kind === 'core') {
+  const directReading = device.sensor_readings?.[attachmentKey]
+  if (directReading != null) {
+    if (/^(down|fail|expired|offline|timeout|100(?:\.0+)?% packet loss)\b/i.test(directReading)) {
+      return { state: 'down', label: 'Down', reading: String(directReading) }
+    }
+    if (/^(warn|expiring|agent)\b|unavailable/i.test(directReading)) {
+      return { state: 'warning', label: 'Warning', reading: String(directReading) }
+    }
+    return { state: 'up', label: 'Up', reading: String(directReading) }
+  }
+  const hasExplicitObjectId = Boolean(attachmentId && attachmentId.includes('@'))
+  if (kind === 'core' && !hasExplicitObjectId) {
     const rawMap = {
       Ping: device.ping_status,
       Port: device.port_status,
@@ -667,7 +679,7 @@ function getDeviceSensorStatus(device, sensorName, kind) {
       WebSocket: device.ws_status,
       Bandwidth: device.bandwidth_usage != null ? `${Number(device.bandwidth_usage).toFixed(1)} Mbps` : null
     }
-    const raw = device.sensor_readings?.[attachmentKey] ?? rawMap[sensorName]
+    const raw = rawMap[sensorName]
     if (!raw) return { state: 'warning', label: 'No reading', reading: '—' }
     if (/^(down|fail|expired|offline|timeout|100(?:\.0+)?% packet loss)\b/i.test(raw)) {
       return { state: 'down', label: 'Down', reading: String(raw) }
@@ -684,39 +696,53 @@ function getDeviceAttachedSensors(device) {
   if (!device) return []
   const catalogById = Object.create(null)
   sensorCatalog.value.forEach(s => { catalogById[s.id] = s })
-  const items = []
+  const instances = [...(device.sensor_instances || [])]
   ;(device.sensors || []).forEach(key => {
-    const spec = coreSensorSpecs.find(c => c.key === key)
-    const status = getDeviceSensorStatus(device, key, 'core')
-    items.push({
-      uid: `core:${key}`,
-      key,
-      name: device.sensor_settings?.[`core:${key}`]?.label || spec?.name || key,
-      defaultName: spec?.name || key,
-      kind: 'core',
-      adapter: spec ? spec.adapter : 'probe',
-      group: spec ? spec.group : 'Core Monitor',
-      support_tier: 'live_verified',
-      ...status
-    })
+    const uid = `core:${key}`
+    if (!instances.some(a => a.id === uid || (a.kind === 'core' && a.sensor_id === key))) {
+      instances.push({ id: uid, kind: 'core', sensor_id: key, object_id: null })
+    }
   })
   ;(device.prtg_sensors || []).forEach(id => {
-    const meta = catalogById[id]
-    const status = getDeviceSensorStatus(device, id, 'prtg')
-    items.push({
-      uid: `prtg:${id}`,
-      key: id,
-      name: device.sensor_settings?.[`prtg:${id}`]?.label || meta?.name || id,
-      defaultName: meta?.name || id,
+    const uid = `prtg:${id}`
+    if (!instances.some(a => a.id === uid || (a.kind === 'prtg' && a.sensor_id === id))) {
+      instances.push({ id: uid, kind: 'prtg', sensor_id: id, object_id: null })
+    }
+  })
+  return instances.map(att => {
+    const status = getDeviceSensorStatus(device, att.sensor_id, att.kind, att.id)
+    if (att.kind === 'core') {
+      const spec = coreSensorSpecs.find(c => c.key === att.sensor_id)
+      const base = spec?.name || att.sensor_id
+      return {
+        uid: att.id,
+        key: att.sensor_id,
+        object_id: att.object_id || null,
+        name: device.sensor_settings?.[att.id]?.label || (att.object_id ? `${base} (${att.object_id})` : base),
+        defaultName: base,
+        kind: 'core',
+        adapter: spec ? spec.adapter : 'probe',
+        group: spec ? spec.group : 'Core Monitor',
+        support_tier: 'live_verified',
+        ...status
+      }
+    }
+    const meta = catalogById[att.sensor_id]
+    const base = meta?.name || att.sensor_id
+    return {
+      uid: att.id,
+      key: att.sensor_id,
+      object_id: att.object_id || null,
+      name: device.sensor_settings?.[att.id]?.label || (att.object_id ? `${base} (${att.object_id})` : base),
+      defaultName: base,
       fields: meta?.config_fields || [],
       kind: 'prtg',
       adapter: meta ? meta.adapter : 'collector',
       group: meta && meta.categories?.length ? meta.categories.join(', ') : 'PRTG Catalog',
       support_tier: meta ? (meta.support_tier || 'catalog') : 'catalog',
       ...status
-    })
+    }
   })
-  return items
 }
 
 function deviceAggregateState(device) {
@@ -3061,7 +3087,7 @@ async function refreshData() {
   if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (route.value === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (route.value === 'system_health') await loadSystemInfo()
-  if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
+  if (route.value === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines() }
   if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
   if (route.value === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); if (!sensorCatalog.value.length) await loadSensorLab(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
   if (route.value === 'integrations' || route.value === 'ha_cluster') await loadRemoteProbes()
@@ -3074,7 +3100,7 @@ watch(route, async next => {
   if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
-  if (next === 'reports') { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
+  if (next === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
   if (next === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig()])
@@ -3297,7 +3323,7 @@ onBeforeUnmount(() => {
             <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
             <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
             <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
-            <button :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
+            <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
             <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event stream</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
             <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
@@ -4756,9 +4782,9 @@ onBeforeUnmount(() => {
                 <!-- Report KPI Summary Cards -->
                 <section v-if="reportView !== 'schedules'" class="metric-grid" style="margin-bottom: 16px;">
                   <article><div><small>REPORT PERIOD</small><strong class="report-period-val">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
-                  <article><div><small>CHECK SUCCESS RATE</small><strong>{{ reportData.summary.uptime_pct ?? '—' }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
+                  <article><div><small>CHECK SUCCESS RATE</small><strong>{{ reportData.summary.uptime_pct == null ? 'Insufficient data' : reportData.summary.uptime_pct }}<sup v-if="reportData.summary.uptime_pct != null">%</sup></strong></div><span><ShieldCheck :size="18" /></span><p v-if="reportData.summary.total_checks > 0"><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p><p v-else>0 checks recorded in requested period</p></article>
                   <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
-                  <article><div><small>AVG DEVICE BANDWIDTH</small><strong>{{ reportData.summary.avg_bandwidth_mbps ?? '—' }} <sup>Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
+                  <article><div><small>AVG DEVICE BANDWIDTH</small><strong>{{ reportData.summary.avg_bandwidth_mbps ?? 'No readings' }} <sup v-if="reportData.summary.avg_bandwidth_mbps != null">Mbps</sup></strong></div><span><Activity :size="18" /></span><p><b>{{ reportData.summary.online_count }}</b> online · {{ reportData.summary.offline_count }} offline</p></article>
                 </section>
 
                 <div class="view-switch-bar report-view-switch" aria-label="Report type">
@@ -4770,6 +4796,7 @@ onBeforeUnmount(() => {
                 <ScheduledReportsPanel
                   v-if="reportView === 'schedules'"
                   :device-groups="deviceGroups"
+                  :can-view="Boolean(currentUser?.permissions?.view_logs)"
                   :can-manage="Boolean(currentUser?.permissions?.manage_settings)"
                   @flash="flash"
                 />
@@ -4793,10 +4820,10 @@ onBeforeUnmount(() => {
                       <span class="mono">{{ dev.total_checks }}</span>
                       <span class="mono"><b style="color:var(--lime)">{{ dev.passed_checks }}</b> / <b :style="{color: dev.failed_checks > 0 ? 'var(--danger)' : 'var(--muted)'}">{{ dev.failed_checks }}</b></span>
                       <span style="display:flex;align-items:center;gap:8px;">
-                        <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct}%`, background: dev.uptime_pct >= 99 ? 'var(--lime)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
-                        <b class="mono">{{ dev.uptime_pct == null ? '—' : dev.uptime_pct + '%' }}</b>
+                        <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct ?? 0}%`, background: dev.uptime_pct == null ? 'var(--muted)' : dev.uptime_pct >= 99 ? 'var(--lime)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
+                        <b class="mono">{{ dev.uptime_pct == null ? 'Insufficient data' : dev.uptime_pct + '%' }}</b>
                       </span>
-                      <span class="mono">{{ dev.avg_bandwidth_mbps != null ? `${dev.avg_bandwidth_mbps} Mbps` : '—' }}</span>
+                      <span class="mono">{{ dev.avg_bandwidth_mbps != null ? `${dev.avg_bandwidth_mbps} Mbps` : 'No readings' }}</span>
                       <span class="mono">{{ dev.last_checked }}</span>
                     </div>
                     <div v-if="!reportData.devices.length" class="empty-state" style="min-height: 140px;">
@@ -4814,7 +4841,7 @@ onBeforeUnmount(() => {
                     <table class="report-trend-table" v-if="reportView === 'daily'">
                       <thead><tr><th>Date</th><th>Checks</th><th>Failed</th><th>Check success</th><th>Bandwidth samples</th><th>Average</th><th>Peak</th></tr></thead>
                       <tbody><tr v-for="day in reportData.daily" :key="day.date">
-                        <th scope="row">{{ day.date }}</th><td>{{ day.total_checks }}</td><td>{{ day.failed_checks }}</td><td>{{ day.uptime_pct }}%</td>
+                        <th scope="row">{{ day.date }}</th><td>{{ day.total_checks }}</td><td>{{ day.failed_checks }}</td><td>{{ day.uptime_pct == null ? 'Insufficient data' : `${day.uptime_pct}%` }}</td>
                         <td>{{ day.bandwidth_samples }}</td><td>{{ readableRate(day.avg_bandwidth_mbps) }}</td><td>{{ readableRate(day.peak_bandwidth_mbps) }}</td>
                       </tr></tbody>
                     </table>

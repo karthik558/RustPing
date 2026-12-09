@@ -233,17 +233,17 @@ onMounted(loadAll)
       <article>
         <div><small>HA CLUSTERING</small><strong>{{ clusterStatus.settings?.enabled ? 'ACTIVE' : 'STANDALONE' }}</strong></div>
         <span><ShieldCheck :size="18" /></span>
-        <p><b>{{ (clusterStatus.nodes || []).length }}</b> cluster members registered</p>
+        <p><b>{{ clusterStatus.online_nodes ?? (clusterStatus.nodes || []).length }}</b> / {{ clusterStatus.total_nodes ?? (clusterStatus.nodes || []).length }} reachable (quorum {{ clusterStatus.quorum_required ?? 1 }})</p>
       </article>
       <article>
         <div><small>LOCAL NODE ROLE</small><strong style="color:var(--lime)">{{ clusterStatus.local_role?.toUpperCase() }}</strong></div>
         <span><Activity :size="18" /></span>
-        <p>Leader: <b>{{ clusterStatus.active_leader_id }}</b></p>
+        <p>Leader: <b>{{ clusterStatus.active_leader_id || 'None (quorum blocked)' }}</b> · Term #{{ clusterStatus.term }}</p>
       </article>
       <article>
-        <div><small>FENCING TERM</small><strong>#{{ clusterStatus.term }}</strong></div>
+        <div><small>REPLICATION &amp; READINESS</small><strong :style="{ color: clusterStatus.failover_ready || clusterStatus.is_active_leader ? 'var(--lime)' : 'var(--warn)' }">{{ (clusterStatus.replication_status || 'standalone').toUpperCase() }}</strong></div>
         <span><Server :size="18" /></span>
-        <p>Monotonic quorum lease epoch</p>
+        <p>Config v{{ clusterStatus.config_version ?? 1 }} · {{ clusterStatus.readiness_reason || 'Ready' }}</p>
       </article>
       <article>
         <div><small>DISTRIBUTED PROBES</small><strong>{{ probes.length }}</strong></div>
@@ -251,6 +251,13 @@ onMounted(loadAll)
         <p><b>{{ probes.filter(p => p.status === 'online').length }}</b> branch probes online</p>
       </article>
     </section>
+
+    <div v-if="clusterStatus?.settings?.enabled" class="panel" style="margin-bottom:16px;padding:12px 16px;font-size:12px;color:var(--muted)">
+      <strong style="color:var(--ink)">Cluster Failure Model &amp; Sync Health:</strong>
+      {{ clusterStatus.failure_model }}
+      <span v-if="clusterStatus.last_replication_utc" class="mono"> · Last sync: {{ clusterStatus.last_replication_utc }}</span>
+      <span v-if="clusterStatus.last_replication_error" style="color:var(--danger)"> · Sync Error: {{ clusterStatus.last_replication_error }}</span>
+    </div>
 
     <div class="ha-split-grid" style="margin-bottom:16px">
       <section class="panel">
