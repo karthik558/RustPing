@@ -5,7 +5,7 @@ import InfoPage from './InfoPage.vue'
 import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
-  Activity, ArrowRight, PanelLeftClose, PanelLeftOpen, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
+  Activity, ArrowRight, ChevronsLeft, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
   CloudCog, Database, Download, Eye, EyeOff, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, Lock, LogOut,
   Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
@@ -34,7 +34,9 @@ const verifyingSession = ref(
   typeof window !== 'undefined' &&
   typeof window.requestAnimationFrame === 'function'
 )
-const sidebarCollapsed = ref(localStorage.getItem('rustping-sidebar-collapsed') === 'true')
+const sidebarStateKey = 'rustping-sidebar-collapsed'
+const sidebarCollapsed = ref(window.sessionStorage?.getItem(sidebarStateKey) === 'true')
+const sidebarLogo = ref(null)
 const theme = ref(localStorage.getItem('rustping-theme') || 'light')
 const settingsSection = ref('all')
 const webhookUrl = ref('')
@@ -44,9 +46,23 @@ const statusPages = ref([])
 const statusPagesError = ref('')
 const statusPageBusy = ref(false)
 const statusPageForm = reactive({ id: null, title: '', slug: '', description: '', is_public: false, device_ids: [] })
-function toggleSidebar() {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-  localStorage.setItem('rustping-sidebar-collapsed', sidebarCollapsed.value)
+function setSidebarCollapsed(collapsed) {
+  sidebarCollapsed.value = collapsed
+  window.sessionStorage?.setItem(sidebarStateKey, String(collapsed))
+}
+
+async function collapseSidebar() {
+  setSidebarCollapsed(true)
+  await nextTick()
+  sidebarLogo.value?.focus()
+}
+
+function openSidebarFromLogo() {
+  if (sidebarCollapsed.value) {
+    setSidebarCollapsed(false)
+    return
+  }
+  go('dashboard')
 }
 const currentUser = ref(null)
 const devices = ref([])
@@ -252,6 +268,10 @@ const logSearch = ref('')
 const logStatusFilter = ref('all')
 const faqOpen = ref(0)
 const mobileMenu = ref(false)
+
+function toggleMobileMenu() {
+  mobileMenu.value = !mobileMenu.value
+}
 
 // Command Palette State
 const showCmdPalette = ref(false)
@@ -3506,15 +3526,23 @@ onBeforeUnmount(() => {
     <template v-else>
       <div :class="['app-shell', {collapsed: sidebarCollapsed}]">
         <div v-if="mobileMenu" class="sidebar-backdrop" @click="mobileMenu = false"></div>
-        <aside :class="['app-sidebar', {open: mobileMenu, collapsed: sidebarCollapsed}]">
+        <aside id="console-sidebar" :class="['app-sidebar', {open: mobileMenu, collapsed: sidebarCollapsed}]">
           <div class="side-brand-wrap">
-            <button class="side-brand brand-lockup" aria-label="RustPing console" @click="go('dashboard')">
+            <button ref="sidebarLogo" type="button" class="side-brand brand-lockup" :aria-label="sidebarCollapsed ? 'Expand RustPing sidebar' : 'RustPing overview'" :title="sidebarCollapsed ? 'Expand sidebar' : 'Overview'" @click="openSidebarFromLogo">
               <img class="brand-mark" :src="brandIcon" alt="" />
               <span v-if="!sidebarCollapsed" class="brand-wordmark"><b>RUST</b><em>PING</em></span>
             </button>
-            <button class="sidebar-collapse-btn" title="Toggle Compact Sidebar" @click="toggleSidebar">
-              <PanelLeftClose v-if="!sidebarCollapsed" :size="16" />
-              <PanelLeftOpen v-else :size="16" />
+            <button
+              v-if="!sidebarCollapsed"
+              type="button"
+              class="sidebar-collapse-btn"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              aria-expanded="true"
+              aria-controls="console-sidebar"
+              @click="collapseSidebar"
+            >
+              <ChevronsLeft :size="17" aria-hidden="true" />
             </button>
           </div>
           
@@ -3549,7 +3577,7 @@ onBeforeUnmount(() => {
             </defs>
           </svg>
           <header class="app-topbar">
-            <button class="mobile-toggle" aria-label="Toggle navigation" @click="mobileMenu = !mobileMenu"><Menu :size="20" /></button>
+            <button type="button" class="mobile-toggle" aria-label="Toggle navigation" :aria-expanded="mobileMenu" aria-controls="console-sidebar" @click="toggleMobileMenu"><Menu :size="20" /></button>
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ route }}</b></div>
             <span v-if="deviceReadError" class="status-pill offline" role="status">
               {{ lastDeviceRead ? `Stale device readings · ${lastDeviceRead.toLocaleTimeString()}` : 'Device readings unavailable' }}
