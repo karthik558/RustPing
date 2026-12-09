@@ -231,47 +231,35 @@ pub async fn monitor_tcp_port(ip: &str, port: u16) -> bool {
     }
 }
 
-// 4. SNMP Bandwidth — real OID poll (ifInOctets delta over 1s)
+// 4. SNMP Bandwidth — real OID poll (SNMPv2c or SNMPv3 AuthPriv via ifHCInOctets / ifInOctets delta)
 pub async fn monitor_snmp_bandwidth(ip: &str, community: &str) -> Option<f64> {
-    use snmp::{SyncSession, Value};
-    debug!("SNMP bandwidth check for {}", ip);
-    let addr = format!("{}:161", ip);
-    let comm = community.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Option<f64> {
-        let mut sess = SyncSession::new(
-            addr.as_str(),
-            comm.as_bytes(),
-            Some(std::time::Duration::from_secs(2)),
-            0,
-        )
-        .ok()?;
-        let oid: &[u32] = &[1, 3, 6, 1, 2, 1, 2, 2, 1, 10, 1];
-        let get_octets = |s: &mut SyncSession| -> Option<u64> {
-            let mut r = s.get(oid).ok()?;
-            r.varbinds.next().and_then(|(_, v)| match v {
-                Value::Counter32(n) => Some(n as u64),
-                Value::Counter64(n) => Some(n),
-                _ => None,
-            })
-        };
-        let t1 = get_octets(&mut sess)?;
-        let sampled = std::time::Instant::now();
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-        let t2 = get_octets(&mut sess)?;
-        let delta = t2.checked_sub(t1)? as f64;
-        Some((delta * 8.0 / sampled.elapsed().as_secs_f64() / 1_000_000.0 * 100.0).round() / 100.0)
-    })
-    .await;
-    match result {
-        Ok(Some(mbps)) => {
-            info!("SNMP bandwidth for {}: {:.2} Mbps", ip, mbps);
-            Some(mbps)
-        }
-        _ => {
-            error!("SNMP bandwidth failed for {} — verify SNMPv2c agent", ip);
-            None
-        }
+    let creds = crate::snmpv3::SnmpCredentials::parse_from_fields(
+        Some("v2c"),
+        Some(community),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    monitor_snmp_bandwidth_creds(ip, 161, &creds, 1).await
+}
+
+pub async fn monitor_snmp_bandwidth_creds(
+    ip: &str,
+    port: u16,
+    creds: &crate::snmpv3::SnmpCredentials,
+    if_index: u32,
+) -> Option<f64> {
+    debug!("SNMP bandwidth check for {}:{} (v{:?})", ip, port, creds.version);
+    let mbps = crate::snmpv3::monitor_snmp_bandwidth_with_creds(ip, port, creds, if_index).await;
+    if let Some(val) = mbps {
+        info!("SNMP bandwidth for {}: {:.2} Mbps", ip, val);
+    } else {
+        error!("SNMP bandwidth failed for {} — verify SNMP agent/credentials", ip);
     }
+    mbps
 }
 
 // 5. SSL/TLS Certificate — real expiry via openssl CLI

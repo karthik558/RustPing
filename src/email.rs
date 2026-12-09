@@ -689,6 +689,36 @@ impl EmailService {
             )),
         }
     }
+
+    pub async fn send_custom_html(
+        &self,
+        recipients: &[String],
+        subject: &str,
+        html_body: &str,
+    ) -> Result<()> {
+        let config = self.config.read().await.clone();
+        let targets: Vec<String> = if recipients.is_empty() {
+            config.recipients.clone()
+        } else {
+            recipients.to_vec()
+        };
+        if targets.is_empty() {
+            return Err(anyhow::anyhow!("No email recipients configured"));
+        }
+        let mailer = self.get_mailer().await?;
+        for recipient in targets {
+            let email = Message::builder()
+                .from(config.sender_email.trim().parse()?)
+                .to(recipient.trim().parse()?)
+                .subject(subject)
+                .header(lettre::message::header::ContentType::TEXT_HTML)
+                .body(html_body.to_string())?;
+            timeout(SMTP_TIMEOUT, mailer.send(email))
+                .await
+                .map_err(|_| anyhow::anyhow!("Email send timed out"))??;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug)]

@@ -9,13 +9,23 @@ import {
   Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
   PieChart, Wifi, Users, Pencil, Map, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
-  ZoomIn, ZoomOut, Maximize2, Calendar
+  ZoomIn, ZoomOut, Maximize2, Calendar, LayoutGrid
 } from 'lucide-vue-next'
+import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
+import CustomBoardsView from './CustomBoardsView.vue'
+import AlertRulesView from './AlertRulesView.vue'
+import ScheduledReportsPanel from './ScheduledReportsPanel.vue'
+import ClusterProbesView from './ClusterProbesView.vue'
 
-const appRoutes = ['dashboard', 'devices', 'sensors', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
+const appRoutes = ['dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.svg'
 const route = ref(window.location.hash.replace('#/', '') || 'login')
+const verifyingSession = ref(
+  typeof document !== 'undefined' &&
+  typeof window !== 'undefined' &&
+  typeof window.requestAnimationFrame === 'function'
+)
 const sidebarCollapsed = ref(localStorage.getItem('rustping-sidebar-collapsed') === 'true')
 const theme = ref(localStorage.getItem('rustping-theme') || 'light')
 const settingsSection = ref('all')
@@ -96,8 +106,12 @@ function applyReportPreset(preset) {
   loadReportData()
 }
 
-function onCustomDateChange() {
-  reportPreset.value = 'custom'
+function onCustomDateChange(which = null) {
+  if (reportStartDate.value && reportEndDate.value && reportStartDate.value > reportEndDate.value) {
+    if (which === 'start') reportEndDate.value = reportStartDate.value
+    else reportStartDate.value = reportEndDate.value
+  }
+  reportPreset.value = (reportStartDate.value || reportEndDate.value) ? 'custom' : 'all'
   loadReportData()
 }
 
@@ -294,7 +308,7 @@ localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
 const showLoginPassword = ref(false)
-const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
+const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
 const deviceSensorSearch = ref('')
 const deviceSensorCategoryFilter = ref([])
 
@@ -458,13 +472,95 @@ const selectedDeviceId = ref(null)
 const selectedSensorKey = ref(null)
 const sensorEditOpen = ref(false)
 const sensorSaving = ref(false)
-const sensorEditForm = reactive({ label: '', target: '', port: '', param: '', community: '', inheritCommunity: false, paused: false })
+const sensorEditForm = reactive({
+  label: '', target: '', port: '', param: '', community: '', inheritCommunity: false, paused: false,
+  snmp_version: '', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
+  username: '', password: '', region: '', insecure_tls: false
+})
 const activeDeviceTab = ref('overview')
 const deviceGraphRange = ref('live')
 const deviceScanLoading = ref(false)
 const deviceProbeResults = ref(Object.create(null))
+const deviceChannelHistory = ref([])
+const dashboardExtras = reactive({ alertStates: [], volumeRows: [], boards: [] })
+const discoveryInitial = reactive({ target: '', name: '', category: 'Network', snmpVersion: 'v2c', snmpUsername: '' })
+
+const snmpVersionOptions = [
+  { label: 'SNMPv2c (Community)', value: 'v2c' },
+  { label: 'SNMPv3 (USM Auth / Priv)', value: 'v3' }
+]
+const snmpSecLevelOptions = [
+  { label: 'authPriv (Auth + Privacy)', value: 'authPriv' },
+  { label: 'authNoPriv (Auth Only)', value: 'authNoPriv' },
+  { label: 'noAuthNoPriv', value: 'noAuthNoPriv' }
+]
+const snmpAuthProtoOptions = ['SHA256', 'SHA1', 'MD5', 'SHA512']
+const snmpPrivProtoOptions = ['AES128', 'AES192', 'AES256', 'DES']
+const remoteProbeSelectOptions = computed(() => [
+  { label: 'Central Primary Server', value: '' },
+  ...remoteProbes.value.map(p => ({ label: `${p.name} (${p.location})`, value: p.id }))
+])
+
+const deviceLatencyStats = computed(() => {
+  return devices.value.slice(0, 8).map(d => {
+    const ms = extractMsFloat(d.ping_status) || extractMsFloat(d.http_latency) || (d.health_status === 'Up' ? 2 : 0)
+    return {
+      id: d.id,
+      name: d.name,
+      ms: Number(ms.toFixed(1)),
+      down: d.health_status === 'Down',
+      warn: d.health_status === 'Warning' || ms > 150
+    }
+  }).sort((a, b) => b.ms - a.ms)
+})
+const maxDeviceLatencyMs = computed(() => Math.max(10, ...deviceLatencyStats.value.map(d => d.ms)))
+
+const selectedDeviceVolumeMb = computed(() => {
+  const dev = selectedDevice.value
+  if (!dev) return 0
+  return dashboardExtras.volumeRows
+    .filter(v => v.device_name === dev.name)
+    .reduce((acc, v) => acc + Number(v.transferred_mb || 0), 0)
+    .toFixed(2)
+})
+const selectedDeviceActiveAlerts = computed(() => {
+  const dev = selectedDevice.value
+  if (!dev) return 0
+  return dashboardExtras.alertStates.filter(s => s.active_alert && (s.device_id === dev.id || s.device_name === dev.name)).length
+})
+
+async function loadDashboardExtras() {
+  if (!isAuthenticated.value) return
+  try {
+    const [aRes, vRes, bRes] = await Promise.all([
+      fetch('/api/alert-rules'),
+      fetch('/api/analytics/traffic-volume?window_minutes=1440'),
+      fetch('/api/dashboards')
+    ])
+    if (aRes.ok) {
+      const a = await aRes.json()
+      dashboardExtras.alertStates = a.states || []
+    }
+    if (vRes.ok) dashboardExtras.volumeRows = await vRes.json()
+    if (bRes.ok) dashboardExtras.boards = await bRes.json()
+  } catch { /* ignore */ }
+}
+
+function openDeviceDeepDiscovery(dev) {
+  if (!dev) return
+  discoveryInitial.target = dev.ip || ''
+  discoveryInitial.name = dev.name || ''
+  discoveryInitial.category = dev.category || 'Network'
+  discoveryInitial.snmpVersion = dev.snmp_version || 'v2c'
+  discoveryInitial.snmpUsername = dev.snmp_username || ''
+  go('discovery')
+}
+
 const inlineSettingsForm = reactive({
-  name: '', ip: '', category: 'Network', port: null, http_path: '', snmp_community: '', parent_device: '', paused: false
+  name: '', ip: '', category: 'Network', port: null, http_path: '', snmp_community: '',
+  snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
+  credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '',
+  parent_device: '', paused: false
 })
 
 const deviceInspectorTabs = [
@@ -786,8 +882,16 @@ const sensorProbeForm = reactive({
   port: null,
   param: '',
   community: 'public',
+  snmp_version: 'v2c',
+  snmp_security_level: 'authPriv',
+  snmp_auth_protocol: 'SHA256',
+  snmp_auth_password: '',
+  snmp_priv_protocol: 'AES128',
+  snmp_priv_password: '',
   username: '',
   password: '',
+  region: 'us-east-1',
+  insecure_tls: false,
   warning_ms: null,
   critical_ms: null,
   allow_opt_in: false,
@@ -1095,8 +1199,16 @@ function openSensorProbeModal(spec) {
     port: spec.default_port || null,
     param: spec.id.includes('content') ? 'Example Domain' : spec.id.includes('file') ? 'RustPing' : '',
     community: 'public',
+    snmp_version: 'v2c',
+    snmp_security_level: 'authPriv',
+    snmp_auth_protocol: 'SHA256',
+    snmp_auth_password: '',
+    snmp_priv_protocol: 'AES128',
+    snmp_priv_password: '',
     username: '',
     password: '',
+    region: 'us-east-1',
+    insecure_tls: false,
     warning_ms: null,
     critical_ms: null,
     allow_opt_in: false,
@@ -1549,7 +1661,6 @@ const sensorStats = computed(() => {
 })
 
 let refreshTimer
-let inactivityTimer
 
 const sampleDevices = [
   { name: 'Core Gateway', ip: '10.0.0.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 84.2 },
@@ -1728,7 +1839,18 @@ async function editSelectedSensor() {
     param: settings.param || '',
     community: '',
     inheritCommunity: false,
-    paused: Boolean(settings.paused)
+    paused: Boolean(settings.paused),
+    snmp_version: settings.snmp_version || '',
+    snmp_username: settings.snmp_username || '',
+    snmp_security_level: settings.snmp_security_level || 'authPriv',
+    snmp_auth_protocol: settings.snmp_auth_protocol || 'SHA256',
+    snmp_auth_password: '',
+    snmp_priv_protocol: settings.snmp_priv_protocol || 'AES128',
+    snmp_priv_password: '',
+    username: settings.username || '',
+    password: '',
+    region: settings.region || '',
+    insecure_tls: Boolean(settings.insecure_tls)
   })
   sensorEditOpen.value = true
 }
@@ -1743,7 +1865,18 @@ async function changeSelectedSensor(remove = false) {
     port: sensorEditForm.port === '' ? null : Number(sensorEditForm.port),
     param: sensorEditForm.param.trim() || null,
     community: sensorEditForm.inheritCommunity ? '' : sensorEditForm.community.trim() || null,
-    paused: sensorEditForm.paused
+    paused: sensorEditForm.paused,
+    snmp_version: sensorEditForm.snmp_version.trim() || null,
+    snmp_username: sensorEditForm.snmp_username.trim() || null,
+    snmp_security_level: sensorEditForm.snmp_version === 'v3' ? sensorEditForm.snmp_security_level : null,
+    snmp_auth_protocol: sensorEditForm.snmp_version === 'v3' ? sensorEditForm.snmp_auth_protocol : null,
+    snmp_auth_password: sensorEditForm.snmp_auth_password || null,
+    snmp_priv_protocol: sensorEditForm.snmp_version === 'v3' ? sensorEditForm.snmp_priv_protocol : null,
+    snmp_priv_password: sensorEditForm.snmp_priv_password || null,
+    username: sensorEditForm.username.trim() || null,
+    password: sensorEditForm.password || null,
+    region: sensorEditForm.region.trim() || null,
+    insecure_tls: Boolean(sensorEditForm.insecure_tls)
   }
   sensorSaving.value = true
   try {
@@ -1924,6 +2057,41 @@ function isDeviceExpanded(ip) {
   return expandedDevices.value[ip] === true
 }
 
+async function loadSelectedDeviceHistory(devName) {
+  if (!devName) {
+    deviceChannelHistory.value = []
+    return
+  }
+  try {
+    const res = await fetch(`/api/analytics/device-history/${encodeURIComponent(devName)}`)
+    if (res.ok) deviceChannelHistory.value = await res.json()
+  } catch { /* ignore */ }
+}
+
+const selectedDeviceChannelSeries = computed(() => {
+  const rows = deviceChannelHistory.value || []
+  const byChan = Object.create(null)
+  for (const r of rows) {
+    const k = r.channel_name || 'Default'
+    if (!byChan[k]) byChan[k] = { name: k, unit: r.unit || '', values: [] }
+    byChan[k].values.unshift(Number(r.value) || 0)
+  }
+  return Object.values(byChan).slice(0, 6).map(ch => {
+    const rawVals = ch.values.slice(-24)
+    const vals = rawVals.length === 1 ? [rawVals[0], rawVals[0]] : rawVals
+    const min = Math.min(...vals)
+    const max = Math.max(...vals, min + 1)
+    return {
+      ...ch,
+      vals,
+      latest: vals[vals.length - 1] ?? 0,
+      min: Number(min.toFixed(2)),
+      max: Number(Math.max(...vals).toFixed(2)),
+      polyline: buildMiniPolyline(vals.map(v => v - min), Math.max(0.01, max - min))
+    }
+  })
+})
+
 watch(selectedDevice, (dev) => {
   if (!dev) return
   Object.assign(inlineSettingsForm, {
@@ -1933,9 +2101,22 @@ watch(selectedDevice, (dev) => {
     port: dev.port || null,
     http_path: dev.http_path || '',
     snmp_community: dev.snmp_community || '',
+    snmp_version: dev.snmp_version || 'v2c',
+    snmp_username: dev.snmp_username || '',
+    snmp_security_level: dev.snmp_security_level || 'authPriv',
+    snmp_auth_protocol: dev.snmp_auth_protocol || 'SHA256',
+    snmp_auth_password: '',
+    snmp_priv_protocol: dev.snmp_priv_protocol || 'AES128',
+    snmp_priv_password: '',
+    credential_username: dev.credential_username || '',
+    credential_password: '',
+    cloud_region: dev.cloud_region || 'us-east-1',
+    insecure_tls: Boolean(dev.insecure_tls),
+    probe_id: dev.probe_id || '',
     parent_device: dev.parent_device || '',
     paused: Boolean(dev.paused)
   })
+  loadSelectedDeviceHistory(dev.name)
 }, { immediate: true })
 
 async function togglePauseDevice(device) {
@@ -1952,6 +2133,15 @@ async function togglePauseDevice(device) {
       port: device.port || null,
       http_path: device.http_path || null,
       snmp_community: device.snmp_community || null,
+      snmp_version: device.snmp_version || null,
+      snmp_username: device.snmp_username || null,
+      snmp_security_level: device.snmp_security_level || null,
+      snmp_auth_protocol: device.snmp_auth_protocol || null,
+      snmp_priv_protocol: device.snmp_priv_protocol || null,
+      credential_username: device.credential_username || null,
+      cloud_region: device.cloud_region || null,
+      insecure_tls: Boolean(device.insecure_tls),
+      probe_id: device.probe_id || null,
       parent_device: device.parent_device || null
     }
     const res = await fetch(`/devices/${encodeURIComponent(device.id)}`, {
@@ -1981,6 +2171,7 @@ async function scanDeviceNow(device) {
     await loadDevices()
     await loadLogs()
     await loadChannelBaselines()
+    await loadSelectedDeviceHistory(device.name)
     flash(`Scanned ${device.name}: ${body.count} sensors evaluated.`)
   } catch {
     flash(`Live scan failed for ${device.name}.`)
@@ -2004,6 +2195,18 @@ async function saveInlineDeviceSettings() {
       port: inlineSettingsForm.port ? Number(inlineSettingsForm.port) : null,
       http_path: inlineSettingsForm.http_path.trim() || null,
       snmp_community: inlineSettingsForm.snmp_community.trim() || null,
+      snmp_version: inlineSettingsForm.snmp_version || 'v2c',
+      snmp_username: inlineSettingsForm.snmp_username.trim() || null,
+      snmp_security_level: inlineSettingsForm.snmp_security_level || null,
+      snmp_auth_protocol: inlineSettingsForm.snmp_auth_protocol || null,
+      snmp_auth_password: inlineSettingsForm.snmp_auth_password || null,
+      snmp_priv_protocol: inlineSettingsForm.snmp_priv_protocol || null,
+      snmp_priv_password: inlineSettingsForm.snmp_priv_password || null,
+      credential_username: inlineSettingsForm.credential_username.trim() || null,
+      credential_password: inlineSettingsForm.credential_password || null,
+      cloud_region: inlineSettingsForm.cloud_region.trim() || null,
+      insecure_tls: Boolean(inlineSettingsForm.insecure_tls),
+      probe_id: inlineSettingsForm.probe_id || null,
       parent_device: inlineSettingsForm.parent_device.trim() || null
     }
     const res = await fetch(`/devices/${encodeURIComponent(dev.id)}`, {
@@ -2012,6 +2215,9 @@ async function saveInlineDeviceSettings() {
       body: JSON.stringify(payload)
     })
     if (!res.ok) throw new Error()
+    inlineSettingsForm.snmp_auth_password = ''
+    inlineSettingsForm.snmp_priv_password = ''
+    inlineSettingsForm.credential_password = ''
     await loadDevices()
     await loadDeviceGroups()
     flash(`Saved settings for ${payload.name}.`)
@@ -2412,7 +2618,6 @@ async function login() {
       await loadDevices()
       await loadUsers()
       go('dashboard')
-      resetInactivityTimer()
       return
     } else {
       loginForm.error = 'Invalid username or password.'
@@ -2444,7 +2649,6 @@ async function logout() {
   appUsers.value = []
   devices.value = []
   logs.value = []
-  if (inactivityTimer) window.clearTimeout(inactivityTimer)
   go('home')
 }
 
@@ -2489,7 +2693,19 @@ async function addDevice() {
     prtg_sensors: [...(deviceForm.prtg_sensors || [])],
     paused: Boolean(devices.value.find(device => device.id === editingDeviceId.value)?.paused),
     port: deviceForm.port ? Number(deviceForm.port) : null,
-    snmp_community: deviceForm.snmp_community || null,
+    snmp_community: deviceForm.snmp_community?.trim() || null,
+    snmp_version: deviceForm.snmp_version || 'v2c',
+    snmp_username: deviceForm.snmp_username?.trim() || null,
+    snmp_security_level: deviceForm.snmp_security_level || null,
+    snmp_auth_protocol: deviceForm.snmp_auth_protocol || null,
+    snmp_auth_password: deviceForm.snmp_auth_password || null,
+    snmp_priv_protocol: deviceForm.snmp_priv_protocol || null,
+    snmp_priv_password: deviceForm.snmp_priv_password || null,
+    credential_username: deviceForm.credential_username?.trim() || null,
+    credential_password: deviceForm.credential_password || null,
+    cloud_region: deviceForm.cloud_region?.trim() || null,
+    insecure_tls: Boolean(deviceForm.insecure_tls),
+    probe_id: deviceForm.probe_id || null,
     parent_device: deviceForm.parent_device || null,
     http_path: deviceForm.http_path || null
   }
@@ -2525,8 +2741,14 @@ async function openAddDeviceModal() {
   editingDeviceId.value = null
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
-  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
+  Object.assign(deviceForm, {
+    name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null,
+    snmp_community: '', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv',
+    snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
+    credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', parent_device: ''
+  })
   showDeviceModal.value = true
+  await loadRemoteProbes()
   if (!sensorCatalog.value.length) await loadSensorLab()
 }
 
@@ -2545,9 +2767,22 @@ async function editDevice(device) {
     http_path: device.http_path || '',
     port: device.port || null,
     snmp_community: device.snmp_community || '',
+    snmp_version: device.snmp_version || 'v2c',
+    snmp_username: device.snmp_username || '',
+    snmp_security_level: device.snmp_security_level || 'authPriv',
+    snmp_auth_protocol: device.snmp_auth_protocol || 'SHA256',
+    snmp_auth_password: '',
+    snmp_priv_protocol: device.snmp_priv_protocol || 'AES128',
+    snmp_priv_password: '',
+    credential_username: device.credential_username || '',
+    credential_password: '',
+    cloud_region: device.cloud_region || 'us-east-1',
+    insecure_tls: Boolean(device.insecure_tls),
+    probe_id: device.probe_id || '',
     parent_device: device.parent_device || ''
   })
   showDeviceModal.value = true
+  await loadRemoteProbes()
   if (!sensorCatalog.value.length) await loadSensorLab()
 }
 
@@ -2772,35 +3007,42 @@ function exportLogs() {
 
 function handleHash() {
   let next = window.location.hash.replace('#/', '')
-  if (!next || next === 'home') next = isAuthenticated.value ? 'dashboard' : 'login'
+  if (!next || next === 'home' || (next === 'login' && isAuthenticated.value)) {
+    next = isAuthenticated.value ? 'dashboard' : 'login'
+    if (isAuthenticated.value && window.location.hash !== '#/dashboard') {
+      window.history?.replaceState?.(null, '', '#/dashboard')
+    }
+  }
   route.value = appRoutes.includes(next) && !isAuthenticated.value ? 'login' : next
 }
 
 async function refreshData() {
   await loadDevices()
   await loadNotifications()
-  if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (route.value === 'logs') { await loadLogs(); await loadTickets() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports') { await loadReportData(); await loadChannelBaselines() }
   if (route.value === 'sensors') { if (!sensorCatalog.value.length) await loadSensorLab(); await loadFlowToplists() }
-  if (route.value === 'devices') { await loadDeviceGroups(); if (!sensorCatalog.value.length) await loadSensorLab(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
-  if (route.value === 'integrations') await loadRemoteProbes()
+  if (route.value === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); if (!sensorCatalog.value.length) await loadSensorLab(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
+  if (route.value === 'integrations' || route.value === 'ha_cluster') await loadRemoteProbes()
 }
 
 watch(route, async next => {
   if (!appRoutes.includes(next)) return
   await loadDevices()
   await loadNotifications()
-  if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); updateChartMetrics() }
+  if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets() }
   if (next === 'system_health') await loadSystemInfo()
-  if (next === 'reports') { await loadReportData(); await loadChannelBaselines() }
+  if (next === 'reports') { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
   if (next === 'sensors') { await loadSensorLab(); await loadFlowToplists() }
-  if (next === 'devices') { await loadDeviceGroups(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
+  if (next === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); await loadSensorLab(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
   if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig()])
+  if (next === 'boards' || next === 'alerts') { await loadDeviceGroups(); await loadRemoteProbes() }
+  if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages()]); syncDraftFromActive() }
-  if (next === 'discovery') await detectLocalSubnet()
+  if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
 })
 
 watch(userSettings, (val) => {
@@ -2810,22 +3052,6 @@ watch(userSettings, (val) => {
     refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), val.refreshRate)
   }
 }, { deep: true })
-
-function resetInactivityTimer() {
-  if (inactivityTimer) window.clearTimeout(inactivityTimer)
-  if (isAuthenticated.value) {
-    inactivityTimer = window.setTimeout(() => {
-      logout()
-      flash('Session expired due to inactivity.')
-    }, 2 * 60 * 1000)
-  }
-}
-
-function handleActivity() {
-  if (isAuthenticated.value) {
-    resetInactivityTimer()
-  }
-}
 
 onMounted(async () => {
   try {
@@ -2837,19 +3063,17 @@ onMounted(async () => {
 
   window.addEventListener('hashchange', handleHash)
   handleHash()
+  verifyingSession.value = false
   if (isAuthenticated.value) {
     loadDevices()
     loadDeviceGroups()
+    loadRemoteProbes()
     loadNotifications()
     loadSystemInfo()
+    loadDashboardExtras()
     if (route.value === 'dashboard') loadHostTraffic()
-    resetInactivityTimer()
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
-  
-  window.addEventListener('mousemove', handleActivity)
-  window.addEventListener('keydown', handleActivity)
-  window.addEventListener('click', handleActivity)
 })
 
 onBeforeUnmount(() => {
@@ -2858,10 +3082,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', handleNotifOutsideClick)
   window.clearInterval(refreshTimer)
   
-  window.removeEventListener('mousemove', handleActivity)
-  window.removeEventListener('keydown', handleActivity)
-  window.removeEventListener('click', handleActivity)
-  if (inactivityTimer) window.clearTimeout(inactivityTimer)
 })
 </script>
 
@@ -2980,7 +3200,8 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else-if="route === 'login'">
-      <main class="auth-page">
+      <main v-if="verifyingSession" class="auth-page" aria-busy="true"></main>
+      <main v-else class="auth-page">
         <div class="auth-center">
           <section class="login-card">
             <div class="login-card-brand">
@@ -3032,6 +3253,9 @@ onBeforeUnmount(() => {
             <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed">{{ devices.length }}</b></button>
             <button :class="{active: route === 'sensors'}" title="Sensor Lab" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensor Lab</span> <b v-if="!sidebarCollapsed">{{ sensorLabStats.total }}</b></button>
             <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
+            <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
+            <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
+            <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
             <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
             <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><Map :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
             <button :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
@@ -3312,6 +3536,48 @@ onBeforeUnmount(() => {
                     <p v-if="!logs.length">No monitoring events recorded.</p>
                   </div>
                 </article>
+
+                <!-- Row 5: Device Latency Leaderboard + Enterprise Alerts, Volume & Custom Boards -->
+                <article class="panel span-6">
+                  <div class="panel-title">
+                    <div><small>PER-HOST PERFORMANCE</small><h2>Device Response Latency</h2></div>
+                    <button @click="go('devices')">Inspect Devices <ArrowRight :size="13" /></button>
+                  </div>
+                  <div class="overview-latency-list">
+                    <div v-for="item in deviceLatencyStats" :key="item.id || item.name" class="latency-bar-row">
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>{{ item.name }}</b></span>
+                      <div class="latency-bar-track">
+                        <i class="latency-bar-fill" :style="{ width: `${Math.max(4, Math.min(100, Math.round((item.ms / maxDeviceLatencyMs) * 100)))}%`, background: item.down ? 'var(--danger)' : item.warn ? '#f59e0b' : 'var(--accent)' }"></i>
+                      </div>
+                      <span class="mono" style="text-align:right">{{ item.down ? 'DOWN' : `${item.ms} ms` }}</span>
+                    </div>
+                    <div v-if="!deviceLatencyStats.length" class="empty-inline">Add devices to compare probe latencies.</div>
+                  </div>
+                </article>
+
+                <article class="panel span-6">
+                  <div class="panel-title">
+                    <div><small>ENTERPRISE OPERATIONS</small><h2>Alert Rules, Volume &amp; Boards</h2></div>
+                    <button @click="go('alerts')">Manage Rules <ArrowRight :size="13" /></button>
+                  </div>
+                  <div class="uptime-summary-strip">
+                    <div><small>ACTIVE BREACHES</small><strong :class="{ danger: dashboardExtras.alertStates.filter(s => s.active_alert).length > 0 }">{{ dashboardExtras.alertStates.filter(s => s.active_alert).length }}</strong></div>
+                    <div><small>24H TRANSFERRED</small><strong>{{ dashboardExtras.volumeRows.reduce((a, r) => a + Number(r.transferred_mb || 0), 0).toFixed(1) }} MB</strong></div>
+                    <div><small>REMOTE PROBES</small><strong>{{ remoteProbes.filter(p => p.status === 'online').length }}/{{ remoteProbes.length }}</strong></div>
+                  </div>
+                  <div v-if="dashboardExtras.volumeRows.length" style="font-size:12px">
+                    <div v-for="v in dashboardExtras.volumeRows.slice(0, 3)" :key="v.device_name + v.sensor_key" style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line)">
+                      <span><b>{{ v.device_name }}</b> <small class="mono">({{ v.sensor_key }})</small></span>
+                      <span class="mono">{{ v.transferred_mb }} MB · Peak {{ v.peak_mbps }} Mbps</span>
+                    </div>
+                  </div>
+                  <div class="overview-boards-strip">
+                    <button v-for="b in dashboardExtras.boards.slice(0, 3)" :key="b.id" type="button" class="outline-button compact" @click="go('boards')">
+                      <LayoutGrid :size="12" /> {{ b.title }}
+                    </button>
+                    <button type="button" class="outline-button compact" @click="go('boards')">Open Custom Boards</button>
+                  </div>
+                </article>
               </section>
             </template>
 
@@ -3490,6 +3756,9 @@ onBeforeUnmount(() => {
                         </template>
                       </template>
                       <template v-else-if="currentUser?.permissions?.manage_devices">
+                        <button class="outline-button compact" @click="openDeviceDeepDiscovery(selectedDevice)">
+                          <Search :size="13" /> Deep Discover
+                        </button>
                         <button class="outline-button compact" :disabled="deviceScanLoading" @click="scanDeviceNow(selectedDevice)">
                           <RefreshCw :class="{spin: deviceScanLoading}" :size="13" /> Scan Device
                         </button>
@@ -3538,12 +3807,47 @@ onBeforeUnmount(() => {
                           <input v-model="sensorEditForm.param" :placeholder="selectedSensorObj.fields.find(field => field.key === 'param')?.placeholder" />
                         </label>
                         <template v-if="selectedSensorFieldKeys.includes('community')">
-                          <label>SNMP Community
+                          <label>SNMP Mode
+                            <CustomSelect
+                              v-model="sensorEditForm.snmp_version"
+                              min-width="100%"
+                              :options="[
+                                { label: `Inherit Device (${selectedDevice.snmp_version || 'v2c'})`, value: '' },
+                                { label: 'SNMPv2c', value: 'v2c' },
+                                { label: 'SNMPv3 USM', value: 'v3' }
+                              ]"
+                            />
+                          </label>
+                          <label v-if="sensorEditForm.snmp_version !== 'v3'">SNMP Community
                             <input v-model="sensorEditForm.community" type="password" placeholder="Enter a replacement" autocomplete="new-password" :disabled="sensorEditForm.inheritCommunity" />
                           </label>
-                          <label><span><input v-model="sensorEditForm.inheritCommunity" type="checkbox" /> Use device community</span></label>
+                          <template v-else>
+                            <label>SNMPv3 Username <input v-model="sensorEditForm.snmp_username" placeholder="snmpv3-user" /></label>
+                            <label>Security Level
+                              <CustomSelect v-model="sensorEditForm.snmp_security_level" min-width="100%" :options="snmpSecLevelOptions" />
+                            </label>
+                            <label v-if="sensorEditForm.snmp_security_level !== 'noAuthNoPriv'">Auth Protocol
+                              <CustomSelect v-model="sensorEditForm.snmp_auth_protocol" min-width="100%" :options="snmpAuthProtoOptions" />
+                            </label>
+                            <label v-if="sensorEditForm.snmp_security_level !== 'noAuthNoPriv'">Auth Password
+                              <input v-model="sensorEditForm.snmp_auth_password" type="password" autocomplete="new-password" placeholder="Blank keeps existing" />
+                            </label>
+                            <label v-if="sensorEditForm.snmp_security_level === 'authPriv'">Priv Protocol
+                              <CustomSelect v-model="sensorEditForm.snmp_priv_protocol" min-width="100%" :options="snmpPrivProtoOptions" />
+                            </label>
+                            <label v-if="sensorEditForm.snmp_security_level === 'authPriv'">Priv Password
+                              <input v-model="sensorEditForm.snmp_priv_password" type="password" autocomplete="new-password" placeholder="Blank keeps existing" />
+                            </label>
+                          </template>
+                          <label class="rp-toggle-box"><input v-model="sensorEditForm.inheritCommunity" type="checkbox" /><span>Use device community</span></label>
                         </template>
-                        <label><span><input v-model="sensorEditForm.paused" type="checkbox" /> Pause this sensor</span></label>
+                        <label v-if="selectedSensorFieldKeys.includes('username')">Enterprise Username / Key ID
+                          <input v-model="sensorEditForm.username" placeholder="Inherit device if blank" />
+                        </label>
+                        <label v-if="selectedSensorFieldKeys.includes('password')">Enterprise Secret (blank keeps existing)
+                          <input v-model="sensorEditForm.password" type="password" autocomplete="new-password" placeholder="••••••••" />
+                        </label>
+                        <label class="rp-toggle-box"><input v-model="sensorEditForm.paused" type="checkbox" /><span>Pause this sensor</span></label>
                       </div>
                       <div class="prtg-detail-actions" style="margin-top: 16px">
                         <button class="signal-button compact" :disabled="sensorSaving">Save Sensor</button>
@@ -3580,6 +3884,13 @@ onBeforeUnmount(() => {
                         <div><small>ATTACHED SENSORS</small><strong>{{ selectedDeviceSensors.length }}</strong></div>
                         <div><small>INTERVAL</small><strong>30s</strong></div>
                         <div><small>PARENT DEPENDENCY</small><strong>{{ selectedDevice.parent_device || 'None' }}</strong></div>
+                      </div>
+
+                      <div class="device-enterprise-strip">
+                        <div class="device-enterprise-cell"><small>EXECUTION PROBE</small><strong class="mono">{{ selectedDevice.probe_id || 'Central Primary' }}</strong></div>
+                        <div class="device-enterprise-cell"><small>SNMP MODE</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }}{{ selectedDevice.snmp_username ? ` (${selectedDevice.snmp_username})` : '' }}</strong></div>
+                        <div class="device-enterprise-cell"><small>24H TRANSFERRED VOLUME</small><strong class="mono">{{ selectedDeviceVolumeMb }} MB</strong></div>
+                        <div class="device-enterprise-cell"><small>ALERT RULE BREACHES</small><strong :style="selectedDeviceActiveAlerts ? 'color:var(--danger)' : ''">{{ selectedDeviceActiveAlerts ? `${selectedDeviceActiveAlerts} Firing` : 'Nominal' }}</strong></div>
                       </div>
 
                       <div class="panel-title" style="margin-bottom:10px">
@@ -3687,6 +3998,29 @@ onBeforeUnmount(() => {
                             </template>
                           </div>
                         </article>
+                        <article v-for="ch in selectedDeviceChannelSeries" :key="ch.name" class="panel span-6">
+                          <div class="panel-title">
+                            <div><small>MIN {{ ch.min }} · MAX {{ ch.max }}</small><h2>{{ ch.name }}</h2></div>
+                            <span>{{ ch.latest }} {{ ch.unit }}</span>
+                          </div>
+                          <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, ch.vals, ch.name.toUpperCase(), ch.unit, 'Persisted SQLite telemetry')" @mouseleave="hideGraphHover">
+                            <template v-if="userSettings.graphStyle === 'Bar'">
+                              <div class="y-scale"><span>{{ ch.max }}</span><span>{{ ch.min }}</span></div>
+                              <div class="bar-plot">
+                                <i v-for="(v, idx) in ch.vals" :key="idx" :style="{ height: `${Math.max(8, Math.round(((v - ch.min) / Math.max(0.01, ch.max - ch.min)) * 100))}%` }"></i>
+                              </div>
+                            </template>
+                            <template v-else>
+                              <svg viewBox="0 0 540 150" class="svg-chart">
+                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${ch.polyline} 512,126`" class="chart-area-primary" />
+                                <polyline :points="ch.polyline" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
+                              </svg>
+                            </template>
+                          </div>
+                        </article>
                       </div>
                     </template>
 
@@ -3699,7 +4033,9 @@ onBeforeUnmount(() => {
                         <div class="prtg-info-card"><small>DEPENDENCY PARENT</small><strong class="mono">{{ selectedDevice.parent_device || 'Root Probe (Direct)' }}</strong></div>
                         <div class="prtg-info-card"><small>TARGET PORT</small><strong class="mono">{{ selectedDevice.port || 'Auto / Protocol Default' }}</strong></div>
                         <div class="prtg-info-card"><small>HTTP MONITOR URL</small><strong class="mono">{{ selectedDevice.http_path || 'Not configured' }}</strong></div>
-                        <div class="prtg-info-card"><small>SNMP COMMUNITY</small><strong class="mono">{{ selectedDevice.snmp_community ? 'Configured (hidden)' : 'public (default)' }}</strong></div>
+                        <div class="prtg-info-card"><small>SNMP PROTOCOL</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }} {{ selectedDevice.snmp_username ? `(${selectedDevice.snmp_username})` : '' }}</strong></div>
+                        <div class="prtg-info-card"><small>EXECUTION PROBE</small><strong class="mono">{{ selectedDevice.probe_id || 'Central Primary Server' }}</strong></div>
+                        <div class="prtg-info-card"><small>ENTERPRISE AUTH / REGION</small><strong class="mono">{{ selectedDevice.credential_username || 'None' }} {{ selectedDevice.cloud_region ? `· ${selectedDevice.cloud_region}` : '' }}</strong></div>
                         <div class="prtg-info-card"><small>MONITORING STATE</small><strong>{{ selectedDevice.paused ? 'Paused' : 'Active (30s poll)' }}</strong></div>
                         <div class="prtg-info-card"><small>HISTORICAL CHECKS</small><strong>{{ selectedDeviceLogs.length }} logged events shown</strong></div>
                       </div>
@@ -3780,8 +4116,49 @@ onBeforeUnmount(() => {
                         <label>HTTP/HTTPS Monitor URL
                           <input v-model="inlineSettingsForm.http_path" placeholder="https://host/health" />
                         </label>
-                        <label>SNMP Community
-                          <input v-model="inlineSettingsForm.snmp_community" placeholder="public" />
+                        <div class="prtg-settings-group-head">SNMP Credentials (v2c / SNMPv3 USM)</div>
+                        <label>SNMP Version
+                          <CustomSelect v-model="inlineSettingsForm.snmp_version" min-width="100%" :options="snmpVersionOptions" />
+                        </label>
+                        <label v-if="inlineSettingsForm.snmp_version !== 'v3'">SNMP Community
+                          <input v-model="inlineSettingsForm.snmp_community" placeholder="Leave blank to keep existing" />
+                        </label>
+                        <template v-else>
+                          <label>SNMPv3 Username <input v-model="inlineSettingsForm.snmp_username" placeholder="snmpv3-monitor" /></label>
+                          <label>SNMPv3 Security Level
+                            <CustomSelect v-model="inlineSettingsForm.snmp_security_level" min-width="100%" :options="snmpSecLevelOptions" />
+                          </label>
+                          <label v-if="inlineSettingsForm.snmp_security_level !== 'noAuthNoPriv'">SNMPv3 Auth Protocol
+                            <CustomSelect v-model="inlineSettingsForm.snmp_auth_protocol" min-width="100%" :options="snmpAuthProtoOptions" />
+                          </label>
+                          <label v-if="inlineSettingsForm.snmp_security_level !== 'noAuthNoPriv'">SNMPv3 Auth Passphrase (blank keeps existing)
+                            <input v-model="inlineSettingsForm.snmp_auth_password" type="password" autocomplete="new-password" placeholder="••••••••" />
+                          </label>
+                          <label v-if="inlineSettingsForm.snmp_security_level === 'authPriv'">SNMPv3 Priv Protocol
+                            <CustomSelect v-model="inlineSettingsForm.snmp_priv_protocol" min-width="100%" :options="snmpPrivProtoOptions" />
+                          </label>
+                          <label v-if="inlineSettingsForm.snmp_security_level === 'authPriv'">SNMPv3 Priv Passphrase (blank keeps existing)
+                            <input v-model="inlineSettingsForm.snmp_priv_password" type="password" autocomplete="new-password" placeholder="••••••••" />
+                          </label>
+                        </template>
+                        <div class="prtg-settings-group-head">Enterprise Credentials &amp; Remote Probe Routing</div>
+                        <label>WMI / VMware / AWS Access Key ID
+                          <input v-model="inlineSettingsForm.credential_username" placeholder="Optional WinRM user / AKIA..." />
+                        </label>
+                        <label>WMI / VMware / AWS Secret (blank keeps existing)
+                          <input v-model="inlineSettingsForm.credential_password" type="password" autocomplete="new-password" placeholder="••••••••" />
+                        </label>
+                        <label>Cloud Region / Datacenter
+                          <input v-model="inlineSettingsForm.cloud_region" placeholder="us-east-1" />
+                        </label>
+                        <label>Execution Remote Probe
+                          <CustomSelect v-model="inlineSettingsForm.probe_id" min-width="100%" :options="remoteProbeSelectOptions" />
+                        </label>
+                        <label>TLS Verification
+                          <div class="prtg-toggle-box">
+                            <input type="checkbox" v-model="inlineSettingsForm.insecure_tls" />
+                            <span>Allow self-signed vCenter / Proxmox TLS</span>
+                          </div>
                         </label>
                         <label>Monitoring State
                           <div class="prtg-toggle-box">
@@ -3981,10 +4358,27 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'discovery'">
               <div class="page-title">
-                <div><h1>Network Subnet Scanner</h1><p>Automatically discover active IP targets, hostnames, and open ports on your network.</p></div>
-                <button class="signal-button compact" :disabled="scanningNetwork" @click="runNetworkScan">
-                  <RefreshCw :class="{spin: scanningNetwork}" :size="15" /> {{ scanningNetwork ? 'Scanning...' : 'Scan Subnet' }}
-                </button>
+                <div><h1>Auto Discovery &amp; Network Scanner</h1><p>Inspect interfaces, VMs/containers, disks, and open services, or sweep an entire subnet CIDR.</p></div>
+                <div class="panel-actions">
+                  <button class="outline-button compact" :disabled="scanningNetwork" @click="runNetworkScan">
+                    <RefreshCw :class="{spin: scanningNetwork}" :size="15" /> {{ scanningNetwork ? 'Scanning Subnet...' : 'Scan Subnet CIDR' }}
+                  </button>
+                </div>
+              </div>
+
+              <div style="margin-bottom:20px">
+                <DeepDiscoveryPanel
+                  :device-groups="deviceGroups"
+                  :remote-probes="remoteProbes"
+                  :initial-target="discoveryInitial.target"
+                  :initial-name="discoveryInitial.name"
+                  :initial-category="discoveryInitial.category"
+                  :initial-snmp-version="discoveryInitial.snmpVersion"
+                  :initial-snmp-username="discoveryInitial.snmpUsername"
+                  :can-manage="Boolean(currentUser?.permissions?.manage_devices)"
+                  @flash="flash"
+                  @provisioned="async () => { await loadDevices(); await loadDeviceGroups() }"
+                />
               </div>
 
               <section class="table-tools">
@@ -4274,7 +4668,7 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Reports Filter Bar with Custom Date Picker & Website Dropdowns -->
-              <div class="report-filter-bar">
+              <div v-if="reportView !== 'schedules'" class="report-filter-bar">
                 <div class="view-switch-bar">
                   <button :class="{active: reportPreset === 'today'}" @click="applyReportPreset('today')">Today</button>
                   <button :class="{active: reportPreset === '7d'}" @click="applyReportPreset('7d')">7 Days</button>
@@ -4285,11 +4679,11 @@ onBeforeUnmount(() => {
                 <div class="report-filter-controls">
                   <div class="filter-field">
                     <span>From</span>
-                    <CustomDatePicker v-model="reportStartDate" placeholder="Start date" @change="onCustomDateChange" />
+                    <CustomDatePicker v-model="reportStartDate" allow-clear placeholder="Start date" @change="() => onCustomDateChange('start')" />
                   </div>
                   <div class="filter-field">
                     <span>To</span>
-                    <CustomDatePicker v-model="reportEndDate" placeholder="End date" @change="onCustomDateChange" />
+                    <CustomDatePicker v-model="reportEndDate" allow-clear align-right placeholder="End date" @change="() => onCustomDateChange('end')" />
                   </div>
                   <div class="filter-field">
                     <span>Category</span>
@@ -4321,7 +4715,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <!-- Report KPI Summary Cards -->
-                <section class="metric-grid" style="margin-bottom: 16px;">
+                <section v-if="reportView !== 'schedules'" class="metric-grid" style="margin-bottom: 16px;">
                   <article><div><small>REPORT PERIOD</small><strong class="report-period-val">{{ reportData.summary.start_date || 'All' }} &rarr; {{ reportData.summary.end_date || 'Now' }}</strong></div><span><Calendar :size="18" /></span><p><b>{{ reportData.summary.device_count }}</b> monitored hosts in scope</p></article>
                   <article><div><small>CHECK SUCCESS RATE</small><strong>{{ reportData.summary.uptime_pct ?? '—' }}<sup>%</sup></strong></div><span><ShieldCheck :size="18" /></span><p><b>{{ reportData.summary.passed_checks }}</b> of {{ reportData.summary.total_checks }} checks passed</p></article>
                   <article><div><small>FAILED CHECKS</small><strong>{{ reportData.summary.failed_checks }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: reportData.summary.failed_checks > 0}">{{ reportData.summary.failed_checks > 0 ? 'Incidents recorded in period' : 'Zero failures in period' }}</p></article>
@@ -4332,9 +4726,16 @@ onBeforeUnmount(() => {
                   <button :class="{active: reportView === 'availability'}" @click="reportView = 'availability'">Device Availability</button>
                   <button :class="{active: reportView === 'daily'}" @click="reportView = 'daily'">Daily Trends</button>
                   <button :class="{active: reportView === 'bandwidth'}" @click="reportView = 'bandwidth'">Device Bandwidth</button>
+                  <button :class="{active: reportView === 'schedules'}" @click="reportView = 'schedules'">Templates &amp; Scheduled Reports</button>
                 </div>
+                <ScheduledReportsPanel
+                  v-if="reportView === 'schedules'"
+                  :device-groups="deviceGroups"
+                  :can-manage="Boolean(currentUser?.permissions?.manage_settings)"
+                  @flash="flash"
+                />
                 <!-- Per-Device SLA Data Report Table -->
-                <article v-if="reportView === 'availability'" class="panel span-12" style="margin-bottom: 16px;">
+                <article v-else-if="reportView === 'availability'" class="panel span-12" style="margin-bottom: 16px;">
                   <div class="panel-title">
                     <div><small>DEVICE AVAILABILITY BREAKDOWN</small><h2>Per-Device SLA Report</h2></div>
                     <button class="outline-button compact" @click="reportSort = reportSort === 'name' ? 'failures' : 'name'">
@@ -4480,7 +4881,10 @@ onBeforeUnmount(() => {
                   <div class="settings-title"><span><Server :size="19" /></span><div><h2>Distributed &amp; Edge Probes</h2><p>Monitor remote collector heartbeats across branch offices, VPCs, or DMZ segments.</p></div></div>
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
                     <span class="mono" style="font-size:12px">{{ remoteProbes.length }} registered remote probes</span>
-                    <button class="outline-button compact" @click="registerLocalEdgeProbe">Send Probe Heartbeat</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                      <button class="signal-button compact" @click="go('ha_cluster')">Manage HA Cluster &amp; Probe Tokens <ArrowRight :size="14" /></button>
+                      <button class="outline-button compact" @click="registerLocalEdgeProbe">Send Probe Heartbeat</button>
+                    </div>
                   </div>
                   <div v-if="remoteProbes.length" class="data-table">
                     <div class="table-row table-head"><span>Probe Name</span><span>Location</span><span>Status</span><span>Latency</span><span>Queue</span><span>Last Seen UTC</span></div>
@@ -4495,6 +4899,33 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
               </section>
+            </template>
+
+            <template v-else-if="route === 'boards'">
+              <CustomBoardsView
+                :devices="devices"
+                :can-manage="Boolean(currentUser?.permissions?.manage_settings)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'alerts'">
+              <AlertRulesView
+                :devices="devices"
+                :device-groups="deviceGroups"
+                :can-manage="Boolean(currentUser?.permissions?.manage_settings)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'ha_cluster'">
+              <ClusterProbesView
+                :device-groups="deviceGroups"
+                :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                @flash="flash"
+                @probes-updated="loadRemoteProbes"
+              />
             </template>
 
             <template v-else-if="route === 'logs'">
@@ -4912,6 +5343,41 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <div class="enterprise-subsection">
+            <span class="enterprise-kicker">Enterprise Protocols, SNMPv3 &amp; Distributed Probe</span>
+            <div class="field-grid">
+              <label>SNMP Version
+                <CustomSelect v-model="deviceForm.snmp_version" min-width="100%" :options="snmpVersionOptions" />
+              </label>
+              <label>Assigned Execution Probe
+                <CustomSelect v-model="deviceForm.probe_id" min-width="100%" :options="remoteProbeSelectOptions" />
+              </label>
+              <template v-if="deviceForm.snmp_version === 'v3'">
+                <label>SNMPv3 Username <input v-model="deviceForm.snmp_username" placeholder="snmpv3-monitor" /></label>
+                <label>SNMPv3 Security Level
+                  <CustomSelect v-model="deviceForm.snmp_security_level" min-width="100%" :options="snmpSecLevelOptions" />
+                </label>
+                <label v-if="deviceForm.snmp_security_level !== 'noAuthNoPriv'">SNMPv3 Auth Protocol
+                  <CustomSelect v-model="deviceForm.snmp_auth_protocol" min-width="100%" :options="snmpAuthProtoOptions" />
+                </label>
+                <label v-if="deviceForm.snmp_security_level !== 'noAuthNoPriv'">SNMPv3 Auth Passphrase <input v-model="deviceForm.snmp_auth_password" type="password" autocomplete="new-password" :placeholder="isEditingDevice ? 'Leave blank to keep existing' : '••••••••'" /></label>
+                <label v-if="deviceForm.snmp_security_level === 'authPriv'">SNMPv3 Priv Protocol
+                  <CustomSelect v-model="deviceForm.snmp_priv_protocol" min-width="100%" :options="snmpPrivProtoOptions" />
+                </label>
+                <label v-if="deviceForm.snmp_security_level === 'authPriv'">SNMPv3 Priv Passphrase <input v-model="deviceForm.snmp_priv_password" type="password" autocomplete="new-password" :placeholder="isEditingDevice ? 'Leave blank to keep existing' : '••••••••'" /></label>
+              </template>
+              <label>WMI / VMware / AWS Access Key ID <input v-model="deviceForm.credential_username" placeholder="Optional WinRM user / AKIA..." /></label>
+              <label>WMI / VMware / AWS Secret <input v-model="deviceForm.credential_password" type="password" autocomplete="new-password" :placeholder="isEditingDevice ? 'Leave blank to keep existing' : '••••••••'" /></label>
+              <label>AWS / Cloud Region <input v-model="deviceForm.cloud_region" placeholder="us-east-1" /></label>
+              <div style="display:flex;align-items:flex-end">
+                <label class="rp-toggle-box" style="width:100%">
+                  <input type="checkbox" v-model="deviceForm.insecure_tls" />
+                  <span>Allow self-signed TLS (vCenter/Proxmox/Redfish)</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
           <button class="signal-button modal-action" @click="addDevice">{{ isEditingDevice ? 'Save changes' : 'Begin monitoring' }} <ArrowRight :size="15" /></button>
         </section>
       </div>
@@ -4947,11 +5413,42 @@ onBeforeUnmount(() => {
             <label>Critical Threshold (ms)
               <input type="number" v-model.number="sensorProbeForm.critical_ms" placeholder="e.g. 500" />
             </label>
+            <label>SNMP Version
+              <CustomSelect v-model="sensorProbeForm.snmp_version" min-width="100%" :options="snmpVersionOptions" />
+            </label>
+            <label>Enterprise Username / SNMPv3 / AWS Key ID
+              <input v-model="sensorProbeForm.username" placeholder="Optional WinRM / vSphere / SNMPv3 user" />
+            </label>
+            <label>Enterprise Password / AWS Secret
+              <input type="password" v-model="sensorProbeForm.password" autocomplete="new-password" placeholder="Optional password / secret key" />
+            </label>
+            <label>Cloud Region (if AWS)
+              <input v-model="sensorProbeForm.region" placeholder="us-east-1" />
+            </label>
+            <template v-if="sensorProbeForm.snmp_version === 'v3'">
+              <label>SNMPv3 Security Level
+                <CustomSelect v-model="sensorProbeForm.snmp_security_level" min-width="100%" :options="snmpSecLevelOptions" />
+              </label>
+              <label>SNMPv3 Auth Protocol
+                <CustomSelect v-model="sensorProbeForm.snmp_auth_protocol" min-width="100%" :options="snmpAuthProtoOptions" />
+              </label>
+              <label>SNMPv3 Auth Password <input type="password" v-model="sensorProbeForm.snmp_auth_password" autocomplete="new-password" /></label>
+              <label>SNMPv3 Priv Protocol
+                <CustomSelect v-model="sensorProbeForm.snmp_priv_protocol" min-width="100%" :options="snmpPrivProtoOptions" />
+              </label>
+              <label>SNMPv3 Priv Password <input type="password" v-model="sensorProbeForm.snmp_priv_password" autocomplete="new-password" /></label>
+            </template>
           </div>
-          <label v-if="activeSensorSpec.opt_in_required || activeSensorSpec.beta" style="display:flex;align-items:center;gap:8px;margin-top:14px;font-size:12px">
-            <input type="checkbox" v-model="sensorProbeForm.allow_opt_in" style="width:16px;height:16px;margin:0" />
-            Explicitly authorize Beta / Opt-In execution for this probe
-          </label>
+          <div class="rp-toggle-row" style="margin-top:12px">
+            <label class="rp-toggle-box">
+              <input type="checkbox" v-model="sensorProbeForm.insecure_tls" />
+              <span>Allow self-signed TLS certificates on HTTPS / VMware / Redfish / WinRM</span>
+            </label>
+            <label v-if="activeSensorSpec.opt_in_required || activeSensorSpec.beta" class="rp-toggle-box">
+              <input type="checkbox" v-model="sensorProbeForm.allow_opt_in" />
+              <span>Explicitly authorize Beta / Opt-In execution for this probe</span>
+            </label>
+          </div>
           <div v-if="customProbeResult" class="preset-result" style="margin-top:16px">
             <div class="preset-result-head">
               <em :class="['status-pill', {offline: customProbeResult.status === 'down', unreachable: customProbeResult.status === 'unreachable' || customProbeResult.status === 'blocked' || customProbeResult.status === 'warning'}]">

@@ -4,7 +4,9 @@ import { Calendar, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  placeholder: { type: String, default: 'YYYY-MM-DD' }
+  placeholder: { type: String, default: 'YYYY-MM-DD' },
+  alignRight: { type: Boolean, default: false },
+  allowClear: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
@@ -99,6 +101,12 @@ function pickToday() {
   pickDate(toIso(new Date()))
 }
 
+function clearDate() {
+  emit('update:modelValue', '')
+  emit('change', '')
+  open.value = false
+}
+
 function onDocClick(e) {
   if (root.value && !root.value.contains(e.target)) {
     open.value = false
@@ -126,7 +134,7 @@ onBeforeUnmount(() => {
       <Calendar :size="14" class="rp-date-icon" />
       <span>{{ displayValue }}</span>
     </button>
-    <div v-if="open" class="rp-date-popover">
+    <div v-if="open" class="rp-date-popover" :class="{ 'align-right': alignRight }">
       <div class="rp-date-head">
         <button type="button" class="rp-date-nav" aria-label="Previous month" @click="prevMonth"><ChevronLeft :size="14" /></button>
         <strong>{{ monthNames[viewMonth] }} {{ viewYear }}</strong>
@@ -150,6 +158,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <div class="rp-date-foot">
+        <button v-if="allowClear && modelValue" type="button" class="rp-date-today" @click="clearDate">Clear</button>
         <button type="button" class="rp-date-today" @click="pickToday">Today</button>
       </div>
     </div>

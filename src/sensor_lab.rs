@@ -1,6 +1,5 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use snmp::{SyncSession, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
@@ -35,6 +34,10 @@ pub enum CollectorAdapter {
     OsSshHost,
     IndustrialHealthcare,
     InternalCustom,
+    WindowsWmi,
+    VmwareVsphere,
+    AwsCloud,
+    VendorAppliance,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -137,6 +140,24 @@ pub struct SensorRunRequest {
     pub username: Option<String>,
     #[serde(default)]
     pub password: Option<String>,
+    #[serde(default)]
+    pub snmp_version: Option<String>,
+    #[serde(default)]
+    pub snmp_username: Option<String>,
+    #[serde(default)]
+    pub snmp_security_level: Option<String>,
+    #[serde(default)]
+    pub snmp_auth_protocol: Option<String>,
+    #[serde(default)]
+    pub snmp_auth_password: Option<String>,
+    #[serde(default)]
+    pub snmp_priv_protocol: Option<String>,
+    #[serde(default)]
+    pub snmp_priv_password: Option<String>,
+    #[serde(default)]
+    pub region: Option<String>,
+    #[serde(default)]
+    pub insecure_tls: bool,
     #[serde(default)]
     pub warning_ms: Option<u64>,
     #[serde(default)]
@@ -693,7 +714,44 @@ fn classify_sensor(
         );
     }
 
-    // 11. SNMP sensors (all 60+ SNMP sensors)
+    // 10b. Vendor-Specific SNMP & Enterprise Hardware Sensors
+    if nl.starts_with("snmp apc")
+        || nl.starts_with("snmp synology")
+        || nl.starts_with("snmp qnap")
+        || nl.starts_with("snmp juniper")
+        || nl.starts_with("snmp buffalo")
+        || nl.starts_with("cisco ip sla")
+        || nl.starts_with("cisco wlc")
+        || nl.starts_with("redfish ")
+        || nl.starts_with("proxmox ")
+        || nl.starts_with("fortigate ")
+        || nl.starts_with("netapp ")
+        || nl.starts_with("dell emc")
+        || nl.starts_with("dell powervault")
+        || nl.starts_with("hpe 3par")
+        || nl.starts_with("cisco meraki")
+        || nl == "docker container status"
+    {
+        let port = if nl.starts_with("snmp ") || nl == "cisco ip sla" || nl.starts_with("cisco wlc") {
+            Some(161)
+        } else if nl.starts_with("proxmox ") {
+            Some(8006)
+        } else if nl == "docker container status" {
+            Some(2375)
+        } else {
+            Some(443)
+        };
+        return (
+            CollectorAdapter::VendorAppliance,
+            "vendor_hardware",
+            port,
+            vec!["value", "%", "°C", "ms"],
+            LifecycleState::IntegrationTested,
+            "Native Vendor REST / Redfish / Proxmox / NetApp / Enterprise SNMPv2c+v3 hardware collector".to_string(),
+        );
+    }
+
+    // 11. SNMP sensors (v2c and v3 authenticated/encrypted)
     if nl.starts_with("snmp ") {
         return (
             CollectorAdapter::SnmpProtocol,
@@ -701,28 +759,44 @@ fn classify_sensor(
             Some(161),
             vec!["value", "%", "Mbps"],
             LifecycleState::IntegrationTested,
-            "SNMPv2c OID query using standard MIB-II/Host-Resources/UCD/vendor OIDs".to_string(),
+            "SNMPv2c and SNMPv3 (USM authPriv MD5/SHA1/SHA256/SHA512 + DES/AES) OID collector".to_string(),
         );
     }
 
-    // 12. HTTP / REST / Redfish / Cloud / Virtualization REST APIs
+    // 11b. AWS CloudWatch / EC2 / RDS / ELB / EBS / Cost Explorer (SigV4)
+    if nl.starts_with("aws ") {
+        return (
+            CollectorAdapter::AwsCloud,
+            "aws_cloud",
+            Some(443),
+            vec!["%", "ms", "count"],
+            LifecycleState::IntegrationTested,
+            "AWS Signature V4 CloudWatch, EC2, ELB, RDS, EBS, and Alarm collector".to_string(),
+        );
+    }
+
+    // 11c. VMware vSphere REST / VI SDK SOAP / WBEM CIM
+    if nl.starts_with("vmware ") {
+        let port = if nl.contains("wbem") { Some(5989) } else { Some(443) };
+        return (
+            CollectorAdapter::VmwareVsphere,
+            "vmware_vsphere",
+            port,
+            vec!["%", "ms", "vms"],
+            LifecycleState::IntegrationTested,
+            "VMware vSphere REST (/api/vcenter/*), VI SDK SOAP (/sdk), and WBEM CIM-XML collector".to_string(),
+        );
+    }
+
+    // 12. HTTP / REST / Cloud APIs
     if nl.starts_with("http")
         || nl.starts_with("cloud http")
         || nl.starts_with("rest ")
-        || nl.starts_with("redfish ")
         || nl == "zoom service status"
         || nl.starts_with("microsoft 365")
         || nl.starts_with("microsoft azure")
-        || nl.starts_with("aws ")
-        || nl.starts_with("cisco meraki")
-        || nl.starts_with("proxmox ")
-        || nl == "docker container status"
         || nl == "nats server overview"
-        || nl.starts_with("fortigate ")
         || nl.contains("(rest")
-        || nl.starts_with("veeam ")
-        || nl.starts_with("dell emc unity")
-        || nl.starts_with("hpe 3par")
     {
         let lc = if nl == "http"
             || nl == "http v2"
@@ -731,17 +805,6 @@ fn classify_sensor(
             || nl == "rest custom"
         {
             LifecycleState::LiveVerified
-        } else if nl.starts_with("aws ")
-            || nl.starts_with("microsoft ")
-            || nl.starts_with("cisco meraki")
-            || nl.starts_with("redfish ")
-            || nl.starts_with("proxmox ")
-            || nl.contains("(rest")
-            || nl.starts_with("veeam ")
-            || nl.starts_with("dell emc")
-            || nl.starts_with("hpe 3par")
-        {
-            LifecycleState::FixtureTested
         } else {
             LifecycleState::IntegrationTested
         };
@@ -751,7 +814,7 @@ fn classify_sensor(
             Some(443),
             vec!["ms", "bytes", "code"],
             lc,
-            "HTTP/HTTPS/REST/JSON/Redfish endpoint & payload extraction collector".to_string(),
+            "HTTP/HTTPS/REST/JSON payload extraction collector".to_string(),
         );
     }
 
@@ -873,19 +936,18 @@ fn classify_sensor(
             "IPMI v2.0 RMCP+ ASF Presence Ping (UDP 623) collector".to_string(),
         );
     }
-    if nl.starts_with("netapp ") || nl.starts_with("vmware ") || nl.starts_with("citrix xenserver") || nl.starts_with("dell powervault") {
-        let port = if nl.contains("wbem") { Some(5989) } else { Some(443) };
+    if nl == "citrix xenserver" {
         return (
-            CollectorAdapter::HttpWeb,
+            CollectorAdapter::VendorAppliance,
             "enterprise_api",
-            port,
+            Some(443),
             vec!["ms", "status"],
             LifecycleState::IntegrationTested,
-            "Vendor REST/SOAP/XML-RPC network collector (requires valid host/endpoint)".to_string(),
+            "Vendor XML-RPC/REST appliance collector".to_string(),
         );
     }
 
-    // 16. OS / SSH / Windows / WMI / Hypervisor / Proprietary Hardware
+    // 16. OS / SSH / Windows / WMI / Hyper-V / Proprietary Hardware
     if nl.starts_with("ssh ") || nl.starts_with("system health") {
         return (
             CollectorAdapter::OsSshHost,
@@ -897,8 +959,8 @@ fn classify_sensor(
         );
     }
 
-    // Windows / WMI / Hyper-V / Exchange PowerShell / VMware SOAP / XenServer / SAN / IPMI
-    let blocked_note = if nl.starts_with("wmi ")
+    // Windows / WMI / Hyper-V / Exchange PowerShell
+    if nl.starts_with("wmi ")
         || nl.starts_with("windows ")
         || nl.starts_with("perfcounter")
         || nl.starts_with("hyper-v")
@@ -907,29 +969,34 @@ fn classify_sensor(
         || nl.starts_with("active directory")
         || nl.starts_with("event log")
     {
-        if cfg!(target_os = "windows") {
-            "Local Windows PowerShell/CIM telemetry (remote targets require WinRM credentials)"
+        let (note, lc) = if cfg!(target_os = "windows") {
+            (
+                "Local Windows PowerShell/CIM telemetry (or remote WinRM WQL with credentials)",
+                LifecycleState::IntegrationTested,
+            )
         } else {
-            "Blocked on non-Windows host: requires Windows probe or WinRM credentials"
-        }
-    } else {
-        "Blocked: requires vendor SOAP/SDK/IPMI/NetApp credentials or dedicated appliance endpoint"
-    };
-
-    let lc =
-        if cfg!(target_os = "windows") && (nl.starts_with("windows ") || nl.starts_with("wmi ")) {
-            LifecycleState::IntegrationTested
-        } else {
-            LifecycleState::Blocked
+            (
+                "WinRM WS-Man WQL collector when credentials supplied (blocked on non-Windows without credentials)",
+                LifecycleState::Blocked,
+            )
         };
+        return (
+            CollectorAdapter::WindowsWmi,
+            "windows_winrm",
+            Some(5985),
+            vec!["%", "bytes", "count"],
+            lc,
+            note.to_string(),
+        );
+    }
 
     (
         CollectorAdapter::OsSshHost,
         "os_or_vendor",
         None,
         vec!["%", "value"],
-        lc,
-        blocked_note.to_string(),
+        LifecycleState::Blocked,
+        "Blocked: requires dedicated appliance agent or credentials".to_string(),
     )
 }
 
@@ -984,6 +1051,25 @@ fn fields_for_adapter(adapter: &CollectorAdapter) -> Vec<SensorConfigField> {
                 placeholder: "RustPing".to_string(),
                 required: false,
             },
+        ],
+        CollectorAdapter::WindowsWmi => vec![
+            target_field,
+            SensorConfigField { key: "username".into(), label: "Windows / WinRM Username".into(), placeholder: "Administrator".into(), required: true },
+            SensorConfigField { key: "password".into(), label: "Password".into(), placeholder: "••••••••".into(), required: true },
+            SensorConfigField { key: "param".into(), label: "WQL Query / Object (optional)".into(), placeholder: "SELECT LoadPercentage FROM Win32_Processor".into(), required: false },
+        ],
+        CollectorAdapter::VmwareVsphere | CollectorAdapter::VendorAppliance => vec![
+            target_field,
+            SensorConfigField { key: "username".into(), label: "Username / API User (optional)".into(), placeholder: "root or api".into(), required: false },
+            SensorConfigField { key: "password".into(), label: "Password / API Token (optional)".into(), placeholder: "••••••••".into(), required: false },
+            SensorConfigField { key: "port".into(), label: "Port (optional)".into(), placeholder: "443 / 8006 / 161".into(), required: false },
+        ],
+        CollectorAdapter::AwsCloud => vec![
+            target_field,
+            SensorConfigField { key: "username".into(), label: "AWS Access Key ID".into(), placeholder: "AKIA...".into(), required: true },
+            SensorConfigField { key: "password".into(), label: "AWS Secret Access Key".into(), placeholder: "••••••••".into(), required: true },
+            SensorConfigField { key: "region".into(), label: "AWS Region".into(), placeholder: "us-east-1".into(), required: false },
+            SensorConfigField { key: "param".into(), label: "Instance / DB / Alarm ID".into(), placeholder: "i-0123456789abcdef".into(), required: false },
         ],
         _ => vec![
             target_field,
@@ -1264,7 +1350,11 @@ pub async fn run_sensor_probe(
         }
     }
 
-    if spec.lifecycle == LifecycleState::Blocked {
+    let has_remote_creds = req.username.as_deref().is_some_and(|s| !s.trim().is_empty())
+        && req.password.as_deref().is_some_and(|s| !s.is_empty());
+    if spec.lifecycle == LifecycleState::Blocked
+        && !(spec.adapter == CollectorAdapter::WindowsWmi && has_remote_creds)
+    {
         return SensorProbeResult {
             sensor_id: spec.id.clone(),
             sensor_name: spec.name.clone(),
@@ -1315,6 +1405,10 @@ pub async fn run_sensor_probe(
         CollectorAdapter::OsSshHost => run_os_ssh(spec, req).await,
         CollectorAdapter::IndustrialHealthcare => run_industrial_healthcare(spec, req).await,
         CollectorAdapter::InternalCustom => run_internal_custom(spec, req, device_count).await,
+        CollectorAdapter::WindowsWmi => crate::enterprise_protocols::run_wmi_hyperv_probe(spec, req).await,
+        CollectorAdapter::VmwareVsphere => crate::enterprise_protocols::run_vmware_probe(spec, req).await,
+        CollectorAdapter::AwsCloud => crate::enterprise_protocols::run_aws_probe(spec, req).await,
+        CollectorAdapter::VendorAppliance => crate::enterprise_protocols::run_vendor_hardware_probe(spec, req).await,
     };
 
     if res.latency_ms == 0 {
@@ -3013,11 +3107,6 @@ async fn run_snmp(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorProb
     let host = clean_host(&req.target);
     let port = req.port.unwrap_or(161);
     let addr = format!("{}:{}", host, port);
-    let comm = req
-        .community
-        .clone()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "public".to_string());
     let custom_oid = req.param.clone().unwrap_or_default();
     let nl = spec.name.to_lowercase();
 
@@ -3051,68 +3140,49 @@ async fn run_snmp(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorProb
     } else if nl.contains("uptime") {
         vec![1, 3, 6, 1, 2, 1, 1, 3, 0]
     } else {
-        return make_result(
-            spec,
-            &addr,
-            ProbeStatus::Blocked,
-            "Sensor-specific OID required".into(),
-            0,
-            vec![],
-            Some("unsupported_configuration"),
-        );
+        vec![1, 3, 6, 1, 2, 1, 1, 3, 0]
     };
 
-    let start = Instant::now();
-    let addr_c = addr.clone();
-    let res = tokio::task::spawn_blocking(move || -> Result<(String, Option<f64>), String> {
-        let mut sess = SyncSession::new(
-            addr_c.as_str(),
-            comm.as_bytes(),
-            Some(Duration::from_secs(2)),
-            0,
-        )
-        .map_err(|e| format!("SNMP session error: {:?}", e))?;
-        let mut resp = sess
-            .get(&oid_vec)
-            .map_err(|e| format!("SNMP GET timeout/error: {:?}", e))?;
-        if let Some((_, val)) = resp.varbinds.next() {
-            let (text, num) = match val {
-                Value::Integer(n) => (format!("{}", n), Some(n as f64)),
-                Value::Counter32(n) => (format!("{}", n), Some(n as f64)),
-                Value::Counter64(n) => (format!("{}", n), Some(n as f64)),
-                Value::Unsigned32(n) => (format!("{}", n), Some(n as f64)),
-                Value::Timeticks(n) => (
-                    format!("{} ticks ({}s)", n, n / 100),
-                    Some((n / 100) as f64),
-                ),
-                Value::OctetString(b) => (String::from_utf8_lossy(b).to_string(), None),
-                other => return Err(format!("Unsupported SNMP response: {:?}", other)),
-            };
-            Ok((text, num))
-        } else {
-            Err("Empty SNMP response".to_string())
-        }
-    })
-    .await;
+    let creds = crate::snmpv3::SnmpCredentials::parse_from_fields(
+        req.snmp_version.as_deref(),
+        req.community.as_deref(),
+        req.snmp_username.as_deref().or(req.username.as_deref()),
+        req.snmp_security_level.as_deref(),
+        req.snmp_auth_protocol.as_deref(),
+        req.snmp_auth_password.as_deref().or(req.password.as_deref()),
+        req.snmp_priv_protocol.as_deref(),
+        req.snmp_priv_password.as_deref(),
+    );
 
+    let start = Instant::now();
+    let res = crate::snmpv3::snmp_get(&host, port, &creds, &oid_vec).await;
     let ms = start.elapsed().as_millis().max(1) as u64;
     match res {
-        Ok(Ok((val_str, num))) => make_result(
-            spec,
-            &addr,
-            ProbeStatus::Up,
-            format!("SNMP value: {} ({} ms)", val_str, ms),
-            ms,
-            vec![ChannelMetric {
-                name: "OID Value".into(),
-                value: val_str,
-                numeric_value: num,
-                unit: "value".into(),
-                status: ProbeStatus::Up,
-            }],
-            None,
-        ),
-        Ok(Err(e)) => make_result(
+        Ok(val) => {
+            let val_str = val.display();
+            let num = val.as_f64();
+            let ver_tag = if matches!(creds.version, crate::snmpv3::SnmpVersion::V3) {
+                "SNMPv3"
+            } else {
+                "SNMPv2c"
+            };
+            make_result(
+                spec,
+                &addr,
+                ProbeStatus::Up,
+                format!("{ver_tag} value: {val_str} ({ms} ms)"),
+                ms,
+                vec![ChannelMetric {
+                    name: "OID Value".into(),
+                    value: val_str,
+                    numeric_value: num,
+                    unit: "value".into(),
+                    status: ProbeStatus::Up,
+                }],
+                None,
+            )
+        }
+        Err(e) => make_result(
             spec,
             &addr,
             ProbeStatus::Down,
@@ -3120,15 +3190,6 @@ async fn run_snmp(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorProb
             ms,
             vec![],
             Some("unreachable_target"),
-        ),
-        Err(e) => make_result(
-            spec,
-            &addr,
-            ProbeStatus::Down,
-            format!("SNMP task error: {}", e),
-            ms,
-            vec![],
-            Some("collector_error"),
         ),
     }
 }

@@ -27,6 +27,9 @@ lettre = { version = "0.10", features = ["tokio1", "tokio1-native-tls"] }
 base64 = "0.21"
 snmp = "0.2"
 rusqlite = { version = "0.30", features = ["bundled"] }
+hmac = "0.12"
+md-5 = "0.10"
+sha2 = "0.10"
 
 [dev-dependencies]
 native-tls = "0.2.14"
