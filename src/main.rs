@@ -31,6 +31,7 @@ use rocket::outcome::Outcome;
 use rocket::request::{self, FromRequest, Request};
 use rocket::response::content::RawText;
 use rocket::serde::Serialize;
+use rocket::shield::{Permission, Shield};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -2485,6 +2486,7 @@ fn build_rocket(
     sensor_stores: sensor_lab::SensorRuntimeStores,
 ) -> rocket::Rocket<rocket::Build> {
     rocket::build()
+        .attach(Shield::default().disable::<Permission>())
         .manage(devices)
         .manage(db)
         .manage(email_service)
@@ -3516,6 +3518,18 @@ mod audit_tests {
         ))
         .await
         .unwrap()
+    }
+
+    #[rocket::async_test]
+    async fn response_omits_retired_browser_policy() {
+        let client = client().await;
+        let response = client.get("/api/settings").dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        assert!(response.headers().get_one("Permissions-Policy").is_none());
+        assert_eq!(
+            response.headers().get_one("X-Content-Type-Options"),
+            Some("nosniff")
+        );
     }
 
     #[rocket::async_test]

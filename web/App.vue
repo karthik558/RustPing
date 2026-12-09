@@ -1657,11 +1657,30 @@ watch([selectedDeviceId, selectedSensorKey], () => {
   sensorEditForm.inheritCommunity = false
 })
 
-function editSelectedSensor() {
+async function refreshSensorDevice(device, sensor) {
+  if (Object.hasOwn(device, 'sensor_settings')) return device
+
+  await loadDevices()
+  const latest = devices.value.find(current => current.id === device.id)
+  if (deviceReadError.value) {
+    flash('Could not reach RustPing. Check that the server is running.')
+  } else if (!latest || !getDeviceAttachedSensors(latest).some(current => current.uid === sensor.uid)) {
+    flash('This sensor or device is no longer available.')
+  } else if (!Object.hasOwn(latest, 'sensor_settings')) {
+    flash('An older RustPing server is running. Stop it and launch the current build.')
+  } else {
+    return latest
+  }
+  return null
+}
+
+async function editSelectedSensor() {
   const sensor = selectedSensorObj.value
   const device = selectedDevice.value
-  if (!sensor || !device) return
-  const settings = device.sensor_settings?.[sensor.uid] || {}
+  if (!sensor || !device || sensorSaving.value) return
+  const latest = await refreshSensorDevice(device, sensor)
+  if (!latest || selectedDevice.value?.id !== device.id || selectedSensorObj.value?.uid !== sensor.uid) return
+  const settings = latest.sensor_settings[sensor.uid] || {}
   Object.assign(sensorEditForm, {
     label: settings.label || '',
     target: settings.target || '',
@@ -1678,7 +1697,6 @@ async function changeSelectedSensor(remove = false) {
   const device = selectedDevice.value
   const sensor = selectedSensorObj.value
   if (!device?.id || !sensor || sensorSaving.value) return
-  if (remove && !window.confirm(`Remove the sensor “${sensor.name}” from ${device.name}?`)) return
   const body = {
     label: sensorEditForm.label.trim() || null,
     target: sensorEditForm.target.trim() || null,
@@ -1689,9 +1707,22 @@ async function changeSelectedSensor(remove = false) {
   }
   sensorSaving.value = true
   try {
+    const latest = await refreshSensorDevice(device, sensor)
+    if (!latest || selectedDevice.value?.id !== device.id || selectedSensorObj.value?.uid !== sensor.uid) return
+    if (remove && !window.confirm(`Remove the sensor “${sensor.name}” from ${latest.name}?`)) return
     const response = await fetch(`/devices/${encodeURIComponent(device.id)}/sensors/${encodeURIComponent(sensor.uid)}`, remove
       ? { method: 'DELETE' }
       : { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (response.status === 404) {
+      await loadDevices()
+      const latestDevice = devices.value.find(current => current.id === device.id)
+      if (latestDevice && !Object.hasOwn(latestDevice, 'sensor_settings')) {
+        flash('An older RustPing server is running. Stop it and launch the current build.')
+      } else {
+        flash('This sensor or device could not be found. Check the refreshed device list.')
+      }
+      return
+    }
     if (!response.ok) throw new Error()
     const previousScan = deviceProbeResults.value[device.id]
     if (previousScan) previousScan.results = previousScan.results.filter(result => result.attachment_key !== sensor.uid)
@@ -2266,7 +2297,7 @@ async function loadDevices() {
   const isCurrent = () => request === deviceReadRequest && currentUser.value === user
   loading.value = true
   try {
-    const response = await fetch('/devices', { headers: { Accept: 'application/json' } })
+    const response = await fetch('/devices', { cache: 'no-store', headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error()
     const data = await response.json()
     if (!isCurrent()) return

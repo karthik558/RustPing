@@ -10,10 +10,16 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 
-URL="http://127.0.0.1:8000/"
+PORT="${ROCKET_PORT:-8000}"
+URL="http://127.0.0.1:$PORT/"
 REPO_URL="https://github.com/karthik558/RustPing.git"
 BINARY="./target/release/RustPing"
 OS_NAME="$(uname -s)"
+
+if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "Port $PORT is already in use. Stop the running server before launching RustPing."
+    exit 1
+fi
 
 # Ensure Cargo is in PATH (useful when launched from GUI/Finder)
 if [ -d "$HOME/.cargo/bin" ] && [[ ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
@@ -106,7 +112,7 @@ NEED_WEB_BUILD=0
 if [ ! -d "node_modules" ]; then
     NEED_NPM_INSTALL=1
 fi
-if [ ! -d "static/app" ] || [ "$PULLED_CHANGES" -eq 1 ]; then
+if [ -d "node_modules" ] || [ "$NEED_NPM_INSTALL" -eq 1 ] || [ ! -f "static/app/index.html" ] || [ "$PULLED_CHANGES" -eq 1 ]; then
     NEED_WEB_BUILD=1
 fi
 
@@ -128,7 +134,7 @@ if [ "$NEED_NPM_INSTALL" -eq 1 ] || [ "$NEED_WEB_BUILD" -eq 1 ]; then
             echo "      Building Vue 3 frontend..."
             npm run build || {
                 echo "      Error: Frontend build failed."
-                [ ! -d "static/app" ] && exit 1
+                exit 1
             }
         fi
     else
@@ -145,25 +151,10 @@ fi
 # 4. Rust backend build
 echo "[3/4] Checking Rust backend..."
 if command -v cargo >/dev/null 2>&1; then
-    if [ "$ONLINE" -eq 1 ]; then
-        if [ ! -f "$BINARY" ] || [ "$PULLED_CHANGES" -eq 1 ]; then
-            echo "      Building RustPing (release)..."
-            cargo build --release || {
-                echo "      Error: cargo build --release failed."
-                [ ! -f "$BINARY" ] && exit 1
-            }
-        else
-            cargo build --release --offline >/dev/null 2>&1 || cargo build --release || true
-        fi
-    else
-        if [ ! -f "$BINARY" ]; then
-            echo "      Building RustPing (offline release)..."
-            cargo build --release --offline || {
-                echo "      Error: Offline build failed and no prebuilt binary exists."
-                exit 1
-            }
-        else
-            echo "      Using existing release binary (offline mode)."
+    if ! cargo build --locked --release --offline; then
+        if [ "$ONLINE" -eq 0 ] || ! cargo build --locked --release; then
+            echo "Error: RustPing build failed. The server was not started."
+            exit 1
         fi
     fi
 else
@@ -231,8 +222,7 @@ echo "[4/4] Starting RustPing server..."
         echo "  [READY] Live website loaded: $URL"
         echo "------------------------------------------------------------------------"
     else
-        echo ""
-        echo "  [INFO] Opening browser at: $URL"
+        exit 0
     fi
     if [ "$OS_NAME" = "Darwin" ]; then
         open "$URL" >/dev/null 2>&1 || true
