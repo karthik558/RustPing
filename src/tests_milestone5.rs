@@ -134,6 +134,13 @@ async fn m5_scoped_recurring_maintenance_suppression_isolation() {
     .await;
     assert_eq!(res.accepted_ids.len(), 2);
 
+    let confirmations = [&dev_a, &dev_b].into_iter().map(|device| models::ProbeDeviceResult {
+        result_id: Some(format!("{}-down-confirmed", device.name)), device_id: device.id.clone().unwrap(),
+        device_name: device.name.clone(), device_ip: device.ip.clone(),
+        health_status: "Down".into(), checked_at_utc: "2026-12-11T09:30:05Z".into(),
+        ..Default::default()
+    }).collect();
+    apply_probe_results_pipeline_detailed(confirmations, "local", &db, &devices_arc, &email, 5, None, None).await;
     let tickets = db.get_tickets().unwrap();
     assert!(tickets.iter().any(|t| t.device_id.as_deref() == Some("m5-dev-b")));
     assert!(

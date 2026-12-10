@@ -16,6 +16,7 @@ import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
 import HostMetricChart from './HostMetricChart.vue'
 import CustomBoardsView from './CustomBoardsView.vue'
 import AlertRulesView from './AlertRulesView.vue'
+import DeliveryHistoryView from './DeliveryHistoryView.vue'
 import RestartPanel from './RestartPanel.vue'
 import ScheduledReportsPanel from './ScheduledReportsPanel.vue'
 import ClusterProbesView from './ClusterProbesView.vue'
@@ -674,6 +675,7 @@ const deviceScanLoading = ref(false)
 const deviceProbeResults = ref(Object.create(null))
 const deviceChannelHistory = ref([])
 const dashboardExtras = reactive({ alertStates: [], volumeRows: [], boards: [] })
+const activeMonitoringIncidents = ref(null)
 const discoveryInitial = reactive({
   target: '', name: '', category: 'Network', snmpVersion: 'v2c', snmpUsername: '',
   probeId: '', hostHardware: false
@@ -722,6 +724,13 @@ const selectedDeviceActiveAlerts = computed(() => {
   if (!dev) return 0
   return dashboardExtras.alertStates.filter(s => s.active_alert && (s.device_id === dev.id || s.device_name === dev.name)).length
 })
+
+async function loadActiveMonitoringIncidents() {
+  try {
+    const res = await fetch('/api/operations/incidents', { cache: 'no-store' })
+    if (res.ok) activeMonitoringIncidents.value = (await res.json()).filter(item => !item.resolved_at_utc).length
+  } catch { /* Keep the last confirmed count. */ }
+}
 
 async function loadDashboardExtras() {
   if (!isAuthenticated.value) return
@@ -796,7 +805,7 @@ function effectiveDeviceGroups(device) {
 }
 
 const availableCategories = computed(() => {
-  const defaults = ['Network', 'Services', 'Storage', 'External', 'Database', 'Security', 'Telemetry']
+  const defaults = ['Network', 'Services', 'Storage', 'External', 'Database', 'Security', 'Telemetry', 'Cameras', 'Wireless']
   const groups = deviceGroups.value.map(g => g.name).filter(Boolean)
   const existing = devices.value.flatMap(d => effectiveDeviceGroups(d))
   return Array.from(new Set([...defaults, ...groups, ...existing]))
@@ -1419,8 +1428,10 @@ const attentionSensors = computed(() => monitoredSensorRows.value
   .filter(({ sensor }) => sensorNeedsAttention(sensor))
   .sort((a, b) => Number(b.sensor.state === 'down') - Number(a.sensor.state === 'down')))
 
+const alertsTab = ref('rules')
 const alertSensorDraft = ref(null)
 function openSensorAlert(device, sensor) {
+  alertsTab.value = 'rules'
   alertSensorDraft.value = {
     deviceId: device.id, deviceName: device.name, sensorKey: sensor.uid, sensorName: sensor.name
   }
@@ -1736,7 +1747,9 @@ function applyDeviceTemplate(tplId) {
   deviceForm.category = tpl.category || deviceForm.category
   deviceForm.sensors = Array.isArray(tpl.sensors) && tpl.sensors.length ? [...tpl.sensors] : ['Ping']
   deviceForm.prtg_sensors = Array.isArray(tpl.prtg_sensors) ? [...tpl.prtg_sensors] : []
-  if (tpl.port) deviceForm.port = tpl.port
+  deviceForm.port = tpl.port ?? null
+  if (tpl.http_path) deviceForm.http_path = tpl.http_path
+  if (tpl.id.startsWith('preset-')) deviceForm.groups = [deviceForm.category]
   flash(`Applied template: ${tpl.name}`)
 }
 
@@ -2842,6 +2855,13 @@ function buildMiniPolyline(vals, maxVal) {
   }).join(' ')
 }
 
+function openIncidentDevice(id, sensorKey) {
+  const device = devices.value.find(candidate => candidate.id === id)
+  if (!device || !canOpenPage('devices')) return
+  selectTreeDevice(device, sensorKey)
+  go('devices')
+}
+
 function selectTreeDevice(device, sensorUid = null) {
   selectedDeviceId.value = device.id
   selectedSensorKey.value = sensorUid
@@ -3480,7 +3500,7 @@ async function openAddDeviceModal() {
     credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: ''
   })
   showDeviceModal.value = true
-  await loadRemoteProbes()
+  await Promise.all([loadRemoteProbes(), deviceTemplates.value.length ? Promise.resolve() : loadDeviceTemplates()])
   if (!sensorCatalog.value.length) await loadSensorCatalog()
 }
 
@@ -3952,7 +3972,7 @@ async function refreshData() {
   if (!isApp.value) return
   await loadDevices()
   await loadNotifications()
-  if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
+  if (route.value === 'dashboard') { await loadActiveMonitoringIncidents(); await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (route.value === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines() }
@@ -3964,7 +3984,7 @@ async function refreshData() {
 
 async function loadRouteData(next) {
   if (!appRoutes.includes(next) || !isAuthenticated.value || !canOpenPage(next)) return
-  if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
+  if (next === 'dashboard') { await loadActiveMonitoringIncidents(); await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
@@ -4326,7 +4346,7 @@ onBeforeUnmount(() => {
               <section class="metric-grid">
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
                 <article :title="`Operational devices: ${onlineCount} (${health == null ? 'no data' : health + '% healthy'})`" @click="go('devices'); statusFilter = 'online'"><div><small>OPERATIONAL</small><strong>{{ onlineCount }}</strong></div><span><Signal :size="18" /></span><p><b>{{ health == null ? '—' : health + '%' }}</b> network health</p></article>
-                <article :title="`Active incidents: ${offlineCount} offline`" @click="go('devices'); statusFilter = 'offline'"><div><small>INCIDENTS</small><strong>{{ offlineCount.toString().padStart(2,'0') }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: offlineCount}">{{ offlineCount ? 'Requires attention' : 'No active incidents' }}</p></article>
+                <article @click="canOpenPage('assurance') && go('assurance')"><div><small>INCIDENTS</small><strong>{{ activeMonitoringIncidents ?? '—' }}</strong></div><span class="warn"><Bell :size="18" /></span><p :class="{danger: activeMonitoringIncidents}">{{ activeMonitoringIncidents == null ? 'Awaiting incident status' : activeMonitoringIncidents ? 'Requires attention' : 'No active incidents' }}</p></article>
                 <article :title="`Rolling uptime: ${uptimePercent}%`"><div><small>UPTIME</small><strong>{{ uptimePercent }}<sup>%</sup></strong></div><span><CircleGauge :size="18" /></span><p><b>{{ lastDeviceRead ? monitoredSensorCounts.all.toLocaleString() : '—' }}</b> sensor instances</p></article>
               </section>
               <section class="dashboard-grid">
@@ -6021,7 +6041,13 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'alerts'">
-              <AlertRulesView
+              <div class="view-switch-bar" style="margin-bottom:16px">
+                <button :class="{ active: alertsTab === 'rules' }" @click="alertsTab = 'rules'">Alert rules</button>
+                <button :class="{ active: alertsTab === 'delivery' }" @click="alertsTab = 'delivery'">Notification delivery</button>
+              </div>
+              <DeliveryHistoryView v-if="alertsTab === 'delivery'"
+                :can-retry="canManageAlerts && ['Owner', 'Admin'].includes(currentUser?.role)" />
+              <AlertRulesView v-else
                 :devices="devices"
                 :device-groups="deviceGroups"
                 :can-manage="canManageAlerts"
@@ -6059,6 +6085,8 @@ onBeforeUnmount(() => {
             <template v-else-if="route === 'assurance'">
               <ServiceAssuranceView
                 :devices="devices"
+                :can-open-device="canOpenPage('devices')"
+                @open-device="openIncidentDevice"
                 :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
                 :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
                 :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
@@ -6506,6 +6534,10 @@ onBeforeUnmount(() => {
             <label>Parent Device (IP)<input v-model="deviceForm.parent_device" placeholder="Dependency IP (optional)" /></label>
           </div>
 
+          <div v-if="!isEditingDevice" class="panel-actions" aria-label="Quick monitoring presets">
+            <button v-for="template in deviceTemplates.filter(t => t.id.startsWith('preset-'))" :key="template.id"
+              type="button" class="outline-button compact" @click="selectedTemplateId = template.id; applyDeviceTemplate(template.id)">{{ template.name }}</button>
+          </div>
           <details class="device-modal-options">
             <summary>Device templates</summary>
             <div class="field-grid">

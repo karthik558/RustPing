@@ -100,6 +100,19 @@ pub fn extract_snapshot(dev: &ModelDevice, ping_rtt_ms: Option<f64>) -> DeviceTe
     }
 }
 
+pub fn covered_by_device_incident(rule: &AlertRule) -> bool {
+    match rule.metric.as_str() {
+        "device_down" => compare_numeric(1.0, &rule.operator, rule.threshold_value)
+            && !compare_numeric(0.0, &rule.operator, rule.threshold_value),
+        "sensor_status" if !rule.operator.eq_ignore_ascii_case("ne") => {
+            let expected = rule.threshold_text.as_deref().unwrap_or("Down").trim();
+            ["Down", "Warning", "Warning or Down", "Blocked"]
+                .iter().any(|status| expected.eq_ignore_ascii_case(status))
+        }
+        _ => false,
+    }
+}
+
 pub fn classify_reading_status(reading: &str) -> &'static str {
     let trimmed = reading.trim();
     if trimmed.is_empty() {
@@ -374,6 +387,18 @@ pub fn evaluate_alert_rules_with_channels(
             }
 
             let outcome = match rule.metric.as_str() {
+                "device_down" => match dev.health_status.as_deref().map(classify_reading_status) {
+                    Some(status @ ("Down" | "Up" | "Warning")) => {
+                        let value = if status == "Down" { 1.0 } else { 0.0 };
+                        EvalOutcome::Evaluated {
+                            breached: compare_numeric(value, &rule.operator, rule.threshold_value),
+                            recovered_eligible: status == "Up",
+                            numeric_val: value,
+                            disp_val: status.into(),
+                        }
+                    }
+                    _ => EvalOutcome::MissingData("Device status is unavailable"),
+                },
                 "sensor_status" => {
                     let expected = rule
                         .threshold_text

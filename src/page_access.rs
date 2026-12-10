@@ -171,6 +171,10 @@ pub fn authorizes(permissions: &UserPermissions, path: &str, read: bool) -> bool
         }
         p if under("/api/email") || p == "/api/settings/integrations" => &["integrations"],
         "/api/settings" => &["settings", "integrations"],
+        "/api/operations/incidents" if read => &["assurance", "dashboard"],
+        "/api/operations/deliveries" if read => &["alerts", "ha_cluster"],
+        _ if under("/api/operations/deliveries") => &["alerts"],
+        "/api/system/monitoring-health" | "/api/system/scheduler-health" => &["ha_cluster", "enterprise_admin"],
         "/api/system/reboot" => &["settings"],
         _ if under("/api/status-pages") => &["settings"],
         p if under("/api/users") => {

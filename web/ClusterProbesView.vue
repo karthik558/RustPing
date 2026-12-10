@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
+import MonitoringHealthView from './MonitoringHealthView.vue'
 import { askConfirm } from './confirmDialog.js'
 import { Server, ShieldCheck, Activity, Radio } from 'lucide-vue-next'
 
@@ -13,7 +14,6 @@ const props = defineProps({
 const emit = defineEmits(['flash', 'probesUpdated'])
 
 const clusterStatus = ref(null)
-const schedulerHealth = ref(null)
 const probes = ref([])
 const loading = ref(false)
 const savingCluster = ref(false)
@@ -64,14 +64,10 @@ function formatShortTs(iso) {
 async function loadAll() {
   loading.value = true
   try {
-    const [cRes, pRes, sRes] = await Promise.all([
+    const [cRes, pRes] = await Promise.all([
       fetch('/api/cluster/status'),
-      fetch('/api/probes'),
-      fetch('/api/system/scheduler-health')
+      fetch('/api/probes')
     ])
-    if (sRes.ok) {
-      schedulerHealth.value = await sRes.json()
-    }
     if (cRes.ok) {
       const c = await cRes.json()
       clusterStatus.value = c
@@ -267,32 +263,7 @@ onMounted(loadAll)
       <span v-if="clusterStatus.last_replication_error" style="color:var(--danger)"> · Sync Error: {{ clusterStatus.last_replication_error }}</span>
     </div>
 
-    <section v-if="schedulerHealth" class="panel" style="margin-bottom:16px">
-      <div class="panel-title">
-        <div>
-          <small>SCHEDULER OBSERVABILITY &amp; SLOW-TARGET ISOLATION</small>
-          <h2>Polling, Report &amp; Ingest Pipeline Health</h2>
-        </div>
-      </div>
-      <div class="metric-grid" style="margin-bottom:0">
-        <article>
-          <div><small>LAST POLL DURATION</small><strong>{{ schedulerHealth.last_poll_duration_ms || 0 }} ms</strong></div>
-          <p>Due lag: <b>{{ schedulerHealth.scheduler_lag_ms || 0 }} ms</b> · Budget: {{ schedulerHealth.slow_target_budget_ms || 12000 }} ms</p>
-        </article>
-        <article>
-          <div><small>IN-FLIGHT / SLOW TARGETS</small><strong>{{ schedulerHealth.in_flight_polls || 0 }} / {{ schedulerHealth.slow_targets_isolated || 0 }}</strong></div>
-          <p>Queue depth: <b>{{ schedulerHealth.queued_ingest_items || 0 }}</b></p>
-        </article>
-        <article>
-          <div><small>WRITER FAILURES</small><strong :style="{ color: schedulerHealth.writer_failures ? 'var(--danger)' : 'var(--lime)' }">{{ schedulerHealth.writer_failures || 0 }}</strong></div>
-          <p>Last ok: {{ formatShortTs(schedulerHealth.last_success_utc) }}</p>
-        </article>
-        <article>
-          <div><small>REPORT SCHEDULER LAG</small><strong>{{ schedulerHealth.report_scheduler_lag_ms || 0 }} ms</strong></div>
-          <p>Last tick: {{ formatShortTs(schedulerHealth.last_report_tick_utc) }}</p>
-        </article>
-      </div>
-    </section>
+    <MonitoringHealthView />
 
     <section v-if="(clusterStatus?.per_table_contract || []).length" class="panel" style="margin-bottom:16px">
       <div class="panel-title">

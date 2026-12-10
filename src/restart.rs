@@ -16,6 +16,7 @@ const CLEAN_RESTART: u8 = 76;
 pub struct RestartState {
     managed: bool,
     instance: String,
+    started_at_utc: String,
     requested: AtomicU8,
     rollback: bool,
 }
@@ -25,6 +26,7 @@ impl Default for RestartState {
         Self {
             managed: false,
             instance: uuid::Uuid::new_v4().to_string(),
+            started_at_utc: chrono::Utc::now().to_rfc3339(),
             requested: AtomicU8::new(0),
             rollback: false,
         }
@@ -38,6 +40,20 @@ impl RestartState {
             rollback: std::env::var("RUSTPING_RESTART_RESULT").as_deref() == Ok("rollback"),
             ..Self::default()
         }
+    }
+
+    pub fn monitoring_summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "started_at_utc": self.started_at_utc,
+            "managed": self.managed,
+            "status": if self.requested.load(Ordering::Acquire) != 0 {
+                "restarting"
+            } else if self.rollback {
+                "previous build restored"
+            } else {
+                "online"
+            }
+        })
     }
 
     pub fn exit_code(&self) -> ExitCode {
@@ -138,18 +154,32 @@ pub fn request_restart(
 }
 
 pub fn log_ready() -> rocket::fairing::AdHoc {
-    rocket::fairing::AdHoc::on_liftoff("Log launcher readiness", |rocket| {
+    rocket::fairing::AdHoc::on_liftoff("Report server readiness", |rocket| {
         Box::pin(async move {
-            if let Some(state) = rocket.state::<RestartState>().filter(|state| state.managed) {
-                let port = rocket.config().port;
-                let build = if state.rollback {
-                    "Previous build"
+            if let Some(state) = rocket.state::<RestartState>() {
+                let outcome = if state.rollback {
+                    "Previous build restored"
                 } else {
-                    "Server"
+                    "Online"
                 };
-                eprintln!(
-                    "[RustPing] {build} online on port {port}. Startup alert hold is active."
-                );
+                if let Some(db) = rocket.state::<Database>() {
+                    if let Err(error) =
+                        db.record_monitor_start(&state.instance, &state.started_at_utc, outcome)
+                    {
+                        log::warn!("Could not record server start: {error}");
+                    }
+                }
+                if state.managed {
+                    let port = rocket.config().port;
+                    let build = if state.rollback {
+                        "Previous build"
+                    } else {
+                        "Server"
+                    };
+                    eprintln!(
+                        "[RustPing] {build} online on port {port}. Startup alert hold is active."
+                    );
+                }
             }
         })
     })

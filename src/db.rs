@@ -48,7 +48,11 @@ pub const TEST_LOGIN: &str = "test-only-login";
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
     pub startup_alerts: Arc<crate::alerts::StartupAlerts>,
+    pub outbox_dispatch: Arc<tokio::sync::Mutex<()>>,
 }
+
+#[path = "operations_db.rs"]
+mod operations_db;
 
 impl Database {
     pub fn new(db_path: &str) -> Result<Self> {
@@ -57,6 +61,7 @@ impl Database {
         let db = Database {
             conn: Arc::new(Mutex::new(conn)),
             startup_alerts: Arc::default(),
+            outbox_dispatch: Arc::default(),
         };
         db.init_schema()?;
         db.seed_defaults()?;
@@ -433,6 +438,7 @@ impl Database {
             "
         )?;
 
+        operations_db::init_schema(&conn)?;
         let _ = conn.execute("ALTER TABLE users ADD COLUMN username TEXT", []);
         let _ = conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT", []);
         let _ = conn.execute("ALTER TABLE users ADD COLUMN permissions TEXT", []);
@@ -2396,6 +2402,28 @@ impl Database {
                     params![id, name, cat, s, p, port, mp, now],
                 );
             }
+        }
+        let install_presets = conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM site_settings WHERE key='monitoring_presets_v1')",
+            [], |row| row.get::<_, bool>(0),
+        )?;
+        if install_presets {
+            let tx = conn.unchecked_transaction()?;
+            let now = Utc::now().to_rfc3339();
+            let presets = [
+                ("preset-ip-camera", "IP Camera · RTSP Port", "Cameras", r#"["Ping","Port"]"#, "[]", 554, "[554]"),
+                ("preset-video-recorder", "NVR · RTSP Port", "Cameras", r#"["Ping","Port"]"#, "[]", 554, "[554]"),
+                ("preset-managed-switch", "Managed Switch · SNMP", "Network", r#"["Ping","Snmp","Bandwidth"]"#, r#"["snmp_system_uptime"]"#, 161, "[]"),
+                ("preset-access-point", "Wireless Access Point · SNMP", "Wireless", r#"["Ping","Snmp"]"#, r#"["snmp_system_uptime"]"#, 161, "[]"),
+            ];
+            for (id, name, category, sensors, catalog, port, matches) in presets {
+                tx.execute(
+                    "INSERT OR IGNORE INTO device_templates (id,name,category,sensors,prtg_sensors,port,match_ports,created_at)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8)", params![id, name, category, sensors, catalog, port, matches, now],
+                )?;
+            }
+            tx.execute("INSERT OR IGNORE INTO site_settings VALUES ('monitoring_presets_v1','1')", [])?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -5218,35 +5246,36 @@ impl Database {
         };
 
         let health = res.health_status.as_str();
+        let incident = operations_db::observe_incident(&tx, res, obs_utc_iso)?;
         let prev_alerted = prev_state.as_ref().is_some_and(|s| s.alerted_down);
         let mut new_alerted = prev_alerted;
         let mut alert_transition: Option<bool> = None;
 
         use crate::alerts::StartupDisposition;
         let startup_key = format!("device:{}", res.device_id);
-        let startup = self.startup_alerts.observe(&startup_key, health == "Down", health == "Up");
+        let startup = self.startup_alerts.observe(
+            &startup_key, matches!(health, "Down" | "Warning") || incident.active,
+            !incident.active && incident.healthy_confirmed,
+        );
         if startup != StartupDisposition::Normal && self.startup_alerts.is_held(&startup_key) {
-            // Old, unsent failures for this outage must not be delivered after the grace period.
             tx.execute(
                 "UPDATE notification_outbox SET status='superseded'
-                 WHERE device_id=?1 AND status IN ('pending', 'failed') AND id LIKE 'obs:%:down'",
+                 WHERE device_id=?1 AND status IN ('pending', 'failed')
+                   AND (id LIKE 'obs:%:down' OR id LIKE 'incident:%:opened')",
                 params![res.device_id],
             )?;
         }
-        match health {
-            "Down" if startup == StartupDisposition::Normal && !alerts_suppressed && !prev_alerted => {
+        let confirmed_resolution = !incident.active && (incident.closed_id.is_some() || incident.healthy_confirmed);
+        if !alerts_suppressed && startup != StartupDisposition::Hold {
+            if incident.active && !prev_alerted {
                 alert_transition = Some(true);
                 new_alerted = true;
+            } else if confirmed_resolution && (prev_alerted || startup == StartupDisposition::Recovered) {
+                alert_transition = Some(false);
+                new_alerted = false;
             }
-            "Up" if startup != StartupDisposition::Hold => {
-                if !alerts_suppressed && (prev_alerted || startup == StartupDisposition::Recovered) {
-                    alert_transition = Some(false);
-                }
-                if !alerts_suppressed || startup == StartupDisposition::Normal {
-                    new_alerted = false;
-                }
-            }
-            _ => {}
+        } else if alerts_suppressed && confirmed_resolution && startup == StartupDisposition::Normal {
+            new_alerted = false;
         }
 
         tx.execute(
@@ -5302,17 +5331,21 @@ impl Database {
         let mut outbox_ids = Vec::new();
         if let Some(is_down) = alert_transition {
             let nid = Uuid::new_v4().to_string();
-            let oid = format!("obs:{res_key}:{}", if is_down { "down" } else { "up" });
+            let incident_id = if is_down { incident.id.as_deref() } else { incident.closed_id.as_deref() };
+            let oid = incident_id.map_or_else(
+                || format!("obs:{res_key}:{}", if is_down { "down" } else { "up" }),
+                |id| format!("incident:{id}:{}", if is_down { "opened" } else { "recovered" }),
+            );
             let (title, msg, sev) = if is_down {
                 (
-                    format!("Offline Alert · {device_name}"),
-                    format!("Device {} ({}) transitioned to DOWN (source: {source_probe_id}).", device_name, res.device_ip),
-                    "critical",
+                    format!("Monitoring incident · {device_name}"),
+                    format!("{} ({}) has a confirmed monitoring failure. Open Live incidents for affected checks.", device_name, res.device_ip),
+                    incident.severity.as_str(),
                 )
             } else {
                 (
                     format!("Recovered · {device_name}"),
-                    format!("Device {} ({}) recovered to UP (source: {source_probe_id}).", device_name, res.device_ip),
+                    format!("The monitoring failures on {} ({}) have cleared.", device_name, res.device_ip),
                     "info",
                 )
             };
@@ -5331,6 +5364,7 @@ impl Database {
                 .map_or_else(|| "—".to_string(), |b| format!("{b:.2} Mbps"));
             let payload = serde_json::json!({
                 "kind": "device_state",
+                "incident_id": incident_id,
                 "device_id": res.device_id,
                 "device_name": device_name,
                 "device_ip": res.device_ip,
@@ -5429,6 +5463,12 @@ impl Database {
             "UPDATE notification_outbox SET status='superseded' WHERE id=?1 AND status IN ('pending', 'failed')",
             params![id],
         )?;
+        Ok(())
+    }
+
+    pub fn mark_outbox_skipped(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE notification_outbox SET status='skipped', attempts=attempts+1 WHERE id=?1", [id])?;
         Ok(())
     }
 

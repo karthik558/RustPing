@@ -16,6 +16,7 @@ mod host_probe;
 mod infra_extensions;
 mod interfaces;
 mod models;
+mod operations;
 mod page_access;
 mod restart;
 mod netflow;
@@ -4342,6 +4343,7 @@ async fn run_benchmark_api(
 /// Dispatches durable post-commit alert notifications from `notification_outbox`
 /// without holding the `devices` mutex or SQLite transaction lock during network I/O.
 async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
+    let Ok(_dispatch) = db.outbox_dispatch.try_lock() else { return; };
     if db.startup_alerts.remaining_seconds() > 0 {
         return;
     }
@@ -4364,10 +4366,13 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
         }
         let notify_wh = parsed["notify_webhook"].as_bool().unwrap_or(true);
         let notify_em = parsed["notify_email"].as_bool().unwrap_or(true);
+        let Ok(delivered) = db.sent_delivery_channels(&item.id) else { continue; };
         let mut all_ok = true;
+        let mut recorded = true;
+        let mut sent_any = !delivered.is_empty();
 
-        if notify_wh {
-            if let Some(ref wh_url) = webhook_target {
+        if notify_wh && !delivered.contains("webhook") {
+            let (status, detail) = if let Some(ref wh_url) = webhook_target {
                 let wh_payload = json!({
                     "text": format!("[RustPing] {} · {}", item.title, item.message),
                     "device": parsed["device_name"].as_str().unwrap_or(""),
@@ -4377,80 +4382,103 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
                     "message": item.message,
                     "timestamp": item.created_at_utc,
                 });
-                let sent = match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
-                    Ok(client) => client
-                        .post(wh_url)
-                        .json(&wh_payload)
-                        .send()
-                        .await
-                        .is_ok_and(|r| r.status().is_success()),
-                    Err(_) => false,
+                match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                    Ok(client) => match client.post(wh_url).json(&wh_payload).send().await {
+                        Ok(response) if response.status().is_success() => ("sent", format!("HTTP {}", response.status().as_u16())),
+                        Ok(response) => ("failed", format!("HTTP {}", response.status().as_u16())),
+                        Err(error) if error.is_timeout() => ("failed", "Webhook timed out".into()),
+                        Err(_) => ("failed", "Webhook connection failed".into()),
+                    },
+                    Err(_) => ("failed", "Could not initialize webhook client".into()),
+                }
+            } else {
+                ("skipped", "Webhook destination is unconfigured".into())
+            };
+            all_ok &= status != "failed";
+            sent_any |= status == "sent";
+            recorded &= db.record_delivery_attempt(&item.id, "webhook", status, &detail).is_ok();
+        }
+
+        if notify_em && !delivered.contains("email") {
+            if !email_enabled {
+                recorded &= db.record_delivery_attempt(&item.id, "email", "skipped", "Email delivery is disabled or unconfigured").is_ok();
+            } else {
+                let sev_upper = item.severity.to_ascii_uppercase();
+                let is_recovery = item.title.to_ascii_lowercase().contains("recover")
+                    || item.title.to_ascii_lowercase().contains("resolved")
+                    || item.message.to_ascii_lowercase().contains("recovered");
+                let is_warn = item.severity.eq_ignore_ascii_case("warning")
+                    || item.severity.eq_ignore_ascii_case("warn");
+                let (badge_text, badge_bg, badge_fg) = if is_recovery {
+                    ("HOST RECOVERED", "#ecfdf5", "#15803d")
+                } else if is_warn {
+                    ("WARNING ALERT", "#fffbeb", "#b45309")
+                } else {
+                    ("HOST DOWN", "#fef2f2", "#dc2626")
                 };
-                if !sent {
-                    all_ok = false;
-                }
+                let ping_txt = parsed["ping_status"].as_str().unwrap_or(if is_recovery {
+                    "Up"
+                } else {
+                    sev_upper.as_str()
+                });
+                let http_txt = parsed["http_status"].as_str().unwrap_or("N/A");
+                let bw_txt = parsed["bandwidth"].as_str().unwrap_or("—");
+                let dev_cat = parsed["category"].as_str().unwrap_or("Infrastructure");
+                let (date_part, time_part) = item
+                    .created_at_utc
+                    .split_once('T')
+                    .map(|(d, t)| (d, t.trim_end_matches('Z')))
+                    .unwrap_or((item.created_at_utc.as_str(), ""));
+                let html_body = email::build_rustping_alert_html(
+                    badge_text,
+                    badge_bg,
+                    badge_fg,
+                    &item.title,
+                    &item.message,
+                    parsed["device_name"].as_str().unwrap_or("Monitored Host"),
+                    parsed["device_ip"].as_str().unwrap_or("—"),
+                    dev_cat,
+                    date_part,
+                    time_part,
+                    ping_txt,
+                    http_txt,
+                    bw_txt,
+                );
+                let subject = if item.title.starts_with("RustPing") {
+                    item.title.clone()
+                } else {
+                    format!("RustPing Alert | {}", item.title)
+                };
+                let (status, detail) = match email_service.send_custom_html(&[], &subject, &html_body).await {
+                    Ok(_) => ("sent", "SMTP accepted the message"),
+                    Err(error) => {
+                        let message = error.to_string().to_ascii_lowercase();
+                        if message.contains("not configured") || message.contains("disabled") {
+                            ("skipped", "Email delivery is disabled or unconfigured")
+                        } else if message.contains("auth") || message.contains("credential") {
+                            ("failed", "SMTP authentication failed")
+                        } else if message.contains("timeout") || message.contains("timed out") {
+                            ("failed", "SMTP delivery timed out")
+                        } else {
+                            ("failed", "SMTP delivery failed. Check server configuration and logs.")
+                        }
+                    }
+                };
+                all_ok &= status != "failed";
+                sent_any |= status == "sent";
+                recorded &= db.record_delivery_attempt(&item.id, "email", status, detail).is_ok();
             }
         }
 
-        if notify_em && email_enabled {
-            let sev_upper = item.severity.to_ascii_uppercase();
-            let is_recovery = item.title.to_ascii_lowercase().contains("recover")
-                || item.title.to_ascii_lowercase().contains("resolved")
-                || item.message.to_ascii_lowercase().contains("recovered");
-            let is_warn = item.severity.eq_ignore_ascii_case("warning")
-                || item.severity.eq_ignore_ascii_case("warn");
-            let (badge_text, badge_bg, badge_fg) = if is_recovery {
-                ("HOST RECOVERED", "#ecfdf5", "#15803d")
-            } else if is_warn {
-                ("WARNING ALERT", "#fffbeb", "#b45309")
+        if recorded {
+            if all_ok && !sent_any {
+                let _ = db.mark_outbox_skipped(&item.id);
             } else {
-                ("HOST DOWN", "#fef2f2", "#dc2626")
-            };
-            let ping_txt = parsed["ping_status"].as_str().unwrap_or(if is_recovery {
-                "Up"
-            } else {
-                sev_upper.as_str()
-            });
-            let http_txt = parsed["http_status"].as_str().unwrap_or("N/A");
-            let bw_txt = parsed["bandwidth"].as_str().unwrap_or("—");
-            let dev_cat = parsed["category"].as_str().unwrap_or("Infrastructure");
-            let (date_part, time_part) = item
-                .created_at_utc
-                .split_once('T')
-                .map(|(d, t)| (d, t.trim_end_matches('Z')))
-                .unwrap_or((item.created_at_utc.as_str(), ""));
-            let html_body = email::build_rustping_alert_html(
-                badge_text,
-                badge_bg,
-                badge_fg,
-                &item.title,
-                &item.message,
-                parsed["device_name"].as_str().unwrap_or("Monitored Host"),
-                parsed["device_ip"].as_str().unwrap_or("—"),
-                dev_cat,
-                date_part,
-                time_part,
-                ping_txt,
-                http_txt,
-                bw_txt,
-            );
-            let subject = if item.title.starts_with("RustPing") {
-                item.title.clone()
-            } else {
-                format!("RustPing Alert | {}", item.title)
-            };
-            // When email service isn't configured, don't treat skipped email as failure unless SMTP is configured
-            let email_res = email_service.send_custom_html(&[], &subject, &html_body).await;
-            if let Err(ref e) = email_res {
-                let lower = e.to_string().to_ascii_lowercase();
-                if !lower.contains("not configured") && !lower.contains("disabled") {
-                    warn!("Outbox alert email failed for {}: {}", item.id, e);
-                    all_ok = false;
-                }
+                let _ = db.mark_outbox_result(&item.id, all_ok);
             }
+        } else {
+            warn!("Could not record notification delivery for {}", item.id);
         }
-
-        let _ = db.mark_outbox_result(&item.id, all_ok);
     }
 }
 
@@ -4700,7 +4728,7 @@ async fn apply_probe_results_pipeline_detailed(
                                     "Automated incident: health={}, ping={}, HTTP={}",
                                     res.health_status, ping_status_str, http_status
                                 ),
-                                "critical",
+                                if res.health_status == "Down" { "critical" } else { "warning" },
                             );
                         }
                     }
@@ -4727,6 +4755,10 @@ async fn apply_probe_results_pipeline_detailed(
             eval_utc,
         );
         for tr in rule_transitions {
+            // Reachability and check-state events share the incident's confirmation and delivery.
+            if alerts::covered_by_device_incident(&tr.rule) {
+                continue;
+            }
             let verb = if tr.recovered { "RECOVERED" } else { "TRIGGERED" };
             let sev = if tr.recovered { "info" } else { &tr.rule.severity };
             let title = format!("[Rule: {}] {} — {}", tr.rule.name, tr.device_name, verb);
@@ -6077,6 +6109,80 @@ async fn get_device_channel_coverage_api(
     ))
 }
 
+async fn operational_device_ids(auth: &User, devices: &State<SharedDevices>) -> HashSet<String> {
+    devices.lock().await.iter()
+        .filter(|dev| enterprise_auth::user_can_access_device(auth, dev))
+        .filter_map(|dev| dev.id.clone()).collect()
+}
+
+fn unrestricted_site_access(user: &User) -> bool {
+    enterprise_auth::user_can_access_site(user, None, None)
+}
+
+#[get("/api/operations/incidents")]
+async fn monitoring_incidents_api(auth: Auth, db: &State<Database>, devices: &State<SharedDevices>)
+    -> Result<Json<Vec<operations::MonitoringIncident>>, Status> {
+    let allowed = operational_device_ids(&auth.0, devices).await;
+    db.monitoring_incidents(&allowed).map(Json).map_err(|_| Status::InternalServerError)
+}
+
+#[get("/api/operations/deliveries")]
+async fn delivery_history_api(auth: Auth, db: &State<Database>, devices: &State<SharedDevices>)
+    -> Result<Json<Vec<operations::DeliveryHistory>>, Status> {
+    let allowed = operational_device_ids(&auth.0, devices).await;
+    db.delivery_history((!unrestricted_site_access(&auth.0)).then_some(&allowed), 100)
+        .map(Json).map_err(|_| Status::InternalServerError)
+}
+
+#[post("/api/operations/deliveries/<id>/retry", format = "json")]
+async fn retry_delivery_api(auth: ManageAlerts, id: &str, db: &State<Database>, devices: &State<SharedDevices>) -> Status {
+    if !auth.0.role.is_admin() { return Status::Forbidden; }
+    let allowed = operational_device_ids(&auth.0, devices).await;
+    let _dispatch = db.outbox_dispatch.lock().await;
+    match db.retry_delivery(id, (!unrestricted_site_access(&auth.0)).then_some(&allowed)) {
+        Ok(true) => {
+            let _ = db.log_audit(&auth.0.email, "RETRY_NOTIFICATION", id);
+            Status::Accepted
+        }
+        Ok(false) => Status::Conflict,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/system/monitoring-health")]
+async fn monitoring_health_api(
+    auth: Auth, db: &State<Database>, sched: &State<SharedSchedulerHealth>, restart: &State<restart::RestartState>,
+) -> Result<Json<serde_json::Value>, Status> {
+    let now = chrono::Utc::now();
+    let probes = db.get_remote_probes().map_err(|_| Status::InternalServerError)?;
+    let probes: Vec<_> = probes.into_iter().filter(|probe| {
+        enterprise_auth::user_can_access_site(&auth.0, Some(&probe.location), None)
+            || probe.assigned_groups.iter().any(|group| enterprise_auth::user_can_access_site(&auth.0, None, Some(group)))
+    }).map(|probe| {
+        let age = crate::tz::parse_observation_utc(&probe.last_seen_utc)
+            .map(|seen| (now - seen).num_seconds().max(0));
+        json!({
+            "id":probe.id, "name":probe.name, "location":probe.location,
+            "status":probe.status, "last_seen_utc":probe.last_seen_utc,
+            "stale":probe.status != "online" || age.is_none_or(|age| age >= 90),
+            "age_seconds":age, "queued_results":probe.queue_depth
+        })
+    }).collect();
+    let scheduler = sched.read().await.clone();
+    let delayed_by_seconds = crate::tz::parse_observation_utc(&scheduler.poll_due_utc)
+        .map(|due| (now - due).num_seconds().max(0));
+    let deliveries = if unrestricted_site_access(&auth.0) {
+        let (pending, exhausted) = db.delivery_backlog().map_err(|_| Status::InternalServerError)?;
+        Some(json!({"pending":pending,"exhausted":exhausted}))
+    } else { None };
+    Ok(Json(json!({
+        "probes": probes, "scheduler":scheduler, "poll_overdue_seconds":delayed_by_seconds,
+        "delivery": deliveries, "restart": restart.monitoring_summary(),
+        "startup_alert_hold_seconds":db.startup_alerts.remaining_seconds(),
+        "recent_starts": db.recent_monitor_starts().map_err(|_| Status::InternalServerError)?
+    })))
+}
+
 #[get("/api/system/scheduler-health")]
 async fn get_scheduler_health_api(
     _auth: Auth,
@@ -7342,6 +7448,10 @@ fn build_rocket_with_scheduler(
                 probe_single_device_api,
                 get_device_channel_coverage_api,
                 get_scheduler_health_api,
+                monitoring_incidents_api,
+                delivery_history_api,
+                retry_delivery_api,
+                monitoring_health_api,
                 get_retention_policy_api,
                 save_retention_policy_api,
                 compact_retention_api,
@@ -7858,8 +7968,8 @@ mod e2e_tests {
         db.startup_alerts.begin(Duration::from_secs(60));
         let now = chrono::Utc::now();
         for (i, health, expected) in [
-            (0, "Down", None), (1, "Up", None), (2, "Down", None),
-            (3, "Up", Some(false)), (4, "Down", Some(true)),
+            (0, "Down", None), (1, "Down", None), (2, "Down", None),
+            (3, "Up", None), (4, "Up", Some(false)), (5, "Down", None), (6, "Down", Some(true)),
         ] {
             if i == 2 { db.startup_alerts.end_grace(); }
             let observed = now + chrono::Duration::seconds(i);
@@ -7875,8 +7985,102 @@ mod e2e_tests {
                 applied: true, alert_transition, .. } if alert_transition == expected), "{outcome:?}");
             let pending = db.get_pending_outbox_items(10).unwrap();
             assert!(!pending.iter().any(|item| item.id == "obs:old:down"));
-            if i < 3 { assert!(pending.is_empty()); }
+            if i < 4 { assert!(pending.is_empty()); }
         }
+    }
+
+    #[rocket::async_test]
+    async fn operations_groups_flapping_checks_and_respects_retry_scope() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        for (name, ip, category) in [
+            ("Edge camera", "192.0.2.10", "Branch A"), ("Private switch", "192.0.2.11", "Branch B")
+        ] {
+            let result = client.post("/devices").json(&json!({
+                "name": name, "ip": ip, "category": category, "sensors": ["Ping", "Port"], "port": 554
+            })).dispatch().await;
+            assert_eq!(result.status(), Status::Ok);
+        }
+        let db = client.rocket().state::<Database>().unwrap();
+        let devices = db.get_devices().unwrap();
+        let camera = devices.iter().find(|d| d.name == "Edge camera").unwrap();
+        let private = devices.iter().find(|d| d.name == "Private switch").unwrap();
+        let id = camera.id.as_ref().unwrap();
+        let private_id = private.id.as_ref().unwrap();
+        let now = chrono::Utc::now();
+        for (tick, ping, port, transition) in [
+            (0, "Up", "Up", None),
+            (1, "Down", "Down", None),
+            (2, "Up", "Up", None),
+            (3, "Down", "Down", None),
+            (4, "Down", "Down", Some(true)),
+            (5, "Up", "Down", None),
+            (6, "Up", "Up", None),
+            (7, "Up", "Down", None),
+            (8, "Up", "Up", None),
+            (9, "Up", "Up", Some(false)),
+        ] {
+            let at = now + chrono::Duration::seconds(tick);
+            let res = ProbeDeviceResult {
+                device_id: id.clone(), device_ip: camera.ip.clone(),
+                health_status: if ping == "Up" && port == "Up" { "Up".into() } else { "Down".into() },
+                sensor_readings: HashMap::from([("core:Ping".into(), ping.into()), ("core:Port".into(), port.into())]),
+                ..Default::default()
+            };
+            let outcome = db.commit_probe_observation_tx(
+                &res, &camera.name, &format!("ops-{tick}"), "local", at, &at.to_rfc3339(), &at.to_rfc3339(), None, false
+            ).unwrap();
+            assert!(matches!(outcome, db::ObsCommitOutcome::Committed { alert_transition, .. } if alert_transition == transition), "{tick}: {outcome:?}");
+            if tick == 4 {
+                let incidents = db.monitoring_incidents(&HashSet::from([id.clone()])).unwrap();
+                assert_eq!(incidents[0].affected_checks.len(), 2);
+                assert!(incidents[0].last_success_utc.is_some());
+            }
+        }
+        let incidents = db.monitoring_incidents(&HashSet::from([id.clone()])).unwrap();
+        assert_eq!(incidents.len(), 1);
+        assert!(incidents[0].resolved_at_utc.is_some());
+        assert_eq!(db.get_pending_outbox_items(10).unwrap().len(), 2);
+
+        for (delivery, device_id) in [("retry-allowed", id), ("retry-private", private_id)] {
+            db.enqueue_notification_outbox(delivery, device_id, "Notification fixture", "", "warning", "{}").unwrap();
+            db.record_delivery_attempt(delivery, "email", "sent", "SMTP accepted the message").unwrap();
+            db.record_delivery_attempt(delivery, "webhook", "failed", "HTTP 503").unwrap();
+            db.mark_outbox_result(delivery, false).unwrap();
+        }
+        assert_eq!(client.post("/api/users").json(&json!({
+            "username":"ops-site-admin", "email":"ops@rustping.local", "password":"test-site-ops-password",
+            "role":"Admin", "allowed_sites":["Branch A"],
+            "permissions":{"manage_devices":false,"view_logs":true,"manage_settings":false,
+                "manage_users":false,"manage_alerts":true,"pages":["assurance","alerts"]}
+        })).dispatch().await.status(), Status::Ok);
+        assert_eq!(client.post("/api/login").json(&json!({
+            "username":"ops-site-admin","password":"test-site-ops-password"
+        })).dispatch().await.status(), Status::Ok);
+        let deliveries: serde_json::Value = client.get("/api/operations/deliveries").dispatch().await.into_json().await.unwrap();
+        assert!(deliveries.as_array().unwrap().iter().any(|row| row["id"] == "retry-allowed"));
+        assert!(!deliveries.as_array().unwrap().iter().any(|row| row["id"] == "retry-private"));
+        assert_eq!(client.post("/api/operations/deliveries/retry-private/retry").json(&json!({})).dispatch().await.status(), Status::Conflict);
+        assert_eq!(client.post("/api/operations/deliveries/retry-allowed/retry").json(&json!({})).dispatch().await.status(), Status::Accepted);
+        assert!(db.sent_delivery_channels("retry-allowed").unwrap().contains("email"));
+        dispatch_pending_outbox(db, client.rocket().state::<EmailService>().unwrap()).await;
+        let attempts = db.delivery_history(None, 20).unwrap().into_iter()
+            .find(|row| row.id == "retry-allowed").unwrap();
+        assert_eq!(attempts.channels.iter().filter(|event| event.channel == "email").count(), 1);
+        assert_eq!(attempts.status, "sent");
+    }
+
+    #[rocket::async_test]
+    async fn operations_presets_and_health_are_available_to_an_admin() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        let presets: Vec<DeviceTemplate> = client.get("/api/templates").dispatch().await.into_json().await.unwrap();
+        for id in ["preset-ip-camera", "preset-video-recorder", "preset-managed-switch", "preset-access-point"] {
+            assert!(presets.iter().any(|entry| entry.id == id));
+        }
+        let health: serde_json::Value = client.get("/api/system/monitoring-health").dispatch().await.into_json().await.unwrap();
+        assert_eq!(health["delivery"]["pending"], 0);
+        assert_eq!(health["restart"]["status"], "online");
     }
 
     #[rocket::async_test]
@@ -9233,8 +9437,8 @@ mod audit_tests {
         let did = dev.id.clone().unwrap();
         let devices_arc = client.rocket().state::<SharedDevices>().unwrap();
         let ack = apply_probe_results_pipeline_detailed(
-            vec![ProbeDeviceResult {
-                result_id: Some("res-alert-telemetry-1".into()),
+            (0..2).map(|check| ProbeDeviceResult {
+                result_id: Some(format!("res-alert-telemetry-{check}")),
                 device_id: did.clone(),
                 device_name: "Edge-Core".into(),
                 device_ip: "10.10.1.5".into(),
@@ -9244,7 +9448,7 @@ mod audit_tests {
                 health_status: "Down".into(),
                 checked_at_utc: chrono::Utc::now().to_rfc3339(),
                 ..Default::default()
-            }],
+            }).collect(),
             "local",
             db,
             devices_arc,
@@ -9254,10 +9458,10 @@ mod audit_tests {
             None,
         )
         .await;
-        assert_eq!(ack.applied, 1);
+        assert_eq!(ack.applied, 2);
         let (outbox_payload_str, outbox_status) = db.latest_outbox_for_device(&did).unwrap();
         let ob_json: serde_json::Value = serde_json::from_str(&outbox_payload_str).unwrap();
-        assert_eq!(outbox_status, "sent");
+        assert_eq!(outbox_status, "skipped");
         assert_eq!(ob_json["category"], "Network");
         assert_eq!(ob_json["ping_status"], "Down (Timeout)");
         assert_eq!(ob_json["http_status"], "503 Service Unavailable");
@@ -10289,6 +10493,7 @@ mod remediation_tests {
 
         // Up recovery -> 1 recovery notification
         assert_eq!(post_probe_res(&client, &p1_id, &p1_tok, "r3", &net_auto_id, "Net-Auto", "10.0.1.1", "Up", "2026-12-09T10:02:00Z").await["ingested"], 1);
+        assert_eq!(post_probe_res(&client, &p1_id, &p1_tok, "r3-confirm", &net_auto_id, "Net-Auto", "10.0.1.1", "Up", "2026-12-09T10:02:10Z").await["ingested"], 1);
         // Delayed out-of-order Down at 10:01:30 arriving after 10:02:00 Up -> ignored!
         assert_eq!(post_probe_res(&client, &p1_id, &p1_tok, "r-ooo", &net_auto_id, "Net-Auto", "10.0.1.1", "Down", "2026-12-09T10:01:30Z").await["ingested"], 0);
 
@@ -10305,15 +10510,15 @@ mod remediation_tests {
             let devs_arc = client.rocket().state::<SharedDevices>().unwrap();
             let email = client.rocket().state::<EmailService>().unwrap();
             apply_probe_results_pipeline(
-                vec![ProbeDeviceResult {
-                    result_id: Some("gw-down".into()),
+                (0..2).map(|check| ProbeDeviceResult {
+                    result_id: Some(format!("gw-down-{check}")),
                     device_id: gw_id.clone(),
                     device_name: "Core-GW".into(),
                     device_ip: "10.0.0.1".into(),
                     health_status: "Down".into(),
-                    checked_at_utc: "2026-12-09T10:05:00Z".into(),
+                    checked_at_utc: format!("2026-12-09T10:05:0{check}Z"),
                     ..Default::default()
-                }],
+                }).collect(),
                 "local",
                 db,
                 devs_arc,

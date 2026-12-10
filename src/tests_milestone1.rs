@@ -286,6 +286,18 @@ mod tests {
             ..Default::default()
         };
 
+        // Give the device a first failure so the transaction under test confirms the incident.
+        let earlier = t0 - chrono::Duration::seconds(10);
+        let mut first = res.clone();
+        first.channel_readings.clear();
+        first.sensor_readings.insert("core:Ping".into(), "Down".into());
+        first.bandwidth_usage = None;
+        first.sample_interval_secs = None;
+        assert!(matches!(db.commit_probe_observation_tx(
+            &first, "CoreFW", "obs-p04-first", "probe-branch",
+            earlier, &earlier.to_rfc3339(), "2026-12-09 09:59:50", None, false,
+        ).unwrap(), db::ObsCommitOutcome::Committed { alert_transition: None, .. }));
+
         // Inject DB failure right before commit -> claim, logs, channels, traffic, alert state, outbox MUST ALL roll back!
         let err_res = db.commit_probe_observation_tx(
             &res,
@@ -299,7 +311,7 @@ mod tests {
             true,
         );
         assert!(err_res.is_err());
-        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 0);
+        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 1);
         assert_eq!(db.get_pending_outbox_items(10).unwrap().len(), 0);
         assert_eq!(db.sum_traffic_volume_mb(&did, "2020-01-01T00:00:00Z").unwrap().2, 0);
 
@@ -318,7 +330,7 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(ok1, db::ObsCommitOutcome::Committed { applied: true, alert_transition: Some(true), .. }));
-        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 1);
+        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 2);
         assert_eq!(db.get_pending_outbox_items(10).unwrap().len(), 1);
         assert_eq!(db.sum_traffic_volume_mb(&did, "2020-01-01T00:00:00Z").unwrap().2, 1);
 
@@ -337,7 +349,7 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(dup, db::ObsCommitOutcome::Duplicate));
-        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 1);
+        assert_eq!(db.get_sensor_logs(10).unwrap().len(), 2);
         assert_eq!(db.get_pending_outbox_items(10).unwrap().len(), 1);
     }
 

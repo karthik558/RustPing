@@ -1,16 +1,18 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
+import LiveIncidentsView from './LiveIncidentsView.vue'
 
 const props = defineProps({
   devices: { type: Array, default: () => [] },
   canManageDevices: { type: Boolean, default: false },
   canManageSettings: { type: Boolean, default: false },
-  canViewLogs: { type: Boolean, default: false }
+  canViewLogs: { type: Boolean, default: false },
+  canOpenDevice: Boolean
 })
-const emit = defineEmits(['flash'])
+const emit = defineEmits(['flash', 'openDevice'])
 
-const activeTab = ref('sla')
+const activeTab = ref('live')
 const loading = ref(false)
 
 const slaCategory = ref('All')
@@ -312,6 +314,7 @@ onMounted(() => {
     </div>
 
     <div class="view-switch-bar" style="margin-bottom:16px">
+      <button :class="{ active: activeTab === 'live' }" @click="activeTab = 'live'">Live incidents</button>
       <button :class="{ active: activeTab === 'sla' }" @click="activeTab = 'sla'">
         Time-Weighted SLA
       </button>
@@ -319,14 +322,17 @@ onMounted(() => {
         Maintenance ({{ windows.length }})
       </button>
       <button :class="{ active: activeTab === 'incidents' }" @click="activeTab = 'incidents'">
-        Incidents &amp; Timeline ({{ tickets.length }})
+        Tickets &amp; Timeline ({{ tickets.length }})
       </button>
       <button :class="{ active: activeTab === 'paths' }" @click="activeTab = 'paths'">
         Service Paths / NetPath ({{ paths.length }})
       </button>
     </div>
 
-    <template v-if="activeTab === 'sla'">
+    <LiveIncidentsView v-if="activeTab === 'live'" :devices="devices" :can-open-device="canOpenDevice"
+      @open-device="(id, key) => emit('openDevice', id, key)" />
+
+    <template v-else-if="activeTab === 'sla'">
       <section class="panel" style="margin-bottom:16px">
         <div class="panel-title">
           <div>

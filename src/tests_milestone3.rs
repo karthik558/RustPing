@@ -428,6 +428,12 @@ mod tests {
             None,
         )
         .await;
+        apply_probe_results_pipeline_detailed(vec![ProbeDeviceResult {
+            result_id: Some("confirm-root_a_id-Down".into()), device_id: root_a_id.clone(),
+            device_name: "Core-GW-A".into(), device_ip: "10.0.0.1".into(),
+            health_status: "Down".into(), checked_at_utc: "2026-12-09T12:00:05Z".into(),
+            ..Default::default()
+        }], "local", &db, &devices_arc, &email, 5, None, None).await;
         assert_eq!(ack1.applied, 3);
         assert_eq!(db.get_tickets().unwrap().len(), 1);
         assert_eq!(db.get_device_alert_state(&leaf_a_id).unwrap().unwrap().last_health, "Paused (Dependency)");
@@ -473,8 +479,20 @@ mod tests {
             None,
         )
         .await;
+        apply_probe_results_pipeline_detailed(vec![ProbeDeviceResult {
+            result_id: Some("confirm-root_a_id-Up".into()), device_id: root_a_id.clone(),
+            device_name: "Core-GW-A".into(), device_ip: "10.0.0.1".into(),
+            health_status: "Up".into(), checked_at_utc: "2026-12-09T12:01:05Z".into(),
+            ..Default::default()
+        }], "local", &db, &devices_arc, &email, 5, None, None).await;
         assert_eq!(db.get_device_alert_state(&root_a_id).unwrap().unwrap().last_health, "Up");
         assert!(!db.get_device_alert_state(&root_a_id).unwrap().unwrap().alerted_down);
+        apply_probe_results_pipeline_detailed(vec![ProbeDeviceResult {
+            result_id: Some("confirm-agg_a_id-Down".into()), device_id: agg_a_id.clone(),
+            device_name: "Agg-SW-A".into(), device_ip: "10.0.1.1".into(),
+            health_status: "Down".into(), checked_at_utc: "2026-12-09T12:01:06Z".into(),
+            ..Default::default()
+        }], "local", &db, &devices_arc, &email, 5, None, None).await;
         assert_eq!(db.get_device_alert_state(&agg_a_id).unwrap().unwrap().last_health, "Down");
         assert!(db.get_device_alert_state(&agg_a_id).unwrap().unwrap().alerted_down);
         // Because Agg-A itself is Down, Leaf-A remains suppressed under Agg-A cleanly!
@@ -512,6 +530,12 @@ mod tests {
             None,
         )
         .await;
+        apply_probe_results_pipeline_detailed(vec![ProbeDeviceResult {
+            result_id: Some("confirm-agg-up".into()), device_id: agg_a_id.clone(),
+            device_name: "Agg-SW-A".into(), device_ip: "10.0.1.1".into(),
+            health_status: "Up".into(), checked_at_utc: "2026-12-09T12:02:05Z".into(),
+            ..Default::default()
+        }], "local", &db, &devices_arc, &email, 5, None, None).await;
         assert_eq!(db.get_device_alert_state(&agg_a_id).unwrap().unwrap().last_health, "Up");
         assert!(!db.get_device_alert_state(&agg_a_id).unwrap().unwrap().alerted_down);
         assert_eq!(db.get_device_alert_state(&leaf_a_id).unwrap().unwrap().last_health, "Up");
