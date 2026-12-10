@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import CustomSelect from './CustomSelect.vue'
 import { askConfirm } from './confirmDialog.js'
 import { Bell, ShieldAlert, Activity, Database } from 'lucide-vue-next'
@@ -7,7 +7,8 @@ import { Bell, ShieldAlert, Activity, Database } from 'lucide-vue-next'
 const props = defineProps({
   devices: { type: Array, default: () => [] },
   deviceGroups: { type: Array, default: () => [] },
-  canManage: { type: Boolean, default: true }
+  canManage: { type: Boolean, default: true },
+  sensorDraft: { type: Object, default: null }
 })
 
 const emit = defineEmits(['flash'])
@@ -51,6 +52,7 @@ const metrics = [
   { value: 'jitter_ms', label: 'Jitter (ms)' },
   { value: 'packet_loss_pct', label: 'Packet Loss (%)' },
   { value: 'device_down', label: 'Host Reachability Down (1 = down)' },
+  { value: 'sensor_status', label: 'Sensor Status' },
   { value: 'channel_value', label: 'Custom Sensor Channel Value' },
   { value: 'syslog_severity', label: 'Syslog Severity Level (0=emerg..7=debug)' },
   { value: 'snmp_trap_oid', label: 'SNMP Trap OID Match' }
@@ -62,6 +64,13 @@ const operatorOptions = [
   { value: 'lt', label: '< Less than' },
   { value: 'lte', label: '<= Less or equal' },
   { value: 'eq', label: '== Equals' }
+]
+
+const sensorStatuses = [
+  { label: 'Warning or Down', value: 'Warning or Down' },
+  { label: 'Down', value: 'Down' },
+  { label: 'Warning', value: 'Warning' },
+  { label: 'Blocked', value: 'Blocked' }
 ]
 
 const severityOptions = [
@@ -122,6 +131,31 @@ function resetForm() {
     create_ticket: true
   })
 }
+
+function applySensorDraft(draft) {
+  if (!draft || !props.canManage) return
+  resetForm()
+  Object.assign(form, {
+    name: `${draft.deviceName} · ${draft.sensorName}`,
+    device_id: draft.deviceId,
+    sensor_key: draft.sensorKey,
+    metric: 'sensor_status',
+    operator: 'eq',
+    threshold_text: 'Warning or Down',
+    sustained_seconds: 0,
+    consecutive_breaches: 1,
+    severity: 'warning',
+    create_ticket: false
+  })
+}
+
+watch(() => props.sensorDraft, applySensorDraft, { immediate: true })
+watch(() => form.metric, metric => {
+  if (metric === 'sensor_status') {
+    form.operator = 'eq'
+    if (!sensorStatuses.some(option => option.value === form.threshold_text)) form.threshold_text = 'Warning or Down'
+  }
+})
 
 function editRule(r) {
   editingId.value = r.id
@@ -289,13 +323,16 @@ onMounted(loadAll)
         <label>Evaluated Metric
           <CustomSelect v-model="form.metric" min-width="100%" :options="metrics" />
         </label>
-        <label>Condition Operator
+        <label v-if="form.metric !== 'sensor_status'">Condition Operator
           <CustomSelect v-model="form.operator" min-width="100%" :options="operatorOptions" />
         </label>
-        <label>Threshold Value
+        <label v-if="form.metric !== 'sensor_status'">Threshold Value
           <input type="number" step="0.1" v-model.number="form.threshold_value" />
         </label>
-        <label>Trap OID / Text Filter (Optional)
+        <label v-if="form.metric === 'sensor_status'">Alert when status is
+          <CustomSelect v-model="form.threshold_text" min-width="100%" :options="sensorStatuses" />
+        </label>
+        <label v-else>Trap OID / Text Filter (Optional)
           <input v-model="form.threshold_text" placeholder="e.g. 1.3.6.1.6.3.1.1.5.3 or Failed password" />
         </label>
         <label>Target Scope: Device

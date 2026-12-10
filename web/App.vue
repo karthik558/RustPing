@@ -111,7 +111,7 @@ function readPageRoute() {
   const { hash, pathname } = window.location
   const page = hash.startsWith('#/') ? hash.slice(2) || 'home'
     : pathname?.replace(/^\/|\/$/g, '') || 'home'
-  return [...appRoutes, ...informationRoutes, 'home', 'login'].includes(page) ? page : '404'
+  return [...appRoutes, ...informationRoutes, 'home', 'login', 'no_access'].includes(page) ? page : '404'
 }
 const route = ref(readPageRoute())
 const verifyingSession = ref(
@@ -413,22 +413,23 @@ function handleGlobalKeydown(e) {
 const commandPaletteItems = computed(() => {
   const perms = currentUser.value?.permissions || {}
   const items = [
-    { type: 'nav', label: 'Go to Dashboard', icon: LayoutDashboard, action: () => go('dashboard') },
-    { type: 'nav', label: 'Go to Device Inventory', icon: Server, action: () => go('devices') },
-    { type: 'nav', label: 'Go to Sensors', icon: CircleGauge, action: () => go('sensors') },
-    { type: 'nav', label: 'Go to Network Map', icon: Network, action: () => go('map') },
-    ...(perms.view_logs ? [{ type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') }] : []),
-    { type: 'nav', label: 'Go to Users & Access', icon: Users, action: () => { usersSection.value = 'access'; go('users'); } },
-    { type: 'nav', label: 'Change Account Password', icon: ShieldCheck, action: () => { usersSection.value = 'security'; go('users'); } },
-    { type: 'nav', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
-    { type: 'nav', label: 'Go to Auto Discovery', icon: Search, action: () => go('discovery') },
+    { type: 'nav', page: 'dashboard', label: 'Go to Dashboard', icon: LayoutDashboard, action: () => go('dashboard') },
+    { type: 'nav', page: 'devices', label: 'Go to Device Inventory', icon: Server, action: () => go('devices') },
+    { type: 'nav', page: 'sensors', label: 'Go to Sensors', icon: CircleGauge, action: () => go('sensors') },
+    { type: 'nav', page: 'map', label: 'Go to Network Map', icon: Network, action: () => go('map') },
+    ...(perms.view_logs ? [{ type: 'nav', page: 'reports', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') }] : []),
+    { type: 'nav', page: 'users', label: 'Go to Users & Access', icon: Users, action: () => { usersSection.value = 'access'; go('users'); } },
+    { type: 'nav', page: 'users', label: 'Change Account Password', icon: ShieldCheck, action: () => { usersSection.value = 'security'; go('users'); } },
+    { type: 'nav', page: 'system_health', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
+    { type: 'nav', page: 'discovery', label: 'Go to Auto Discovery', icon: Search, action: () => go('discovery') },
     { type: 'action', label: 'Toggle Light/Dark Theme', icon: Sun, action: () => toggleTheme() },
-    ...(perms.manage_devices ? [{ type: 'action', label: 'Add New Device', icon: Plus, action: () => { openAddDeviceModal(); go('devices'); } }] : [])
-  ]
-  
+    ...(perms.manage_devices ? [{ type: 'action', page: 'devices', label: 'Add New Device', icon: Plus, action: () => { openAddDeviceModal(); go('devices'); } }] : [])
+  ].filter(item => !item.page || canOpenPage(item.page))
+
   if (cmdQuery.value) {
     const q = cmdQuery.value.toLowerCase()
-    devices.value.forEach(d => {
+    const searchableDevices = canOpenPage('devices') ? devices.value : []
+    searchableDevices.forEach(d => {
       if (d.name.toLowerCase().includes(q) || d.ip.toLowerCase().includes(q)) {
         items.unshift({
           type: 'device',
@@ -996,24 +997,31 @@ async function deleteDeviceGroup(group) {
   }
 }
 
+function classifySensorReading(reading) {
+  const text = String(reading).trim()
+  if (/^(paused)\b/i.test(text)) return { state: 'paused', label: 'Paused', reading: text }
+  if (!text || /^(unknown|checking|pending|n\/a|missing|no data)\b/i.test(text)) {
+    return { state: 'warning', label: 'No reading', reading: text || '—' }
+  }
+  if (/^(down|fail|expired|offline|timeout|unreachable|100(?:\.0+)?% packet loss)\b/i.test(text)) {
+    return { state: 'down', label: 'Down', reading: text }
+  }
+  if (/^(warn(?:ing)?|expiring|agent|blocked|stale)\b|unavailable/i.test(text)) {
+    return { state: 'warning', label: 'Warning', reading: text }
+  }
+  return { state: 'up', label: 'Up', reading: text }
+}
+
 function getDeviceSensorStatus(device, sensorName, kind, attachmentId = null) {
   const attachmentKey = attachmentId || `${kind}:${sensorName}`
   if (device.sensor_settings?.[attachmentKey]?.paused || deviceAggregateState(device) === 'paused') return { state: 'paused', label: 'Paused', reading: 'Paused' }
+  const directReading = device.sensor_readings?.[attachmentKey]
+  if (directReading != null) return classifySensorReading(directReading)
   const cached = deviceProbeResults.value[device.id]?.results?.find(r => r.attachment_key === attachmentKey)
   if (cached && kind !== 'core') {
-    const state = cached.status === 'Down' ? 'down' : (cached.status === 'Warning' || cached.status === 'Blocked') ? 'warning' : 'up'
-    const firstCh = cached.channels && cached.channels.length ? `${cached.channels[0].value} ${cached.channels[0].unit || ''}`.trim() : cached.status
-    return { state, label: cached.status, reading: firstCh }
-  }
-  const directReading = device.sensor_readings?.[attachmentKey]
-  if (directReading != null) {
-    if (/^(down|fail|expired|offline|timeout|100(?:\.0+)?% packet loss)\b/i.test(directReading)) {
-      return { state: 'down', label: 'Down', reading: String(directReading) }
-    }
-    if (/^(warn|expiring|agent)\b|unavailable/i.test(directReading)) {
-      return { state: 'warning', label: 'Warning', reading: String(directReading) }
-    }
-    return { state: 'up', label: 'Up', reading: String(directReading) }
+    const status = classifySensorReading(cached.status)
+    const channel = cached.channels?.[0]
+    return { ...status, reading: channel ? `${channel.value} ${channel.unit || ''}`.trim() : cached.summary || cached.status }
   }
   const hasExplicitObjectId = Boolean(attachmentId && attachmentId.includes('@'))
   if (kind === 'core' && !hasExplicitObjectId) {
@@ -1038,15 +1046,7 @@ function getDeviceSensorStatus(device, sensorName, kind, attachmentId = null) {
       WebSocket: device.ws_status,
       Bandwidth: device.bandwidth_usage != null ? `${Number(device.bandwidth_usage).toFixed(1)} Mbps` : null
     }
-    const raw = rawMap[sensorName]
-    if (!raw) return { state: 'warning', label: 'No reading', reading: '—' }
-    if (/^(down|fail|expired|offline|timeout|100(?:\.0+)?% packet loss)\b/i.test(raw)) {
-      return { state: 'down', label: 'Down', reading: String(raw) }
-    }
-    if (/^(warn|expiring|agent)\b|unavailable/i.test(raw)) {
-      return { state: 'warning', label: 'Warning', reading: String(raw) }
-    }
-    return { state: 'up', label: 'Up', reading: String(raw) }
+    return classifySensorReading(rawMap[sensorName] ?? '')
   }
   return { state: 'warning', label: 'Awaiting manual probe', reading: '—' }
 }
@@ -1127,6 +1127,28 @@ function onCategorySelectChange(e) {
   }
 }
 const userForm = reactive({ username: '', email: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
+const customUserPages = ref(false)
+const userPages = ref([])
+const delegablePages = computed(() => appRoutes.filter(page => {
+  const pages = currentUser.value?.permissions?.pages
+  return !Array.isArray(pages) || pages.includes(page)
+}))
+const currentUserHasCustomPages = computed(() => Array.isArray(currentUser.value?.permissions?.pages))
+const editingOwnAccess = computed(() => editingUsername.value === 'admin' || editingUsername.value === currentUser.value?.username)
+const canSubmitUserAccess = computed(() => !customUserPages.value || !editingOwnAccess.value || userPages.value.includes('users'))
+
+function useCustomPageAccess(event) {
+  customUserPages.value = event.target.checked
+  if (customUserPages.value) userPages.value = editingOwnAccess.value ? ['users'] : []
+}
+
+function userPermissionsPayload() {
+  return {
+    ...userForm.permissions,
+    pages: customUserPages.value ? userPages.value : null
+  }
+}
+
 const showNotificationWindow = ref(false)
 const notifications = ref([])
 const notifArea = ref(null)
@@ -1287,11 +1309,8 @@ const systemTelemetry = reactive({
   cpu_brand: '—',
   cpu_percent: null,
   cpu_cores: 0,
-  thermal_celsius: 0,
-  thermal_peak_celsius: 0,
-  thermal_status: 'N/A',
-  thermal_pressure: '',
-  thermal_sensors: [],
+  host_temperature_celsius: null,
+  host_temperature_status: '',
   ram_used_gb: null,
   ram_total_gb: null,
   ram_percent: null,
@@ -1393,6 +1412,25 @@ const monitoredSensorStatus = ref('all')
 const monitoredSensorRows = computed(() => devices.value.flatMap(device =>
   getDeviceAttachedSensors(device).map(sensor => ({ device, sensor }))
 ))
+const sensorNeedsAttention = sensor =>
+  sensor.state === 'down' || (sensor.state === 'warning' && sensor.label !== 'No reading' && sensor.label !== 'Awaiting manual probe')
+const attentionSensors = computed(() => monitoredSensorRows.value
+  .filter(({ sensor }) => sensorNeedsAttention(sensor))
+  .sort((a, b) => Number(b.sensor.state === 'down') - Number(a.sensor.state === 'down')))
+
+const alertSensorDraft = ref(null)
+function openSensorAlert(device, sensor) {
+  alertSensorDraft.value = {
+    deviceId: device.id, deviceName: device.name, sensorKey: sensor.uid, sensorName: sensor.name
+  }
+  go('alerts')
+}
+
+function openSensorDetails(device, sensor) {
+  selectTreeDevice(device, sensor.uid)
+  go('devices')
+}
+
 const monitoredSensorCounts = computed(() => {
   const counts = { all: monitoredSensorRows.value.length, up: 0, down: 0, warning: 0, paused: 0 }
   for (const { sensor } of monitoredSensorRows.value) counts[sensor.state]++
@@ -3136,9 +3174,29 @@ async function printReport() {
   }, 100);
 }
 
+function canOpenPage(page) {
+  const rights = currentUser.value?.permissions
+  if (Array.isArray(rights?.pages)) return rights.pages.includes(page)
+  if (['logs', 'reports'].includes(page)) return Boolean(rights?.view_logs)
+  if (['settings', 'integrations'].includes(page)) return Boolean(rights?.manage_settings)
+  if (page === 'enterprise_admin') return Boolean(rights?.manage_users || rights?.manage_settings || rights?.view_logs)
+  return true
+}
+
+const canManageAlerts = computed(() => Boolean(
+  currentUser.value?.permissions?.manage_alerts ?? currentUser.value?.permissions?.manage_settings
+))
+
+function defaultConsolePage() {
+  return appRoutes.find(canOpenPage) || 'no_access'
+}
+
 function go(next) {
-  if (next === 'home') next = isAuthenticated.value ? 'dashboard' : 'login'
-  if (appRoutes.includes(next) && !isAuthenticated.value) next = 'login'
+  if (next === 'home') next = isAuthenticated.value ? defaultConsolePage() : 'login'
+  if (appRoutes.includes(next)) {
+    if (!isAuthenticated.value) next = 'login'
+    else if (!canOpenPage(next)) next = defaultConsolePage()
+  }
   window.location.hash = `/${next}`
   route.value = next
   mobileMenu.value = false
@@ -3483,28 +3541,32 @@ async function deleteDevice(device) {
 
 function applyUserTemplate() {
   if (userForm.role === 'Admin') {
-    userForm.permissions = { manage_devices: true, view_logs: true, manage_settings: true, manage_users: true }
+    userForm.permissions = { manage_devices: true, view_logs: true, manage_settings: true, manage_users: true, manage_alerts: true }
   } else if (userForm.role === 'Read-Only') {
-    userForm.permissions = { manage_devices: false, view_logs: false, manage_settings: false, manage_users: false }
+    userForm.permissions = { manage_devices: false, view_logs: false, manage_settings: false, manage_users: false, manage_alerts: false }
   } else {
-    userForm.permissions = { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false }
+    userForm.permissions = { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false, manage_alerts: false }
   }
 }
 
 function openCreateUserModal() {
   editingUsername.value = null
+  customUserPages.value = currentUserHasCustomPages.value
+  userPages.value = []
   Object.assign(userForm, {
     username: '',
     email: '',
     password: '',
     role: 'Operator',
-    permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false }
+    permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false, manage_alerts: false }
   })
   showUserModal.value = true
 }
 
 function openEditUserModal(user) {
   editingUsername.value = user.username
+  customUserPages.value = Array.isArray(user.permissions?.pages)
+  userPages.value = customUserPages.value ? [...user.permissions.pages] : []
   Object.assign(userForm, {
     username: user.username,
     email: user.email || '',
@@ -3514,7 +3576,8 @@ function openEditUserModal(user) {
       manage_devices: Boolean(user.permissions?.manage_devices),
       view_logs: Boolean(user.permissions?.view_logs),
       manage_settings: Boolean(user.permissions?.manage_settings),
-      manage_users: Boolean(user.permissions?.manage_users)
+      manage_users: Boolean(user.permissions?.manage_users),
+      manage_alerts: Boolean(user.permissions?.manage_alerts ?? user.permissions?.manage_settings)
     }
   })
   showUserModal.value = true
@@ -3568,6 +3631,7 @@ async function submitResetPassword() {
 }
 
 async function saveUser() {
+  if (!canSubmitUserAccess.value) return
   if (editingUsername.value) {
     const target = editingUsername.value
     const email = userForm.email.trim() || `${target}@rustping.local`
@@ -3578,11 +3642,12 @@ async function saveUser() {
         body: JSON.stringify({
           email,
           role: userForm.role,
-          permissions: { ...userForm.permissions }
+          permissions: userPermissionsPayload()
         })
       })
       if (!res.ok) {
-        flash(res.status === 409 ? 'Cannot revoke user management from primary admin or self.' : 'Could not update user details.')
+        flash(res.status === 409 ? 'The primary admin and your own account must retain access to Users and user management.'
+          : res.status === 403 ? 'You can only grant or edit access within your own permissions.' : 'Could not update user details.')
         return
       }
       const updated = await res.json()
@@ -3619,7 +3684,7 @@ async function saveUser() {
         email: userForm.email.trim() || `${username}@rustping.local`,
         password: userForm.password,
         role: userForm.role,
-        permissions: { ...userForm.permissions }
+        permissions: userPermissionsPayload()
       })
     })
     if (!res.ok) {
@@ -3841,17 +3906,46 @@ function exportLogs() {
 }
 
 function handleHash() {
-  let next = readPageRoute()
+  const requested = readPageRoute()
+  let next = requested
   if (!next || next === 'home' || (next === 'login' && isAuthenticated.value)) {
-    next = isAuthenticated.value ? 'dashboard' : 'login'
-    if (isAuthenticated.value && window.location.hash !== '#/dashboard') {
-      window.history?.replaceState?.(null, '', '#/dashboard')
-    }
+    next = isAuthenticated.value ? defaultConsolePage() : 'login'
+  } else if (next === 'no_access') {
+    next = isAuthenticated.value ? defaultConsolePage() : 'login'
+  } else if (appRoutes.includes(next)) {
+    if (!isAuthenticated.value) next = 'login'
+    else if (!canOpenPage(next)) next = defaultConsolePage()
   }
-  route.value = appRoutes.includes(next) && !isAuthenticated.value ? 'login' : next
+  if (next !== requested && isAuthenticated.value) {
+    window.history?.replaceState?.(null, '', '#/' + next)
+  }
+  route.value = next
+}
+
+async function refreshSessionAccess() {
+  const user = currentUser.value
+  if (!user) return
+  try {
+    const response = await fetch('/api/session', { cache: 'no-store' })
+    if (currentUser.value !== user) return
+    if (response.status === 401) {
+      currentUser.value = null
+      devices.value = []
+      go('login')
+    } else if (response.ok) {
+      const latest = await response.json()
+      if (currentUser.value !== user) return
+      if (JSON.stringify(latest.permissions) !== JSON.stringify(user.permissions) || latest.role !== user.role) {
+        currentUser.value = latest
+        handleHash()
+      }
+    }
+  } catch { /* Retain the current view during a transient connection failure. */ }
 }
 
 async function refreshData() {
+  await refreshSessionAccess()
+  if (!isApp.value) return
   await loadDevices()
   await loadNotifications()
   if (route.value === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
@@ -3865,7 +3959,7 @@ async function refreshData() {
 }
 
 async function loadRouteData(next) {
-  if (!appRoutes.includes(next) || !isAuthenticated.value) return
+  if (!appRoutes.includes(next) || !isAuthenticated.value || !canOpenPage(next)) return
   if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
@@ -3883,6 +3977,7 @@ async function loadRouteData(next) {
 }
 
 watch(route, async (next, prev) => {
+  if (prev === 'alerts' && next !== 'alerts') alertSensorDraft.value = null
   if (prev === 'settings' && next !== 'settings') {
     syncDraftFromActive()
   }
@@ -3945,6 +4040,11 @@ onBeforeUnmount(() => {
 
     <InfoPage v-if="informationRoutes.includes(route)" :page="route" :signed-in="isAuthenticated" @navigate="go" />
 
+    <main v-else-if="route === 'no_access'" class="empty-state">
+      <h1>No console pages assigned</h1>
+      <p>Ask an administrator to update your page access.</p>
+      <button class="outline-button compact" @click="logout">Sign out</button>
+    </main>
     <template v-else-if="route === 'login' || (!isAuthenticated && route === 'home')">
       <main v-if="verifyingSession" class="auth-page" aria-busy="true"></main>
       <main v-else class="auth-page">
@@ -4011,28 +4111,28 @@ onBeforeUnmount(() => {
           
           <nav aria-label="Console" :class="{ scrolling: sidebarScrolling }" @scroll="onSidebarScroll">
             <div class="nav-primary" role="group" aria-label="Monitoring">
-              <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
-              <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed && devices.length > 0" class="nav-count">{{ devices.length }}</b></button>
-              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed && monitoredSensorCounts.all > 0" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
-              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
-              <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
-              <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
-              <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
-              <button :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
-              <button :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
-              <button :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
-              <button :class="{active: route === 'wireless'}" title="Wireless Controllers" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless</span></button>
-              <button :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
+              <button v-if="canOpenPage('dashboard')" :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
+              <button v-if="canOpenPage('devices')" :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed && devices.length > 0" class="nav-count">{{ devices.length }}</b></button>
+              <button v-if="canOpenPage('sensors')" :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed && monitoredSensorCounts.all > 0" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
+              <button v-if="canOpenPage('map')" :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
+              <button v-if="canOpenPage('logs')" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
+              <button v-if="canOpenPage('alerts')" :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
+              <button v-if="canOpenPage('reports')" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
+              <button v-if="canOpenPage('boards')" :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
+              <button v-if="canOpenPage('discovery')" :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
+              <button v-if="canOpenPage('interfaces')" :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
+              <button v-if="canOpenPage('flows_events')" :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
+              <button v-if="canOpenPage('assurance')" :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
+              <button v-if="canOpenPage('wireless')" :class="{active: route === 'wireless'}" title="Wireless Controllers" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless</span></button>
+              <button v-if="canOpenPage('inventory_ext')" :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
             </div>
             <div class="nav-secondary" role="group" aria-label="System and administration">
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
-              <button :class="{active: route === 'users'}" title="Users" @click="usersSection = 'access'; go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Users</span></button>
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
-              <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
-              <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
-              <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
+              <button v-if="canOpenPage('settings')" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
+              <button v-if="canOpenPage('users')" :class="{active: route === 'users'}" title="Users" @click="usersSection = 'access'; go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Users</span></button>
+              <button v-if="canOpenPage('integrations')" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
+              <button v-if="canOpenPage('ha_cluster')" :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
+              <button v-if="canOpenPage('system_health')" :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
+              <button v-if="canOpenPage('enterprise_admin')" :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
             </div>
           </nav>
           <div class="side-bottom"><button :title="displayTheme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="displayTheme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ displayTheme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
@@ -4051,40 +4151,40 @@ onBeforeUnmount(() => {
               <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
             </button>
             <nav ref="topNavRef" class="topbar-links" aria-label="Primary navigation">
-              <button type="button" :class="['topbar-link', {active: route === 'dashboard'}]" @click="go('dashboard')"><LayoutDashboard :size="15" /><span>Overview</span></button>
-              <button type="button" :class="['topbar-link', {active: route === 'devices'}]" @click="go('devices')"><Server :size="15" /><span>Devices</span><b v-if="devices.length > 0" class="topbar-badge">{{ devices.length }}</b></button>
-              <button type="button" :class="['topbar-link', {active: route === 'sensors'}]" @click="go('sensors')"><CircleGauge :size="15" /><span>Sensors</span><b v-if="monitoredSensorCounts.all > 0" class="topbar-badge">{{ monitoredSensorCounts.all }}</b></button>
-              <button type="button" :class="['topbar-link', {active: route === 'map'}]" @click="go('map')"><MapIcon :size="15" /><span>Map</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" type="button" :class="['topbar-link', {active: route === 'logs'}]" @click="go('logs')"><TerminalSquare :size="15" /><span>Events</span></button>
-              <button type="button" :class="['topbar-link', {active: route === 'alerts'}]" @click="go('alerts')"><Bell :size="15" /><span>Alerts</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" type="button" :class="['topbar-link', {active: route === 'reports'}]" @click="go('reports')"><BarChart2 :size="15" /><span>Reports</span></button>
-              <div class="topbar-group">
+              <button v-if="canOpenPage('dashboard')" type="button" :class="['topbar-link', {active: route === 'dashboard'}]" @click="go('dashboard')"><LayoutDashboard :size="15" /><span>Overview</span></button>
+              <button v-if="canOpenPage('devices')" type="button" :class="['topbar-link', {active: route === 'devices'}]" @click="go('devices')"><Server :size="15" /><span>Devices</span><b v-if="devices.length > 0" class="topbar-badge">{{ devices.length }}</b></button>
+              <button v-if="canOpenPage('sensors')" type="button" :class="['topbar-link', {active: route === 'sensors'}]" @click="go('sensors')"><CircleGauge :size="15" /><span>Sensors</span><b v-if="monitoredSensorCounts.all > 0" class="topbar-badge">{{ monitoredSensorCounts.all }}</b></button>
+              <button v-if="canOpenPage('map')" type="button" :class="['topbar-link', {active: route === 'map'}]" @click="go('map')"><MapIcon :size="15" /><span>Map</span></button>
+              <button v-if="canOpenPage('logs')" type="button" :class="['topbar-link', {active: route === 'logs'}]" @click="go('logs')"><TerminalSquare :size="15" /><span>Events</span></button>
+              <button v-if="canOpenPage('alerts')" type="button" :class="['topbar-link', {active: route === 'alerts'}]" @click="go('alerts')"><Bell :size="15" /><span>Alerts</span></button>
+              <button v-if="canOpenPage('reports')" type="button" :class="['topbar-link', {active: route === 'reports'}]" @click="go('reports')"><BarChart2 :size="15" /><span>Reports</span></button>
+              <div v-if="['boards', 'discovery', 'interfaces', 'flows_events', 'assurance', 'wireless', 'inventory_ext'].some(canOpenPage)" class="topbar-group">
                 <button type="button" :class="['topbar-link', {active: ['boards','discovery','interfaces','flows_events','assurance','wireless','inventory_ext'].includes(route)}]" :aria-expanded="openTopMenu === 'infra'" @click.stop="openTopMenu = openTopMenu === 'infra' ? null : 'infra'">
                   <Network :size="15" /><span>Infrastructure</span><ChevronDown :size="13" />
                 </button>
                 <div v-if="openTopMenu === 'infra'" class="topbar-dropdown" role="menu">
-                  <button type="button" :class="{active: route === 'boards'}" @click="go('boards')"><LayoutGrid :size="15" /><span>Custom Boards</span></button>
-                  <button type="button" :class="{active: route === 'discovery'}" @click="go('discovery')"><Search :size="15" /><span>Auto Discovery</span></button>
+                  <button v-if="canOpenPage('boards')" type="button" :class="{active: route === 'boards'}" @click="go('boards')"><LayoutGrid :size="15" /><span>Custom Boards</span></button>
+                  <button v-if="canOpenPage('discovery')" type="button" :class="{active: route === 'discovery'}" @click="go('discovery')"><Search :size="15" /><span>Auto Discovery</span></button>
                   <div class="topbar-dropdown-divider"></div>
-                  <button type="button" :class="{active: route === 'interfaces'}" @click="go('interfaces')"><Network :size="15" /><span>Interfaces &amp; Links</span></button>
-                  <button type="button" :class="{active: route === 'flows_events'}" @click="go('flows_events')"><Activity :size="15" /><span>Flows &amp; Events</span></button>
-                  <button type="button" :class="{active: route === 'assurance'}" @click="go('assurance')"><ShieldCheck :size="15" /><span>Service Assurance</span></button>
-                  <button type="button" :class="{active: route === 'wireless'}" @click="go('wireless')"><Wifi :size="15" /><span>Wireless</span></button>
-                  <button type="button" :class="{active: route === 'inventory_ext'}" @click="go('inventory_ext')"><Database :size="15" /><span>IPAM &amp; Configs</span></button>
+                  <button v-if="canOpenPage('interfaces')" type="button" :class="{active: route === 'interfaces'}" @click="go('interfaces')"><Network :size="15" /><span>Interfaces &amp; Links</span></button>
+                  <button v-if="canOpenPage('flows_events')" type="button" :class="{active: route === 'flows_events'}" @click="go('flows_events')"><Activity :size="15" /><span>Flows &amp; Events</span></button>
+                  <button v-if="canOpenPage('assurance')" type="button" :class="{active: route === 'assurance'}" @click="go('assurance')"><ShieldCheck :size="15" /><span>Service Assurance</span></button>
+                  <button v-if="canOpenPage('wireless')" type="button" :class="{active: route === 'wireless'}" @click="go('wireless')"><Wifi :size="15" /><span>Wireless</span></button>
+                  <button v-if="canOpenPage('inventory_ext')" type="button" :class="{active: route === 'inventory_ext'}" @click="go('inventory_ext')"><Database :size="15" /><span>IPAM &amp; Configs</span></button>
                 </div>
               </div>
-              <div class="topbar-group">
+              <div v-if="['users', 'integrations', 'ha_cluster', 'system_health', 'enterprise_admin', 'settings'].some(canOpenPage)" class="topbar-group">
                 <button type="button" :class="['topbar-link', {active: ['users','integrations','ha_cluster','system_health','enterprise_admin','settings'].includes(route)}]" :aria-expanded="openTopMenu === 'system'" @click.stop="openTopMenu = openTopMenu === 'system' ? null : 'system'">
                   <Settings :size="15" /><span>System</span><ChevronDown :size="13" />
                 </button>
                 <div v-if="openTopMenu === 'system'" class="topbar-dropdown" role="menu">
-                  <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'settings'}" @click="settingsSection = 'all'; go('settings')"><Settings :size="15" /><span>Settings</span></button>
-                  <button type="button" :class="{active: route === 'users'}" @click="usersSection = 'access'; go('users')"><Users :size="15" /><span>Users</span></button>
-                  <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'integrations'}" @click="go('integrations')"><Webhook :size="15" /><span>Integrations</span></button>
+                  <button v-if="canOpenPage('settings')" type="button" :class="{active: route === 'settings'}" @click="settingsSection = 'all'; go('settings')"><Settings :size="15" /><span>Settings</span></button>
+                  <button v-if="canOpenPage('users')" type="button" :class="{active: route === 'users'}" @click="usersSection = 'access'; go('users')"><Users :size="15" /><span>Users</span></button>
+                  <button v-if="canOpenPage('integrations')" type="button" :class="{active: route === 'integrations'}" @click="go('integrations')"><Webhook :size="15" /><span>Integrations</span></button>
                   <div class="topbar-dropdown-divider"></div>
-                  <button type="button" :class="{active: route === 'ha_cluster'}" @click="go('ha_cluster')"><ShieldCheck :size="15" /><span>HA &amp; Probes</span></button>
-                  <button type="button" :class="{active: route === 'system_health'}" @click="go('system_health')"><Cpu :size="15" /><span>Host System</span></button>
-                  <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" type="button" :class="{active: route === 'enterprise_admin'}" @click="go('enterprise_admin')"><ShieldCheck :size="15" /><span>Enterprise Auth</span></button>
+                  <button v-if="canOpenPage('ha_cluster')" type="button" :class="{active: route === 'ha_cluster'}" @click="go('ha_cluster')"><ShieldCheck :size="15" /><span>HA &amp; Probes</span></button>
+                  <button v-if="canOpenPage('system_health')" type="button" :class="{active: route === 'system_health'}" @click="go('system_health')"><Cpu :size="15" /><span>Host System</span></button>
+                  <button v-if="canOpenPage('enterprise_admin')" type="button" :class="{active: route === 'enterprise_admin'}" @click="go('enterprise_admin')"><ShieldCheck :size="15" /><span>Enterprise Auth</span></button>
                 </div>
               </div>
             </nav>
@@ -4096,7 +4196,7 @@ onBeforeUnmount(() => {
               <button type="button" :aria-label="displayTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :title="displayTheme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
                 <Sun v-if="displayTheme === 'dark'" :size="16" /><Moon v-else :size="16" />
               </button>
-              <button v-if="currentUser?.permissions?.manage_settings" type="button" aria-label="Settings" title="Settings" @click="settingsSection = 'all'; go('settings')">
+              <button v-if="canOpenPage('settings')" type="button" aria-label="Settings" title="Settings" @click="settingsSection = 'all'; go('settings')">
                 <Settings :size="16" />
               </button>
               <div class="topbar-operator-pill" :title="currentUser?.username"><i>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</i><span>{{ currentUser?.username }}</span></div>
@@ -4351,6 +4451,26 @@ onBeforeUnmount(() => {
                     </div>
                   </template>
                   <div v-else class="empty-inline" role="status">{{ deviceReadError ? 'Sensor counts unavailable' : 'Loading sensor counts…' }}</div>
+                </article>
+
+                <article class="panel span-12" aria-labelledby="sensor-attention-title">
+                  <div class="panel-title">
+                    <h2 id="sensor-attention-title">Sensors needing attention</h2>
+                    <span v-if="lastDeviceRead">{{ attentionSensors.length }} affected</span>
+                  </div>
+                  <div v-if="attentionSensors.length" class="data-table" style="max-height:320px;overflow:auto">
+                    <div v-for="{ device, sensor } in attentionSensors" :key="device.id + ':' + sensor.uid" class="table-row"
+                      style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:12px">
+                      <span>
+                        <button v-if="canOpenPage('devices')" type="button" class="outline-button compact" @click="openSensorDetails(device, sensor)">{{ sensor.name }}</button>
+                        <strong v-else>{{ sensor.name }}</strong>
+                        <small>{{ device.name }}</small>
+                      </span>
+                      <span><b :class="sensorStatusBadge[sensor.state]">{{ sensor.label }}</b> {{ sensor.reading }}</span>
+                      <button v-if="canOpenPage('alerts') && canManageAlerts" type="button" class="outline-button compact" @click="openSensorAlert(device, sensor)">Set alert</button>
+                    </div>
+                  </div>
+                  <p v-else class="empty-inline">{{ lastDeviceRead ? 'No active sensor failures or warnings.' : deviceReadError ? 'Sensor status is unavailable.' : 'Loading sensor status…' }}</p>
                 </article>
 
                 <!-- Row 3: Added Overview Graphs (6 + 6) -->
@@ -4674,6 +4794,8 @@ onBeforeUnmount(() => {
                       <template v-if="selectedSensorObj">
                         <button type="button" class="outline-button compact" @click="selectedSensorKey = null">Back to Device</button>
                         <template v-if="currentUser?.permissions?.manage_devices">
+                          <button v-if="canOpenPage('alerts') && canManageAlerts" type="button" class="outline-button compact"
+                            @click="openSensorAlert(selectedDevice, selectedSensorObj)">Set alert</button>
                           <button type="button" class="outline-button compact" :disabled="sensorSaving" @click="editSelectedSensor">
                             Edit Sensor
                           </button>
@@ -4837,6 +4959,16 @@ onBeforeUnmount(() => {
                       <div v-if="selectedHostSeries.length" class="dashboard-grid" style="margin:16px 0">
                         <HostMetricChart v-for="ch in selectedHostSeries" :key="ch.key" :series="ch"
                           @hover="showHostChartHover" @leave="hideGraphHover" />
+                      </div>
+
+                      <div v-if="selectedDeviceSensors.some(sensorNeedsAttention)" class="panel" style="margin:16px 0">
+                        <div class="panel-title"><h2>Sensors needing attention</h2></div>
+                        <div v-for="sensor in selectedDeviceSensors.filter(sensorNeedsAttention)" :key="sensor.uid" class="table-row"
+                          style="grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:12px">
+                          <button type="button" class="outline-button compact" @click="selectTreeDevice(selectedDevice, sensor.uid)">{{ sensor.name }}</button>
+                          <span><b :class="sensorStatusBadge[sensor.state]">{{ sensor.label }}</b> {{ sensor.reading }}</span>
+                          <button v-if="canOpenPage('alerts') && canManageAlerts" type="button" class="outline-button compact" @click="openSensorAlert(selectedDevice, sensor)">Set alert</button>
+                        </div>
                       </div>
 
                       <div class="panel-title" style="margin-bottom:10px">
@@ -5356,7 +5488,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div v-if="localHostSensors.length" class="sensor-list">
-                  <b v-for="obj in localHostSensors.filter(o => o.kind !== 'disk' || o.selected)" :key="obj.object_id" :title="obj.name">{{ obj.kind === 'thermal' ? obj.name + ' · ' : '' }}{{ obj.detail }}</b>
+                  <b v-for="obj in localHostSensors.filter(o => o.kind !== 'disk' || o.selected)" :key="obj.object_id" :title="obj.name">{{ obj.detail }}</b>
                 </div>
                 <div class="panel-actions">
                   <span v-if="isHostInDevices(localHostSummary.ip)" class="status-pill"><Check :size="12" /> In Devices</span>
@@ -5378,7 +5510,7 @@ onBeforeUnmount(() => {
                   <template v-if="probe.host">
                     <div class="sensor-list" style="margin:8px 0">
                       <b v-for="obj in probe.host.objects.filter(o => o.kind !== 'disk' || o.selected)" :key="obj.object_id" :title="obj.name">
-                        {{ obj.kind === 'thermal' ? obj.name + ' · ' : '' }}{{ obj.detail }}
+                        {{ obj.detail }}
                       </b>
                     </div>
                     <button class="signal-button compact" @click="selectHostInventory(probe.host, probe.probe_id)">Select Host Sensors</button>
@@ -5446,31 +5578,13 @@ onBeforeUnmount(() => {
               <section class="metric-grid">
                 <article><div><small>CPU LOAD</small><strong>{{ systemTelemetry.cpu_percent ?? '—' }}<sup v-if="systemTelemetry.cpu_percent != null">%</sup></strong></div><span><Cpu :size="19" /></span><p><b>{{ systemTelemetry.cpu_cores }} Cores</b> · Active Load</p></article>
                 <article>
-                  <div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : (systemTelemetry.thermal_pressure || '—') }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div>
+                  <div><small>THERMAL STATE</small><strong>{{ systemTelemetry.host_temperature_celsius ?? '—' }}<sup v-if="systemTelemetry.host_temperature_celsius != null">°C</sup></strong></div>
                   <span><Thermometer :size="19" /></span>
-                  <p><span style="color:var(--muted)">Status: {{ systemTelemetry.thermal_celsius > 0 ? `${systemTelemetry.thermal_status}${systemTelemetry.thermal_peak_celsius > 0 ? ` · Peak ${systemTelemetry.thermal_peak_celsius}°C` : ''}` : (systemTelemetry.thermal_status || 'Unavailable on this host') }}</span></p>
+                  <p>{{ systemTelemetry.host_temperature_celsius != null ? systemTelemetry.host_temperature_status : 'Temperature unavailable' }}</p>
                 </article>
                 <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb?.toFixed(1) ?? '—' }} <sup v-if="systemTelemetry.ram_used_gb != null">GiB used</sup></strong></div><span><Activity :size="19" /></span><p v-if="systemTelemetry.ram_total_gb != null">Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GiB</b> ({{ systemTelemetry.ram_percent }}% used)</p><p v-else>RAM readings unavailable</p></article>
                 <article v-if="visibleSystemDisks.length"><div><small>PRIMARY DISK</small><strong>{{ visibleSystemDisks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ visibleSystemDisks[0].total }}</b> on <b>{{ visibleSystemDisks[0].mount }}</b></p></article>
                 <article v-else><div><small>PRIMARY DISK</small><strong>—</strong></div><span><HardDrive :size="19" /></span><p>Checking volumes...</p></article>
-              </section>
-
-              <section v-if="systemTelemetry.thermal_sensors && systemTelemetry.thermal_sensors.length" class="dashboard-grid" style="margin-top:16px">
-                <article class="panel span-12">
-                  <div class="panel-title">
-                    <div><small>HARDWARE SENSORS</small><h2>Live Thermal Telemetry</h2></div>
-                    <span>{{ systemTelemetry.thermal_pressure || systemTelemetry.thermal_status }}</span>
-                  </div>
-                  <div class="thermal-sensor-grid">
-                    <div v-for="ts in systemTelemetry.thermal_sensors" :key="ts.name" class="thermal-sensor-tile">
-                      <div class="thermal-sensor-head">
-                        <span :title="ts.name">{{ ts.name }}</span>
-                        <b>{{ ts.celsius }} °C</b>
-                      </div>
-                      <div class="cat-bar"><i :style="{ width: `${Math.min(100, Math.max(8, ts.celsius))}%`, background: ts.celsius >= 80 ? 'var(--danger)' : ts.celsius >= 60 ? '#f5a623' : 'var(--lime)' }"></i></div>
-                    </div>
-                  </div>
-                </article>
               </section>
 
               <section class="dashboard-grid" style="margin-top:16px">
@@ -5906,7 +6020,8 @@ onBeforeUnmount(() => {
               <AlertRulesView
                 :devices="devices"
                 :device-groups="deviceGroups"
-                :can-manage="Boolean(currentUser?.permissions?.manage_settings)"
+                :can-manage="canManageAlerts"
+                :sensor-draft="alertSensorDraft"
                 @flash="flash"
               />
             </template>
@@ -5967,6 +6082,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'enterprise_admin'">
               <EnterpriseAdminView
+                :can-manage-identity-providers="!currentUserHasCustomPages && Boolean(currentUser?.permissions?.manage_users)"
                 :can-manage-users="Boolean(currentUser?.permissions?.manage_users)"
                 :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
                 :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
@@ -6296,7 +6412,8 @@ onBeforeUnmount(() => {
                     <b v-if="user.permissions?.view_logs">View Logs</b>
                     <b v-if="user.permissions?.manage_settings">Modify Settings</b>
                     <b v-if="user.permissions?.manage_users">Manage Users</b>
-                    <b v-if="!user.permissions?.manage_devices && !user.permissions?.view_logs && !user.permissions?.manage_settings && !user.permissions?.manage_users">Dashboard Only</b>
+                    <b v-if="user.permissions?.manage_alerts ?? user.permissions?.manage_settings">Manage Alerts</b>
+                    <b v-if="Array.isArray(user.permissions?.pages)">{{ user.permissions.pages.length }} pages</b>
                   </span>
                   <span class="row-action-btns">
                     <button type="button" class="outline-button compact" @click="openEditUserModal(user)">Edit</button>
@@ -6572,11 +6689,26 @@ onBeforeUnmount(() => {
             <div style="display:grid;grid-template-columns:1fr;gap:8px">
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_devices" /><span>Manage network devices</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.view_logs" /><span>View and export live event stream</span></label>
-              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_settings" /><span>Modify interface and alert settings</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_settings" /><span>Manage system and integration settings</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_alerts" /><span>Create and manage alert rules</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" :disabled="editingUsername === 'admin' || editingUsername === currentUser?.username" /><span>Manage users and access</span></label>
             </div>
           </div>
-          <button class="signal-button modal-action" @click="saveUser">{{ editingUsername ? 'Save user changes' : 'Create user' }}</button>
+          <fieldset style="margin-top:16px">
+            <legend>Page access</legend>
+            <label class="rp-toggle-box">
+              <input type="checkbox" :checked="customUserPages" :disabled="currentUserHasCustomPages" @change="useCustomPageAccess" />
+              <span>Choose which pages this user can open</span>
+            </label>
+            <p v-if="customUserPages" class="empty-inline">Operation permissions still apply inside the selected pages.</p>
+            <div v-if="customUserPages" class="field-grid" style="margin-top:10px">
+              <label v-for="page in delegablePages" :key="page" class="rp-toggle-box">
+                <input v-model="userPages" type="checkbox" :value="page" :disabled="editingOwnAccess && page === 'users'" />
+                <span>{{ pageTitles[page] }}</span>
+              </label>
+            </div>
+          </fieldset>
+          <button class="signal-button modal-action" :disabled="!canSubmitUserAccess" @click="saveUser">{{ editingUsername ? 'Save user changes' : 'Create user' }}</button>
         </section>
       </div>
 

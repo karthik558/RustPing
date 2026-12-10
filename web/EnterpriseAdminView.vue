@@ -4,6 +4,7 @@ import CustomSelect from './CustomSelect.vue'
 
 const props = defineProps({
   canManageUsers: { type: Boolean, default: false },
+  canManageIdentityProviders: { type: Boolean, default: false },
   canManageSettings: { type: Boolean, default: false },
   canViewLogs: { type: Boolean, default: false }
 })
@@ -220,7 +221,7 @@ onMounted(() => {
     </div>
 
     <template v-if="activeTab === 'oidc'">
-      <section v-if="canManageUsers" class="panel" style="margin-bottom:16px">
+      <section v-if="canManageIdentityProviders" class="panel" style="margin-bottom:16px">
         <div class="panel-title">
           <div>
             <small>SINGLE SIGN-ON WITH PKCE (S256)</small>
@@ -256,7 +257,7 @@ onMounted(() => {
             <span class="mono">{{ p.issuer_url || p.authorization_endpoint }}</span>
             <span class="mono">{{ p.client_id }}</span>
             <span class="mono">{{ p.enabled ? 'enabled' : 'disabled' }}</span>
-            <span class="row-action-btns"><button v-if="canManageUsers" class="outline-button compact danger-button" @click="deleteOidc(p.id)">Remove</button></span>
+            <span class="row-action-btns"><button v-if="canManageIdentityProviders" class="outline-button compact danger-button" @click="deleteOidc(p.id)">Remove</button></span>
           </div>
           <div v-if="!oidcProviders.length" class="empty-state" style="min-height:90px">
             <strong>No OIDC SSO providers configured</strong>

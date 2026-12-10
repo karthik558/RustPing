@@ -342,7 +342,11 @@ pub fn evaluate_alert_rules_with_channels(
                     match status_opt {
                         None => EvalOutcome::MissingData("Missing status"),
                         Some(actual) => {
-                            let explicitly_targeted = actual.eq_ignore_ascii_case(expected);
+                            let explicitly_targeted = if expected.eq_ignore_ascii_case("Warning or Down") {
+                                matches!(actual, "Warning" | "Down")
+                            } else {
+                                actual.eq_ignore_ascii_case(expected)
+                            };
                             let matched = if rule.operator.eq_ignore_ascii_case("ne") {
                                 !explicitly_targeted
                             } else {
@@ -554,6 +558,47 @@ pub fn evaluate_alert_rules_with_channels(
 mod tests {
     use super::*;
     use crate::models::{Device, SensorType};
+
+    #[test]
+    fn sensor_attention_rule_fires_once_and_recovers_on_healthy_reading() {
+        let db = Database::new(":memory:").unwrap();
+        let key = "core:HostCpu@native_cpu";
+        let mut dev = Device {
+            id: Some("host-id".into()),
+            name: "Host".into(),
+            ip: "192.0.2.20".into(),
+            health_status: Some("Up".into()),
+            ..Default::default()
+        };
+        db.save_alert_rule(&AlertRule {
+            name: "CPU alert".into(),
+            enabled: true,
+            device_id: dev.id.clone(),
+            sensor_key: Some(key.into()),
+            metric: "sensor_status".into(),
+            operator: "eq".into(),
+            threshold_text: Some("Warning or Down".into()),
+            consecutive_breaches: 1,
+            ..Default::default()
+        }).unwrap();
+
+        let start = Utc::now();
+        for (tick, reading, expected) in [
+            (0, "Warning · CPU utilization 92.0%", Some(false)),
+            (1, "Down · Collection failed", None),
+            (2, "Paused", None),
+            (3, "Up · CPU utilization 50.0%", Some(true)),
+            (4, "Down · Collection failed", Some(false)),
+        ] {
+            dev.sensor_readings.insert(key.into(), reading.into());
+            let events = evaluate_alert_rules(
+                &db, std::slice::from_ref(&dev), &HashMap::new(), false,
+                start + ChronoDuration::minutes(tick * 30),
+            );
+            assert_eq!(events.len(), usize::from(expected.is_some()), "{reading}");
+            assert_eq!(events.first().map(|event| event.recovered), expected, "{reading}");
+        }
+    }
 
     #[test]
     fn sustained_breaches_and_transferred_volume_rules_trigger_and_recover() {

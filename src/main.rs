@@ -16,6 +16,7 @@ mod host_probe;
 mod infra_extensions;
 mod interfaces;
 mod models;
+mod page_access;
 mod netflow;
 mod sla;
 mod probe_agent;
@@ -669,13 +670,24 @@ impl<'r> FromRequest<'r> for Auth {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
+        let authorize = |user: User| {
+            if page_access::authorizes(
+                &user.permissions,
+                request.uri().path().as_str(),
+                matches!(request.method(), rocket::http::Method::Get | rocket::http::Method::Head),
+            ) {
+                Outcome::Success(Auth(user))
+            } else {
+                Outcome::Error((Status::Forbidden, ()))
+            }
+        };
         let db = request
             .rocket()
             .state::<Database>()
             .expect("managed database");
         if let Some(cookie) = request.cookies().get("auth") {
             return match db.session_user(cookie.value()) {
-                Ok(Some(user)) => Outcome::Success(Auth(user)),
+                Ok(Some(user)) => authorize(user),
                 Ok(None) => Outcome::Error((Status::Unauthorized, ())),
                 Err(_) => Outcome::Error((Status::InternalServerError, ())),
             };
@@ -687,7 +699,7 @@ impl<'r> FromRequest<'r> for Auth {
             .or_else(|| request.headers().get_one("X-Service-Token"));
         if let Some(raw_tok) = bearer_opt {
             return match db.authenticate_service_token(raw_tok) {
-                Ok(Some(user)) => Outcome::Success(Auth(user)),
+                Ok(Some(user)) => authorize(user),
                 Ok(None) => Outcome::Error((Status::Unauthorized, ())),
                 Err(_) => Outcome::Error((Status::InternalServerError, ())),
             };
@@ -718,6 +730,23 @@ permission_guard!(ManageUsers, manage_users);
 permission_guard!(ManageSettings, manage_settings);
 permission_guard!(ManageDevices, manage_devices);
 permission_guard!(ViewLogs, view_logs);
+
+struct ManageAlerts(User);
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for ManageAlerts {
+    type Error = ();
+
+    async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, ()> {
+        request.guard::<Auth>().await.and_then(|Auth(user)| {
+            if user.permissions.can_manage_alerts() {
+                Outcome::Success(ManageAlerts(user))
+            } else {
+                Outcome::Error((Status::Forbidden, ()))
+            }
+        })
+    }
+}
 
 async fn check_user_or_fallback(request: &Request<'_>, perm: fn(&User) -> bool) -> Result<bool, Status> {
     match request.guard::<Auth>().await {
@@ -1548,9 +1577,9 @@ async fn change_password(
 }
 
 #[get("/api/users")]
-async fn get_users(_auth: ManageUsers, db: &State<Database>) -> Json<Vec<User>> {
+async fn get_users(auth: ManageUsers, db: &State<Database>) -> Json<Vec<User>> {
     match db.get_users() {
-        Ok(users) => Json(users),
+        Ok(users) => Json(users.into_iter().filter(|user| can_manage_account(&auth.0, user)).collect()),
         Err(_) => Json(vec![]),
     }
 }
@@ -1575,6 +1604,14 @@ async fn create_user(
 ) -> Result<Json<User>, Status> {
     if user_req.username.trim().is_empty() || user_req.password.is_empty() {
         return Err(Status::BadRequest);
+    }
+    if !page_access::valid(&user_req.permissions) {
+        return Err(Status::BadRequest);
+    }
+    if !page_access::can_delegate(&_auth.0.permissions, &user_req.permissions)
+        || !can_delegate_sites(&_auth.0, &user_req.allowed_sites)
+    {
+        return Err(Status::Forbidden);
     }
     let role = UserRole::from_str(&user_req.role);
     match db.add_user_with_sites(
@@ -1626,12 +1663,22 @@ async fn update_user_api(
     db: &State<Database>,
 ) -> Result<Json<User>, Status> {
     let req = user_req.into_inner();
+    if !page_access::valid(&req.permissions) {
+        return Err(Status::BadRequest);
+    }
+    if !page_access::can_delegate(&auth.0.permissions, &req.permissions) {
+        return Err(Status::Forbidden);
+    }
+    if req.allowed_sites.as_ref().is_some_and(|sites| !can_delegate_sites(&auth.0, sites)) {
+        return Err(Status::Forbidden);
+    }
+    check_user_target(&auth.0, username, db)?;
     let email = if req.email.trim().is_empty() {
         format!("{username}@rustping.local")
     } else {
         req.email.trim().to_string()
     };
-    if !req.permissions.manage_users
+    if (!req.permissions.manage_users || !page_access::allows(&req.permissions, "users"))
         && (username == "admin"
             || username == auth.0.username
             || db.count_user_managers().unwrap_or(0) <= 1)
@@ -1662,6 +1709,32 @@ async fn update_user_api(
     }
 }
 
+fn can_delegate_sites(actor: &User, target_sites: &[String]) -> bool {
+    actor.permissions.pages.is_none()
+        || actor.allowed_sites.is_empty()
+        || actor.allowed_sites.iter().any(|s| s.trim() == "*")
+        || (!target_sites.is_empty() && target_sites.iter().all(|site| {
+            actor.allowed_sites.iter().any(|s| s.trim().eq_ignore_ascii_case(site.trim()))
+        }))
+}
+
+fn can_manage_account(actor: &User, target: &User) -> bool {
+    page_access::can_delegate(&actor.permissions, &target.permissions)
+        && can_delegate_sites(actor, &target.allowed_sites)
+}
+
+fn check_user_target(actor: &User, username: &str, db: &Database) -> Result<(), Status> {
+    if actor.permissions.pages.is_none() {
+        return Ok(());
+    }
+    let target = db.get_users().map_err(|_| Status::InternalServerError)?
+        .into_iter().find(|u| u.username == username).ok_or(Status::NotFound)?;
+    if !can_manage_account(actor, &target) {
+        return Err(Status::Forbidden);
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct AdminResetPasswordReq {
     #[serde(alias = "password")]
@@ -1675,6 +1748,7 @@ async fn admin_reset_user_password(
     req: Json<AdminResetPasswordReq>,
     db: &State<Database>,
 ) -> Result<Json<serde_json::Value>, Status> {
+    check_user_target(&auth.0, username, db)?;
     if req.new_password.trim().is_empty() {
         return Err(Status::BadRequest);
     }
@@ -1703,6 +1777,9 @@ async fn admin_reset_user_password(
 async fn delete_user(_auth: ManageUsers, username: &str, db: &State<Database>) -> Status {
     if username == _auth.0.username {
         return Status::Conflict;
+    }
+    if let Err(status) = check_user_target(&_auth.0, username, db) {
+        return status;
     }
     match db.delete_user(username) {
         Ok(_) => {
@@ -1779,6 +1856,18 @@ fn save_settings(
     settings: Json<SiteSettingsUpdate>,
     db: &State<Database>,
 ) -> Status {
+    let display_change = settings.theme.is_some() || settings.graph_style.is_some()
+        || settings.density.is_some() || settings.refresh_rate.is_some()
+        || settings.time_format.is_some() || settings.nav_layout.is_some()
+        || settings.accent_color.is_some() || settings.bg_style.is_some() || settings.site_name.is_some();
+    let integration_change = settings.webhook_url.is_some() || settings.alert_emails_enabled.is_some()
+        || settings.escalation_minutes.is_some();
+    if (display_change && !page_access::allows(&_auth.0.permissions, "settings"))
+        || (integration_change && !page_access::allows(&_auth.0.permissions, "integrations"))
+    {
+        return Status::Forbidden;
+    }
+
     let settings = settings.into_inner();
     let webhook = settings
         .webhook_url
@@ -2384,6 +2473,7 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
         format!("{}d {}h {}m", seconds / 86_400, (seconds / 3600) % 24, (seconds / 60) % 60)
     });
     let thermal = &telemetry.thermal;
+    let host_temperature = host_probe::host_metric(&telemetry, SensorType::HostThermal, None);
     Json(json!({
         "hostname": hostname,
         "os_name": facts.0,
@@ -2393,6 +2483,8 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
         "cpu_cores": std::thread::available_parallelism().ok().map(|n| n.get()),
         "cpu_percent": telemetry.cpu_percent,
         "thermal_celsius": thermal.celsius,
+        "host_temperature_celsius": host_temperature.value,
+        "host_temperature_status": host_temperature.status(),
         "thermal_peak_celsius": thermal.peak_celsius,
         "thermal_status": thermal.status,
         "thermal_pressure": thermal.pressure,
@@ -3868,7 +3960,7 @@ async fn sync_endpoint_connector_api(
 }
 
 #[get("/api/sso/oidc/providers")]
-async fn list_oidc_providers_api(db: &State<Database>) -> Json<Vec<models::OidcProviderConfig>> {
+async fn list_oidc_providers_api(_auth: Auth, db: &State<Database>) -> Json<Vec<models::OidcProviderConfig>> {
     Json(db.list_oidc_providers().unwrap_or_default())
 }
 
@@ -4038,6 +4130,12 @@ async fn update_user_sites_api(
     req: Json<UpdateUserSitesReq>,
     db: &State<Database>,
 ) -> Status {
+    if let Err(status) = check_user_target(&auth.0, username, db) {
+        return status;
+    }
+    if !can_delegate_sites(&auth.0, &req.allowed_sites) {
+        return Status::Forbidden;
+    }
     match db.update_user_sites(username, &req.allowed_sites) {
         Ok(true) => {
             let _ = db.log_audit(&auth.0.email, "UPDATE_USER_SITES", &format!("{username} -> {:?}", req.allowed_sites));
@@ -4075,6 +4173,11 @@ async fn create_service_identity_api(
     }
     let role = UserRole::from_str(&body.role);
     let perms = body.permissions.unwrap_or_else(|| UserPermissions::for_role(&role));
+    if !page_access::valid(&perms) || !page_access::can_delegate(&auth.0.permissions, &perms)
+        || !can_delegate_sites(&auth.0, &body.allowed_sites)
+    {
+        return Err((Status::Forbidden, Json(json!({ "error": "Service identity access exceeds delegated permissions" }))));
+    }
     let (identity, token) = db
         .create_service_identity(
             &body.name,
@@ -5783,15 +5886,19 @@ fn render_public_custom_dashboard(
 }
 
 #[get("/api/alert-rules")]
-async fn get_alert_rules_api(_auth: Auth, db: &State<Database>) -> Json<serde_json::Value> {
-    let rules = db.get_alert_rules().unwrap_or_default();
+async fn get_alert_rules_api(auth: Auth, db: &State<Database>) -> Json<serde_json::Value> {
+    let rules = if page_access::allows(&auth.0.permissions, "alerts") {
+        db.get_alert_rules().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let states = db.get_alert_rule_states().unwrap_or_default();
     Json(json!({ "rules": rules, "states": states }))
 }
 
 #[post("/api/alert-rules", data = "<rule>")]
 async fn create_alert_rule_api(
-    auth: ManageSettings,
+    auth: ManageAlerts,
     rule: Json<AlertRule>,
     db: &State<Database>,
 ) -> Result<Json<AlertRule>, Status> {
@@ -5812,7 +5919,7 @@ async fn create_alert_rule_api(
 
 #[put("/api/alert-rules/<id>", data = "<rule>")]
 async fn update_alert_rule_api(
-    auth: ManageSettings,
+    auth: ManageAlerts,
     id: &str,
     rule: Json<AlertRule>,
     db: &State<Database>,
@@ -5827,7 +5934,7 @@ async fn update_alert_rule_api(
 }
 
 #[delete("/api/alert-rules/<id>")]
-async fn delete_alert_rule_api(auth: ManageSettings, id: &str, db: &State<Database>) -> Status {
+async fn delete_alert_rule_api(auth: ManageAlerts, id: &str, db: &State<Database>) -> Status {
     match db.delete_alert_rule(id) {
         Ok(_) => {
             let _ = db.log_audit(&auth.0.email, "DELETE_ALERT_RULE", id);
@@ -7672,6 +7779,51 @@ mod e2e_tests {
     }
 
     #[rocket::async_test]
+    async fn custom_page_access_enforces_permissions_and_independent_alert_management() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        let response = client.post("/api/users").json(&json!({
+            "username": "alert-operator",
+            "email": "alerts@rustping.local",
+            "password": "test-alert-operator-password",
+            "role": "Operator",
+            "permissions": {
+                "manage_devices": true, "view_logs": true, "manage_settings": false,
+                "manage_users": false, "manage_alerts": true,
+                "pages": ["dashboard", "alerts"]
+            }
+        })).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        assert_eq!(
+            client.post("/api/login").json(&json!({
+                "username": "alert-operator", "password": "test-alert-operator-password"
+            })).dispatch().await.status(),
+            Status::Ok
+        );
+        let user: User = client.get("/api/session").dispatch().await.into_json().await.unwrap();
+        assert_eq!(user.permissions.pages, Some(vec!["dashboard".into(), "alerts".into()]));
+
+        for path in ["/devices", "/api/host-traffic", "/api/alert-rules"] {
+            assert_eq!(client.get(path).dispatch().await.status(), Status::Ok, "{path}");
+        }
+        for path in ["/system_info", "/logs_json", "/api/users", "/detect_subnet", "/api/discovery/probe-hosts"] {
+            assert_eq!(client.get(path).dispatch().await.status(), Status::Forbidden, "{path}");
+        }
+        assert_eq!(
+            client.post("/devices").json(&json!({"name":"Blocked", "ip":"192.0.2.44"})).dispatch().await.status(),
+            Status::Forbidden
+        );
+        let response = client.post("/api/alert-rules").json(&json!({
+            "name": "CPU warning", "metric": "sensor_status", "operator": "eq",
+            "threshold_text": "Warning or Down", "sensor_key": "core:HostCpu",
+            "notify_email": true, "notify_webhook": true, "enabled": true
+        })).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let rule: AlertRule = response.into_json().await.unwrap();
+        assert!(rule.notify_email && rule.notify_webhook);
+    }
+
+    #[rocket::async_test]
     async fn native_host_onboarding_collects_and_persists_selected_channels() {
         let client = create_test_client().await;
         login_test_admin(&client).await;
@@ -7737,9 +7889,12 @@ mod e2e_tests {
         let mut inventory = host_probe::collect_host_inventory().await;
         inventory.identity.hostname = "remote-lab".into();
         inventory.identity.ip = "192.0.2.55".into();
-        inventory.telemetry.thermal.sensors = vec![host_probe::ThermalSensorReading {
-            name: "CPU Package".into(), celsius: 91.0,
-        }];
+        inventory.telemetry.thermal.sensors = vec![
+            host_probe::ThermalSensorReading { name: "CPU Package".into(), celsius: 91.0 },
+            host_probe::ThermalSensorReading { name: "GPU Die".into(), celsius: 95.0 },
+            host_probe::ThermalSensorReading { name: "NAND".into(), celsius: 55.0 },
+        ];
+        inventory.telemetry.thermal.peak_celsius = 95.0;
         inventory.telemetry.thermal.pressure.clear();
         let heartbeat = json!({
             "id": "test-probe", "name": "Test Probe", "location": "Lab",
@@ -7755,7 +7910,10 @@ mod e2e_tests {
         assert_eq!(response.status(), Status::Ok);
         let inventory: models::DeepDiscoveryResult = response.into_json().await.unwrap();
         assert_eq!(inventory.hostname, "remote-lab");
-        let thermal = inventory.objects.iter().find(|o| o.name == "CPU Package").unwrap();
+        let mut thermals = inventory.objects.iter().filter(|o| o.kind == "thermal");
+        let thermal = thermals.next().unwrap();
+        assert_eq!(thermal.name, "Host temperature");
+        assert!(thermals.next().is_none());
         assert_eq!(thermal.status, "warning");
         assert!(thermal.detail.contains("91.0 °C"));
         let payload = json!({

@@ -233,8 +233,12 @@ pub fn summarize_thermal_readings(
 }
 
 fn is_core_die_label(label: &str) -> bool {
+    is_cpu_temperature_label(label) || label.to_ascii_lowercase().contains("die")
+}
+
+fn is_cpu_temperature_label(label: &str) -> bool {
     let low = label.to_ascii_lowercase();
-    low.contains("tdie") || low.contains("cpu") || low.contains("soc") || low.contains("die")
+    low.contains("tdie") || low.contains("cpu") || low.contains("soc") || low.contains("coretemp") || low.contains("k10temp")
 }
 
 #[cfg(target_os = "macos")]
@@ -799,7 +803,11 @@ pub fn host_metric(
                     .find(|p| p.name == name)
                     .map(|p| p.celsius)
             } else {
-                Some(snapshot.thermal.peak_celsius).filter(|v| *v > 0.0)
+                snapshot.thermal.sensors.iter()
+                    .filter(|sensor| is_cpu_temperature_label(&sensor.name))
+                    .map(|sensor| sensor.celsius)
+                    .max_by(f64::total_cmp)
+                    .or_else(|| Some(snapshot.thermal.peak_celsius).filter(|v| *v > 0.0))
             };
             (
                 "Temperature",

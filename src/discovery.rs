@@ -105,12 +105,7 @@ pub fn discover_host_hardware(inventory: &HostInventory) -> Vec<DiscoveredObject
         let name = if volume.primary { format!("Primary volume {}", volume.mount) } else { volume.label.clone() };
         add("disk", "disk", &name, SensorType::HostDisk, Some(&volume.mount), volume.primary);
     }
-    if telemetry.thermal.sensors.is_empty() {
-        add("thermal", "thermal", "System temperature", SensorType::HostThermal, None, false);
-    }
-    for thermal in &telemetry.thermal.sensors {
-        add("thermal", "thermal", &thermal.name, SensorType::HostThermal, Some(&thermal.name), true);
-    }
+    add("thermal", "thermal", "Host temperature", SensorType::HostThermal, None, true);
     objects
 }
 

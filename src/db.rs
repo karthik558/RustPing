@@ -1621,7 +1621,7 @@ impl Database {
         for row in rows {
             if let Ok(perms_str) = row {
                 if let Ok(perms) = serde_json::from_str::<UserPermissions>(&perms_str) {
-                    if perms.manage_users {
+                    if perms.manage_users && crate::page_access::allows(&perms, "users") {
                         count += 1;
                     }
                 }

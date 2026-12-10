@@ -371,6 +371,11 @@ pub struct UserPermissions {
     pub view_logs: bool,
     pub manage_settings: bool,
     pub manage_users: bool,
+    /// None preserves role-based navigation. A list restricts access to the named pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manage_alerts: Option<bool>,
 }
 
 impl Default for UserPermissions {
@@ -380,11 +385,18 @@ impl Default for UserPermissions {
             view_logs: true,
             manage_settings: true,
             manage_users: true,
+            pages: None,
+            manage_alerts: None,
         }
     }
 }
 
 impl UserPermissions {
+    pub fn can_manage_alerts(&self) -> bool {
+        self.manage_alerts.unwrap_or(self.manage_settings)
+    }
+
+
     pub fn for_role(role: &UserRole) -> Self {
         match role {
             UserRole::Owner | UserRole::Admin => Self::default(),
@@ -393,12 +405,16 @@ impl UserPermissions {
                 view_logs: true,
                 manage_settings: false,
                 manage_users: false,
+                pages: None,
+                manage_alerts: None,
             },
             UserRole::Viewer => Self {
                 manage_devices: false,
                 view_logs: true,
                 manage_settings: false,
                 manage_users: false,
+                pages: None,
+                manage_alerts: None,
             },
         }
     }
