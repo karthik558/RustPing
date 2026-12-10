@@ -369,7 +369,7 @@ function scrollToSection(id) {
       <!-- 8. Appearance, Themes & RBAC -->
       <article id="guide-appearance" class="panel info-content guide-section">
         <div class="guide-section-head">
-          <div><small>08 · APPEARANCE, LIVE PREVIEW &amp; ENTERPRISE AUTH</small><h2>Themes, Accent Colors, Background Tones &amp; Operators</h2></div>
+          <div><small>08 · APPEARANCE, LIVE PREVIEW &amp; ENTERPRISE AUTH</small><h2>Themes, Accent Colors, Background Tones &amp; Users</h2></div>
         </div>
         <div class="guide-grid">
           <div class="guide-step-card">
@@ -382,9 +382,9 @@ function scrollToSection(id) {
             </ul>
           </div>
           <div class="guide-step-card">
-            <h3>Operators, Enterprise Auth &amp; Host System</h3>
+            <h3>Users, Enterprise Auth &amp; Host System</h3>
             <ul>
-              <li><strong>Operators (#/users):</strong> Create <em>Owner, Admin, Operator</em>, or read-only <em>Viewer</em> accounts with server-enforced API permissions.</li>
+              <li><strong>Users (#/users):</strong> Open the <strong>Access</strong> tab to manage <em>Owner, Admin, Operator</em>, and read-only <em>Viewer</em> permissions, or open the <strong>Security</strong> tab to update your account password.</li>
               <li><strong>Enterprise Auth (#/enterprise_admin):</strong> Configure OIDC PKCE single sign-on, site-scoped device boundaries, hashed Service Tokens, and downloadable SQLite backups.</li>
               <li><strong>Status Pages (#/settings) &amp; Host System (#/system_health):</strong> Publish public <code>/status/&lt;slug&gt;</code> pages or inspect host CPU/RAM/disk/temperature telemetry.</li>
             </ul>

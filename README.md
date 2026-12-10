@@ -476,7 +476,7 @@ The console uses session-cookie authentication. Login, public display settings, 
 | **Operator** | ✅ | ✅ | ✅ | ❌ |
 | **Viewer** | ❌ | ✅ | ❌ | ❌ |
 
-Manage users under **Settings → Operators**.
+Manage user access and update account passwords under **Users → Access** and **Users → Security**.
 
 ---
 

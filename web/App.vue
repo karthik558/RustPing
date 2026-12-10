@@ -96,7 +96,7 @@ const pageTitles = {
   integrations: 'Integrations',
   logs: 'Event Stream',
   settings: 'Settings',
-  users: 'Operators',
+  users: 'Users',
   discovery: 'Auto Discovery',
   system_health: 'Host System',
   terms: 'Terms & Conditions',
@@ -143,6 +143,7 @@ function resolveInitialTheme() {
 }
 const theme = ref(resolveInitialTheme())
 const settingsSection = ref('all')
+const usersSection = ref('access')
 watch([route, settingsSection, verifyingSession], ([page, section, verifying]) => {
   if (typeof document === 'undefined' || verifying) return
   const title = page === 'settings' && section === 'smtp' ? 'SMTP Alerts' : pageTitles[page]
@@ -416,6 +417,8 @@ const commandPaletteItems = computed(() => {
     { type: 'nav', label: 'Go to Sensors', icon: CircleGauge, action: () => go('sensors') },
     { type: 'nav', label: 'Go to Network Map', icon: Network, action: () => go('map') },
     ...(perms.view_logs ? [{ type: 'nav', label: 'Go to SLA Reports', icon: BarChart2, action: () => go('reports') }] : []),
+    { type: 'nav', label: 'Go to Users & Access', icon: Users, action: () => { usersSection.value = 'access'; go('users'); } },
+    { type: 'nav', label: 'Change Account Password', icon: ShieldCheck, action: () => { usersSection.value = 'security'; go('users'); } },
     { type: 'nav', label: 'Go to System Telemetry', icon: Cpu, action: () => go('system_health') },
     { type: 'nav', label: 'Go to Auto Discovery', icon: Search, action: () => go('discovery') },
     { type: 'action', label: 'Toggle Light/Dark Theme', icon: Sun, action: () => toggleTheme() },
@@ -2989,6 +2992,7 @@ async function logout() {
   statusPages.value = []
   editStatusPage()
   appUsers.value = []
+  usersSection.value = 'access'
   devices.value = []
   logs.value = []
   systemLogs.value = []
@@ -3192,12 +3196,12 @@ async function saveUser() {
     if (!res.ok) throw new Error()
     appUsers.value.push(await res.json())
   } catch {
-    flash('Could not create the operator.')
+    flash('Could not create user.')
     return
   }
   Object.assign(userForm, { username: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
   showUserModal.value = false
-  flash('Operator created successfully in database.')
+  flash('User created successfully in database.')
 }
 
 async function deleteUser(index) {
@@ -3207,15 +3211,15 @@ async function deleteUser(index) {
     flash('Cannot delete the primary admin user.')
     return
   }
-  if (!(await askConfirm({ title: 'Delete Operator', message: `Remove operator "${user.username}"?`, confirmText: 'Delete', danger: true }))) return
+  if (!(await askConfirm({ title: 'Delete User', message: `Remove user "${user.username}"?`, confirmText: 'Delete', danger: true }))) return
 
   try {
     const response = await fetch(`/api/users/${encodeURIComponent(user.username)}`, { method: 'DELETE' })
     if (!response.ok) throw new Error()
-  } catch { flash('Could not delete the operator.'); return }
+  } catch { flash('Could not delete user.'); return }
 
   appUsers.value.splice(index, 1)
-  flash(`Operator ${user.username} deleted from database.`)
+  flash(`User ${user.username} deleted from database.`)
 }
 
 async function changeUserPassword() {
@@ -3584,7 +3588,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="nav-secondary" role="group" aria-label="System and administration">
               <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
-              <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
+              <button :class="{active: route === 'users'}" title="Users" @click="usersSection = 'access'; go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Users</span></button>
               <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
               <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
               <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
@@ -3635,7 +3639,7 @@ onBeforeUnmount(() => {
                 </button>
                 <div v-if="openTopMenu === 'system'" class="topbar-dropdown" role="menu">
                   <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'settings'}" @click="settingsSection = 'all'; go('settings')"><Settings :size="15" /><span>Settings</span></button>
-                  <button v-if="currentUser?.permissions?.manage_users" type="button" :class="{active: route === 'users'}" @click="go('users')"><Users :size="15" /><span>Operators</span></button>
+                  <button type="button" :class="{active: route === 'users'}" @click="usersSection = 'access'; go('users')"><Users :size="15" /><span>Users</span></button>
                   <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'integrations'}" @click="go('integrations')"><Webhook :size="15" /><span>Integrations</span></button>
                   <div class="topbar-dropdown-divider"></div>
                   <button type="button" :class="{active: route === 'ha_cluster'}" @click="go('ha_cluster')"><ShieldCheck :size="15" /><span>HA &amp; Probes</span></button>
@@ -5489,14 +5493,13 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'settings'">
               <div class="page-title">
-                <div><h1>Settings &amp; SMTP</h1><p>Configure interface options, SMTP email alerts, and operator security.</p></div>
+                <div><h1>Settings &amp; SMTP</h1><p>Configure interface options, appearance, status pages, and SMTP email alerts.</p></div>
               </div>
               <div class="view-switch-bar" style="margin-bottom: 18px;">
                 <button :class="{active: settingsSection === 'all'}" @click="settingsSection = 'all'">All Settings</button>
                 <button :class="{active: settingsSection === 'smtp'}" @click="settingsSection = 'smtp'">SMTP &amp; Email Alerts</button>
                 <button :class="{active: settingsSection === 'appearance'}" @click="settingsSection = 'appearance'">Appearance &amp; Polling</button>
                 <button v-if="currentUser?.permissions?.manage_settings" :class="{active: settingsSection === 'status-pages'}" @click="settingsSection = 'status-pages'">Status Pages</button>
-                <button :class="{active: settingsSection === 'security'}" @click="settingsSection = 'security'">Security</button>
               </div>
               <section class="settings-grid">
                 <article v-if="settingsSection === 'status-pages' && currentUser?.permissions?.manage_settings" class="panel full-width">
@@ -5697,25 +5700,23 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
-                <!-- Change Password -->
-                <article v-if="settingsSection === 'all' || settingsSection === 'security'" class="panel full-width">
-                  <div class="panel-title"><div><small>CREDENTIALS</small><h2>Account &amp; Password Security</h2></div></div>
-                  <div class="field-grid">
-                    <label>Current Password<input v-model="changePasswordForm.old_password" type="password" placeholder="••••••••" /></label>
-                    <label>New Password<input v-model="changePasswordForm.new_password" type="password" placeholder="••••••••" /></label>
-                    <label style="grid-column: span 2">Confirm New Password<input v-model="changePasswordForm.confirm_password" type="password" placeholder="••••••••" /></label>
-                  </div>
-                  <div style="margin-top: 15px; display: flex; align-items: center; justify-content: flex-end;">
-                    <button class="signal-button compact" @click="changeUserPassword">Update Password</button>
-                  </div>
-                </article>
               </section>
             </template>
 
             <template v-else-if="route === 'users'">
-              <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true">Add operator</button></div>
-              <section class="data-table">
-                <div class="table-row table-head" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px"><span>Operator</span><span>Role</span><span>Permissions</span><span style="text-align:right">Actions</span></div>
+              <div class="page-title">
+                <div>
+                  <h1>Users</h1>
+                  <p>Manage user access rights and account password security.</p>
+                </div>
+                <button v-if="usersSection === 'access' && currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true">Add user</button>
+              </div>
+              <div class="view-switch-bar" style="margin-bottom: 18px;">
+                <button :class="{active: usersSection === 'access'}" @click="usersSection = 'access'">Access</button>
+                <button :class="{active: usersSection === 'security'}" @click="usersSection = 'security'">Security</button>
+              </div>
+              <section v-if="usersSection === 'access' && currentUser?.permissions?.manage_users" class="data-table">
+                <div class="table-row table-head" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px"><span>User</span><span>Role</span><span>Access</span><span style="text-align:right">Actions</span></div>
                 <div v-for="(user, index) in appUsers" :key="user.username" class="table-row" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px">
                   <span class="device-cell"><i></i><b>{{ user.username }}</b></span>
                   <span>{{ user.role }}</span>
@@ -5724,9 +5725,47 @@ onBeforeUnmount(() => {
                     <b v-if="user.permissions?.view_logs">View Logs</b>
                     <b v-if="user.permissions?.manage_settings">Modify Settings</b>
                     <b v-if="user.permissions?.manage_users">Manage Users</b>
+                    <b v-if="!user.permissions?.manage_devices && !user.permissions?.view_logs && !user.permissions?.manage_settings && !user.permissions?.manage_users">Dashboard Only</b>
                   </span>
-                  <span class="row-action-btns"><button v-if="currentUser?.permissions?.manage_users && user.username !== 'admin'" class="outline-button compact danger-button" @click="deleteUser(index)">Remove</button></span>
+                  <span class="row-action-btns"><button v-if="user.username !== 'admin'" class="outline-button compact danger-button" @click="deleteUser(index)">Remove</button></span>
                 </div>
+              </section>
+              <section v-else-if="usersSection === 'access'" class="settings-grid">
+                <article class="panel full-width">
+                  <div class="panel-title">
+                    <div><small>ACCOUNT PERMISSIONS</small><h2>Your Access Profile</h2></div>
+                    <div class="panel-actions">
+                      <button type="button" class="outline-button compact" @click="usersSection = 'security'">Change Password</button>
+                    </div>
+                  </div>
+                  <div class="field-grid" style="margin-bottom: 14px;">
+                    <div><small style="display:block;color:var(--muted);margin-bottom:4px;">USERNAME</small><strong>{{ currentUser?.username }}</strong></div>
+                    <div><small style="display:block;color:var(--muted);margin-bottom:4px;">ROLE</small><strong>{{ currentUser?.role || 'Viewer' }}</strong></div>
+                  </div>
+                  <div>
+                    <small style="display:block;color:var(--muted);margin-bottom:8px;">GRANTED ACCESS</small>
+                    <span class="sensor-list">
+                      <b v-if="currentUser?.permissions?.manage_devices">Manage Devices</b>
+                      <b v-if="currentUser?.permissions?.view_logs">View Logs</b>
+                      <b v-if="currentUser?.permissions?.manage_settings">Modify Settings</b>
+                      <b v-if="currentUser?.permissions?.manage_users">Manage Users</b>
+                      <b v-if="!currentUser?.permissions?.manage_devices && !currentUser?.permissions?.view_logs && !currentUser?.permissions?.manage_settings && !currentUser?.permissions?.manage_users">Dashboard &amp; Devices (Read-Only)</b>
+                    </span>
+                  </div>
+                </article>
+              </section>
+              <section v-else class="settings-grid">
+                <article class="panel full-width">
+                  <div class="panel-title"><div><small>CREDENTIALS</small><h2>Account &amp; Password Security</h2></div></div>
+                  <div class="field-grid">
+                    <label>Current Password<input v-model="changePasswordForm.old_password" type="password" autocomplete="current-password" placeholder="••••••••" /></label>
+                    <label>New Password<input v-model="changePasswordForm.new_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+                    <label style="grid-column: span 2">Confirm New Password<input v-model="changePasswordForm.confirm_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+                  </div>
+                  <div style="margin-top: 15px; display: flex; align-items: center; justify-content: flex-end;">
+                    <button class="signal-button compact" @click="changeUserPassword">Update Password</button>
+                  </div>
+                </article>
               </section>
             </template>
 
@@ -5942,11 +5981,11 @@ onBeforeUnmount(() => {
       <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false">
         <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
           <div class="modal-head">
-            <div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div>
+            <div><small>USER ACCESS</small><h2 id="user-modal-title">Create user</h2></div>
             <button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button>
           </div>
           <div class="field-grid">
-            <label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label>
+            <label>Username<input v-model="userForm.username" placeholder="Username" autocomplete="new-password" /></label>
             <label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label>
             <label style="grid-column:span 2">Role Template
               <CustomSelect v-model="userForm.role" style="margin-top:6px" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" />
@@ -5958,10 +5997,10 @@ onBeforeUnmount(() => {
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_devices" /><span>Manage network devices</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.view_logs" /><span>View and export live event stream</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_settings" /><span>Modify interface and alert settings</span></label>
-              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" /><span>Manage operators and access</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" /><span>Manage users and access</span></label>
             </div>
           </div>
-          <button class="signal-button modal-action" @click="saveUser">Create operator</button>
+          <button class="signal-button modal-action" @click="saveUser">Create user</button>
         </section>
       </div>
 
