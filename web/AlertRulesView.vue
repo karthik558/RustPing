@@ -28,6 +28,7 @@ const form = reactive({
   metric: 'ping_latency_ms',
   operator: 'gt',
   threshold_value: 200,
+  threshold_text: '',
   window_minutes: 60,
   sustained_seconds: 60,
   consecutive_breaches: 2,
@@ -49,7 +50,9 @@ const metrics = [
   { value: 'jitter_ms', label: 'Jitter (ms)' },
   { value: 'packet_loss_pct', label: 'Packet Loss (%)' },
   { value: 'device_down', label: 'Host Reachability Down (1 = down)' },
-  { value: 'channel_value', label: 'Custom Sensor Channel Value' }
+  { value: 'channel_value', label: 'Custom Sensor Channel Value' },
+  { value: 'syslog_severity', label: 'Syslog Severity Level (0=emerg..7=debug)' },
+  { value: 'snmp_trap_oid', label: 'SNMP Trap OID Match' }
 ]
 
 const operatorOptions = [
@@ -107,6 +110,7 @@ function resetForm() {
     metric: 'ping_latency_ms',
     operator: 'gt',
     threshold_value: 200,
+    threshold_text: '',
     window_minutes: 60,
     sustained_seconds: 60,
     consecutive_breaches: 2,
@@ -129,6 +133,7 @@ function editRule(r) {
     metric: r.metric,
     operator: r.operator,
     threshold_value: Number(r.threshold_value),
+    threshold_text: r.threshold_text || '',
     window_minutes: Number(r.window_minutes || 60),
     sustained_seconds: Number(r.sustained_seconds || 0),
     consecutive_breaches: Number(r.consecutive_breaches || 1),
@@ -176,6 +181,7 @@ async function saveRule() {
       metric: form.metric,
       operator: form.operator,
       threshold_value: Number(form.threshold_value),
+      threshold_text: form.threshold_text.trim() || null,
       window_minutes: Number(form.window_minutes || 60),
       sustained_seconds: Number(form.sustained_seconds || 0),
       consecutive_breaches: Math.max(1, Number(form.consecutive_breaches || 1)),
@@ -288,6 +294,9 @@ onMounted(loadAll)
         <label>Threshold Value
           <input type="number" step="0.1" v-model.number="form.threshold_value" />
         </label>
+        <label>Trap OID / Text Filter (Optional)
+          <input v-model="form.threshold_text" placeholder="e.g. 1.3.6.1.6.3.1.1.5.3 or Failed password" />
+        </label>
         <label>Target Scope: Device
           <CustomSelect v-model="form.device_id" min-width="100%" :options="deviceOptions" />
         </label>
@@ -337,7 +346,7 @@ onMounted(loadAll)
         </div>
         <div v-for="r in rules" :key="r.id" class="table-row alert-rule-row">
           <span><b>{{ r.name }}</b></span>
-          <span class="mono">{{ r.metric }} {{ r.operator }} {{ r.threshold_value }}</span>
+          <span class="mono">{{ r.metric }} {{ r.operator }} {{ r.threshold_text || r.threshold_value }}</span>
           <span class="mono">{{ r.sustained_seconds }}s · {{ r.consecutive_breaches }}x · {{ r.window_minutes }}m</span>
           <span class="mono">{{ r.device_category || (r.device_id ? 'Specific Device' : 'All Devices') }}</span>
           <span><em :class="['status-pill', { offline: r.severity === 'critical' && r.enabled, warning: r.severity === 'warning' && r.enabled }]"><i></i>{{ r.enabled ? r.severity : 'off' }}</em></span>

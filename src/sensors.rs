@@ -604,133 +604,345 @@ pub async fn monitor_packet_loss(ip: &str) -> String {
     }
 }
 
-// 15. CPU Load — localhost=real, remote=SNMP or "Agent Required"
+// 15. CPU Load — localhost=measured interval delta (macOS/Linux/Windows), remote=SNMPv2c/v3 hrProcessorLoad enumeration
 pub async fn monitor_cpu_load(ip: &str) -> String {
-    if is_localhost(ip) {
+    let creds = crate::snmpv3::SnmpCredentials::default();
+    monitor_cpu_load_with_creds(ip, 161, &creds).await
+}
+
+fn classify_snmp_err(err: &str) -> &'static str {
+    let l = err.to_ascii_lowercase();
+    if l.contains("auth")
+        || l.contains("digest")
+        || l.contains("decrypt")
+        || l.contains("unknownusername")
+        || l.contains("wrongdigest")
+        || l.contains("unsupported")
+    {
+        "auth_failed"
+    } else if l.contains("permission") || l.contains("authorizationerror") || l.contains("noaccess") {
+        "permission_denied"
+    } else if l.contains("timeout") || l.contains("timed out") || l.contains("refused") || l.contains("unreachable") {
+        "unreachable"
+    } else {
+        "absent_or_error"
+    }
+}
+
+fn use_local_os_collector(ip: &str, port: u16, creds: &crate::snmpv3::SnmpCredentials) -> bool {
+    is_localhost(ip)
+        && port == 161
+        && matches!(creds.version, crate::snmpv3::SnmpVersion::V2c)
+        && (creds.community.is_empty() || creds.community == "public")
+}
+
+pub async fn monitor_cpu_load_with_creds(
+    ip: &str,
+    port: u16,
+    creds: &crate::snmpv3::SnmpCredentials,
+) -> String {
+    if use_local_os_collector(ip, port, creds) {
         return local_cpu().await;
     }
-    let cmd = r#"snmpget -v2c -c public -t 2 -r 1 "$1" 1.3.6.1.2.1.25.3.3.1.2.1 2>/dev/null | awk '{print $NF}'"#;
-    if let Ok(Ok(out)) = timeout(
-        Duration::from_secs(4),
-        Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .arg("rustping")
-            .arg(ip)
-            .output(),
-    )
-    .await
-    {
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if let Ok(pct) = s.parse::<f64>() {
-            return format!("CPU {:.1}% (SNMP)", pct);
+    let host = clean_hostname(ip);
+    let ver_label = match creds.version {
+        crate::snmpv3::SnmpVersion::V3 => "SNMPv3",
+        crate::snmpv3::SnmpVersion::V2c => "SNMPv2c",
+    };
+    match crate::snmpv3::snmp_walk(host, port, creds, &[1, 3, 6, 1, 2, 1, 25, 3, 3, 1, 2], 64).await {
+        Ok(rows) if !rows.is_empty() => {
+            let loads: Vec<f64> = rows.iter().filter_map(|(_, v)| v.as_f64()).collect();
+            if !loads.is_empty() {
+                let avg = loads.iter().sum::<f64>() / loads.len() as f64;
+                return format!("CPU {:.1}% ({} cores, {ver_label})", avg, loads.len());
+            }
+            "WARN (Absent metric: hrProcessorLoad non-numeric)".to_string()
         }
+        Ok(_) => {
+            // Fallback to UCD-SNMP ssCpuIdle (1.3.6.1.4.1.2021.11.11.0)
+            if let Ok(idle) = crate::snmpv3::snmp_get(host, port, creds, &[1, 3, 6, 1, 4, 1, 2021, 11, 11, 0]).await {
+                if let Some(idle_v) = idle.as_f64() {
+                    let busy = (100.0 - idle_v).clamp(0.0, 100.0);
+                    return format!("CPU {:.1}% (UCD {ver_label})", busy);
+                }
+            }
+            "WARN (Absent metric: hrProcessorLoad table empty)".to_string()
+        }
+        Err(e) => match classify_snmp_err(&e) {
+            "auth_failed" => format!("FAIL (SNMP Auth Failed: {e})"),
+            "permission_denied" => format!("FAIL (SNMP Permission Denied: {e})"),
+            "unreachable" => format!("Unreachable ({e})"),
+            _ => "Agent Required (SNMP/SSH)".to_string(),
+        },
     }
-    "Agent Required (SNMP/SSH)".to_string()
 }
 
 async fn local_cpu() -> String {
-    // Both commands emit a percentage or no value when the metric is unavailable.
-    let (cpu_cmd, ram_cmd) = if cfg!(target_os = "macos") {
-        (
-            r#"top -l 1 -s 0 | awk '/CPU usage/ { print 100 - $(NF-1) }'"#,
-            r#"vm_stat | awk -v total="$(sysctl -n hw.memsize)" '/page size of/ { size=$8 } /Pages active|Pages wired down|Pages occupied by compressor/ { used+=$NF } END { if (total>0 && used>0 && size>0) print 100*used*size/total }'"#,
-        )
-    } else {
-        (
-            r#"awk '/^cpu / { total=$2+$3+$4+$5+$6+$7+$8+$9; if (total>0) print 100*(total-$5-$6)/total }' /proc/stat"#,
-            r#"free | awk '/Mem:/{if ($2>0) print 100*$3/$2}'"#,
-        )
-    };
-    async fn percentage(command: &str) -> String {
-        timeout(
+    if cfg!(target_os = "windows") {
+        let script = "$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; $os = Get-CimInstance Win32_OperatingSystem; $ram = 100.0 * ($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / [Math]::Max(1, $os.TotalVisibleMemorySize); Write-Output (\"{0:N1}%|{1:N1}%\" -f $cpu, $ram)";
+        if let Ok(Ok(out)) = timeout(
             Duration::from_secs(5),
-            Command::new("sh")
-                .args(["-c", command])
+            Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
                 .kill_on_drop(true)
                 .output(),
         )
         .await
-        .ok()
-        .and_then(Result::ok)
-        .filter(|out| out.status.success())
-        .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|out| out.trim().parse::<f64>().ok())
-        .filter(|n| (0.0..=100.0).contains(n))
-        .map(|n| format!("{n:.1}%"))
-        .unwrap_or_else(|| "unavailable".into())
-    }
-    let (cpu, ram) = tokio::join!(percentage(cpu_cmd), percentage(ram_cmd));
-    format!("CPU {cpu} | RAM {ram}")
-}
-
-// 16. Disk Space — localhost=real df, remote=SNMP or "Agent Required"
-pub async fn monitor_disk_space(ip: &str) -> String {
-    if is_localhost(ip) {
-        return local_disk().await;
-    }
-    let used_cmd = r#"snmpget -v2c -c public -t 2 -r 1 "$1" 1.3.6.1.2.1.25.2.3.1.6.1 2>/dev/null | awk '{print $NF}'"#;
-    let size_cmd = r#"snmpget -v2c -c public -t 2 -r 1 "$1" 1.3.6.1.2.1.25.2.3.1.5.1 2>/dev/null | awk '{print $NF}'"#;
-    let used: Option<f64> = timeout(
-        Duration::from_secs(4),
-        Command::new("sh")
-            .arg("-c")
-            .arg(used_cmd)
-            .arg("rustping")
-            .arg(ip)
-            .output(),
-    )
-    .await
-    .ok()
-    .and_then(|r| r.ok())
-    .and_then(|o| String::from_utf8(o.stdout).ok())
-    .and_then(|s| s.trim().parse().ok());
-    let size: Option<f64> = timeout(
-        Duration::from_secs(4),
-        Command::new("sh")
-            .arg("-c")
-            .arg(size_cmd)
-            .arg("rustping")
-            .arg(ip)
-            .output(),
-    )
-    .await
-    .ok()
-    .and_then(|r| r.ok())
-    .and_then(|o| String::from_utf8(o.stdout).ok())
-    .and_then(|s| s.trim().parse().ok());
-    if let (Some(u), Some(s)) = (used, size) {
-        if s > 0.0 {
-            return format!("{:.0}% free (SNMP)", ((s - u) / s * 100.0).round());
+        {
+            if out.status.success() {
+                let txt = String::from_utf8_lossy(&out.stdout);
+                if let Some((c, r)) = txt.trim().split_once('|') {
+                    return format!("CPU {c} | RAM {r}");
+                }
+            }
         }
+        return "CPU unavailable | RAM unavailable".into();
     }
-    "Agent Required (SNMP/SSH)".to_string()
+
+    if cfg!(target_os = "linux") {
+        let read_linux_stat = || -> Option<(u64, u64)> {
+            let s = std::fs::read_to_string("/proc/stat").ok()?;
+            let line = s.lines().find(|l| l.starts_with("cpu "))?;
+            let nums: Vec<u64> = line
+                .split_whitespace()
+                .skip(1)
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            if nums.len() < 4 {
+                return None;
+            }
+            let total: u64 = nums.iter().sum();
+            let idle = nums[3].saturating_add(*nums.get(4).unwrap_or(&0));
+            Some((total, idle))
+        };
+        let cpu_str = match read_linux_stat() {
+            Some((t1, i1)) => {
+                sleep(Duration::from_millis(200)).await;
+                match read_linux_stat() {
+                    Some((t2, i2)) if t2 > t1 => {
+                        let dt = (t2 - t1) as f64;
+                        let di = i2.saturating_sub(i1) as f64;
+                        let busy = ((dt - di) / dt * 100.0).clamp(0.0, 100.0);
+                        format!("{busy:.1}%")
+                    }
+                    _ => "unavailable".into(),
+                }
+            }
+            None => "unavailable".into(),
+        };
+        let ram_str = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|txt| {
+                let mut total_kb = None;
+                let mut avail_kb = None;
+                for line in txt.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        total_kb = rest.split_whitespace().next()?.parse::<f64>().ok();
+                    } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                        avail_kb = rest.split_whitespace().next()?.parse::<f64>().ok();
+                    }
+                }
+                match (total_kb, avail_kb) {
+                    (Some(t), Some(a)) if t > 0.0 => Some(format!("{:.1}%", ((t - a) / t * 100.0).clamp(0.0, 100.0))),
+                    _ => None,
+                }
+            })
+            .unwrap_or_else(|| "unavailable".into());
+        return format!("CPU {cpu_str} | RAM {ram_str}");
+    }
+
+    // macOS: sample top -l 2 -n 0 -s 1 so we use the second delta measurement instead of an unmeasured snapshot.
+    let cpu_fut = timeout(
+        Duration::from_secs(5),
+        Command::new("sh")
+            .args([
+                "-c",
+                r#"top -l 2 -n 0 -s 1 | awk '/CPU usage/ { val = 100 - $(NF-1) } END { if (val != "") print val }'"#,
+            ])
+            .kill_on_drop(true)
+            .output(),
+    );
+    let ram_fut = timeout(
+        Duration::from_secs(5),
+        Command::new("sh")
+            .args([
+                "-c",
+                r#"vm_stat | awk -v total="$(sysctl -n hw.memsize)" '/page size of/ { size=$8 } /Pages active|Pages wired down|Pages occupied by compressor/ { used+=$NF } END { if (total>0 && used>0 && size>0) print 100*used*size/total }'"#,
+            ])
+            .kill_on_drop(true)
+            .output(),
+    );
+    let parse_pct = |res: Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed>| -> String {
+        res.ok()
+            .and_then(Result::ok)
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|out| out.trim().parse::<f64>().ok())
+            .filter(|n| (0.0..=100.0).contains(n))
+            .map(|n| format!("{n:.1}%"))
+            .unwrap_or_else(|| "unavailable".into())
+    };
+    let (cpu_res, ram_res) = tokio::join!(cpu_fut, ram_fut);
+    format!("CPU {} | RAM {}", parse_pct(cpu_res), parse_pct(ram_res))
 }
 
-async fn local_disk() -> String {
-    let out = timeout(
-        Duration::from_secs(3),
-        Command::new("sh")
-            .arg("-c")
-            .arg("df -H / | tail -1 | awk '{print $4, $5}'")
-            .output(),
-    )
-    .await;
-    if let Ok(Ok(o)) = out {
-        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-        let parts: Vec<&str> = s.split_whitespace().collect();
-        if parts.len() >= 2 {
-            if let Ok(used_pct) = parts[1].trim_end_matches('%').parse::<f64>() {
-                return format!("{:.0}% free ({} available)", 100.0 - used_pct, parts[0]);
+// 16. Disk Space — localhost=explicit mount path on macOS/Linux/Windows, remote=SNMPv2c/v3 hrStorageTable
+pub async fn monitor_disk_space(ip: &str) -> String {
+    let creds = crate::snmpv3::SnmpCredentials::default();
+    monitor_disk_space_with_creds(ip, 161, &creds, None).await
+}
+
+pub async fn monitor_disk_space_with_creds(
+    ip: &str,
+    port: u16,
+    creds: &crate::snmpv3::SnmpCredentials,
+    disk_path: Option<&str>,
+) -> String {
+    let req_path = disk_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if cfg!(target_os = "windows") { "C:" } else { "/" });
+    if use_local_os_collector(ip, port, creds) {
+        return local_disk_for_path(req_path).await;
+    }
+    let host = clean_hostname(ip);
+    let descrs = match crate::snmpv3::snmp_walk(host, port, creds, &[1, 3, 6, 1, 2, 1, 25, 2, 3, 1, 3], 64).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            return match classify_snmp_err(&e) {
+                "auth_failed" => format!("FAIL (SNMP Auth Failed: {e})"),
+                "permission_denied" => format!("FAIL (SNMP Permission Denied: {e})"),
+                "unreachable" => format!("Unreachable ({e})"),
+                _ => "Agent Required (SNMP/SSH)".to_string(),
+            };
+        }
+    };
+    if descrs.is_empty() {
+        return "WARN (Absent metric: hrStorageTable empty)".to_string();
+    }
+    let allocs = crate::snmpv3::snmp_walk(host, port, creds, &[1, 3, 6, 1, 2, 1, 25, 2, 3, 1, 4], 64).await.unwrap_or_default();
+    let sizes = crate::snmpv3::snmp_walk(host, port, creds, &[1, 3, 6, 1, 2, 1, 25, 2, 3, 1, 5], 64).await.unwrap_or_default();
+    let useds = crate::snmpv3::snmp_walk(host, port, creds, &[1, 3, 6, 1, 2, 1, 25, 2, 3, 1, 6], 64).await.unwrap_or_default();
+
+    let to_map = |rows: Vec<(Vec<u32>, crate::snmpv3::SnmpValue)>| -> std::collections::HashMap<u32, u64> {
+        rows.into_iter()
+            .filter_map(|(oid, val)| Some((*oid.last()?, val.as_u64()?)))
+            .collect()
+    };
+    let alloc_m = to_map(allocs);
+    let size_m = to_map(sizes);
+    let used_m = to_map(useds);
+
+    let explicit_custom = disk_path.map(str::trim).is_some_and(|s| !s.is_empty());
+    let norm = |s: &str| s.trim().trim_end_matches(['/', '\\']).to_ascii_lowercase();
+    let wanted = norm(req_path);
+
+    let mut chosen: Option<(u32, String)> = None;
+    for (oid, val) in &descrs {
+        let Some(&idx) = oid.last() else { continue };
+        let descr = val.display();
+        let d_norm = norm(&descr);
+        let matches = if explicit_custom {
+            d_norm == wanted || descr.trim() == req_path
+        } else {
+            descr.trim() == "/" || size_m.get(&idx).copied().unwrap_or(0) > 0
+        };
+        if matches && size_m.get(&idx).copied().unwrap_or(0) > 0 {
+            let trimmed = descr.trim().to_string();
+            chosen = Some((idx, descr));
+            if explicit_custom || trimmed == "/" {
+                break;
             }
         }
     }
-    "Disk info unavailable".to_string()
+
+    let Some((idx, descr)) = chosen else {
+        return format!("FAIL (SNMP volume '{req_path}' not found)");
+    };
+    let unit = alloc_m.get(&idx).copied().unwrap_or(4096).max(1) as f64;
+    let total_units = size_m.get(&idx).copied().unwrap_or(0) as f64;
+    let used_units = used_m.get(&idx).copied().unwrap_or(0) as f64;
+    if total_units <= 0.0 {
+        return format!("WARN (SNMP volume '{descr}' reported size 0)");
+    }
+    let free_units = (total_units - used_units).max(0.0);
+    let free_pct = (free_units / total_units * 100.0).clamp(0.0, 100.0);
+    let avail_gb = (free_units * unit) / 1_073_741_824.0;
+    let ver_label = match creds.version {
+        crate::snmpv3::SnmpVersion::V3 => "SNMPv3",
+        crate::snmpv3::SnmpVersion::V2c => "SNMPv2c",
+    };
+    format!("{free_pct:.0}% free ({avail_gb:.1} GB free on {descr}, {ver_label})")
 }
 
-// 17. WebSocket — real HTTP 101 Upgrade handshake
+async fn local_disk_for_path(req_path: &str) -> String {
+    if cfg!(target_os = "windows") {
+        let drive = req_path.trim().trim_end_matches(['\\', '/', ':']).to_string();
+        let script = r#"param($d); $v = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $d + ":'"); if (-not $v) { exit 2 }; $pct = 100.0 * $v.FreeSpace / [Math]::Max(1, $v.Size); $gb = $v.FreeSpace / 1GB; Write-Output ("{0:N0}% free ({1:N1} GB available on {2}:)" -f $pct, $gb, $d)"#;
+        let out = timeout(
+            Duration::from_secs(4),
+            Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", script, "-d", &drive])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
+        return match out {
+            Ok(Ok(o)) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+            Ok(Ok(_)) => format!("FAIL (volume not found: {req_path})"),
+            _ => "Disk info unavailable".to_string(),
+        };
+    }
+
+    if std::fs::metadata(req_path).is_err() {
+        return format!("FAIL (volume/path not found: {req_path})");
+    }
+    let out = timeout(
+        Duration::from_secs(3),
+        Command::new("df").args(["-kP", req_path]).kill_on_drop(true).output(),
+    )
+    .await;
+    if let Ok(Ok(o)) = out {
+        if !o.status.success() {
+            return format!("FAIL (df error on {req_path})");
+        }
+        let s = String::from_utf8_lossy(&o.stdout);
+        if let Some(line) = s.lines().nth(1) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 6 {
+                let avail_kb = parts[3].parse::<f64>().ok();
+                let pct_used = parts[4].trim_end_matches('%').parse::<f64>().ok();
+                let mount = parts[5..].join(" ");
+                if let (Some(akb), Some(used_p)) = (avail_kb, pct_used) {
+                    let avail_gb = akb / 1_048_576.0;
+                    return format!(
+                        "{:.0}% free ({:.1} GB available on {})",
+                        (100.0 - used_p).clamp(0.0, 100.0),
+                        avail_gb,
+                        mount
+                    );
+                }
+            }
+        }
+    }
+    format!("FAIL (Disk info unavailable for {req_path})")
+}
+
+// 17. WebSocket — real HTTP 101 Upgrade handshake (preserving full URL path/port/TLS option)
 pub async fn monitor_websocket(input: &str) -> String {
-    check_websocket(input, |url| http_client_for(url.as_str())).await
+    monitor_websocket_with_tls(input, false).await
+}
+
+pub async fn monitor_websocket_with_tls(input: &str, insecure_tls: bool) -> String {
+    check_websocket(input, |url| {
+        let b = http_client_for(url.as_str());
+        if insecure_tls {
+            b.danger_accept_invalid_certs(true)
+        } else {
+            b
+        }
+    })
+    .await
 }
 
 async fn check_websocket(
@@ -919,6 +1131,8 @@ async fn websocket_upgrades_with_and_without_tls() {
             "/CN=localhost",
             "-addext",
             "subjectAltName=DNS:localhost",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE",
             "-keyout",
             "key.pem",
             "-out",

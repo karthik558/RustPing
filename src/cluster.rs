@@ -96,6 +96,67 @@ pub fn verify_cluster_secret(cfg: &ClusterSettings, presented: Option<&str>) -> 
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HaTableContract {
+    pub data_class: String,
+    pub tables: Vec<String>,
+    pub ownership_model: String,
+    pub rpo_description: String,
+    pub rto_description: String,
+    pub notes: String,
+}
+
+pub fn ha_replication_contract(heartbeat_interval_secs: u64, failover_timeout_secs: u64) -> Vec<HaTableContract> {
+    let hb = heartbeat_interval_secs.max(2);
+    let fo = failover_timeout_secs.max(4);
+    vec![
+        HaTableContract {
+            data_class: "Inventory, Rules, Alert States & Probes".into(),
+            tables: vec![
+                "devices".into(), "device_groups".into(), "alert_rules".into(),
+                "alert_rule_states".into(), "device_alert_states".into(), "remote_probes".into(),
+            ],
+            ownership_model: "leader_replicated_snapshot".into(),
+            rpo_description: format!("<= {hb}s (replicated every sync cycle)"),
+            rto_description: format!("{fo}s automatic quorum failover + cache reload"),
+            notes: "Fenced by (term, config_version); includes probe alert transition state & device credentials over authenticated X-Cluster-Secret sync.".into(),
+        },
+        HaTableContract {
+            data_class: "Dashboards, Templates, Schedules & Maintenance".into(),
+            tables: vec![
+                "custom_dashboards".into(), "report_templates".into(),
+                "report_schedules".into(), "maintenance_windows".into(),
+            ],
+            ownership_model: "leader_replicated_snapshot".into(),
+            rpo_description: format!("<= {hb}s"),
+            rto_description: format!("{fo}s (scheduler resumes on promoted leader)"),
+            notes: "Schedule execution claims happen only on active primary leader.".into(),
+        },
+        HaTableContract {
+            data_class: "Recent Observations, Traffic, Tickets & Probe Dedupe".into(),
+            tables: vec![
+                "sensor_logs".into(), "channel_samples".into(),
+                "traffic_ledger".into(), "ingested_probe_results".into(), "tickets".into(),
+            ],
+            ownership_model: "leader_primary_with_recent_tail_replication".into(),
+            rpo_description: format!("<= {hb}s for recent tail window (between-snapshot observations un-replicated until synced)"),
+            rto_description: format!("{fo}s (recent graph, ticket & dedupe continuity)"),
+            notes: "Standby receives bounded recent tail per sync so probe retries stay deduped and recent graphs/tickets remain visible after failover; full multi-month raw history/rollups require SQLite backup/restore.".into(),
+        },
+        HaTableContract {
+            data_class: "Archive Reports, Outbox & Local Accounts".into(),
+            tables: vec![
+                "generated_reports".into(), "notification_outbox".into(),
+                "users".into(), "sessions".into(), "cluster_settings".into(), "cluster_nodes".into(),
+            ],
+            ownership_model: "node_local".into(),
+            rpo_description: "Node-local (periodic backup required for generated report bodies)".into(),
+            rto_description: "Immediate via operator login on standby local admin/operator account".into(),
+            notes: "Users, sessions, cluster secret hash, and advertise URLs remain intentionally node-local so operators can always log in cleanly during partition/recovery.".into(),
+        },
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ClusterStatusResponse {
     pub settings: ClusterSettings,
@@ -112,10 +173,13 @@ pub struct ClusterStatusResponse {
     pub replicated_term: u64,
     pub replication_status: String,
     pub last_replication_utc: Option<String>,
+    pub replication_lag_secs: Option<i64>,
+    pub last_recoverable_obs_utc: Option<String>,
     pub last_replication_error: Option<String>,
     pub failover_ready: bool,
     pub readiness_reason: String,
     pub failure_model: String,
+    pub per_table_contract: Vec<HaTableContract>,
     pub nodes: Vec<ClusterNode>,
     pub events: Vec<ClusterEvent>,
 }
@@ -207,6 +271,8 @@ pub struct ClusterReplicationSnapshot {
     pub report_schedules: Vec<ReportSchedule>,
     pub maintenance_windows: Vec<MaintenanceWindow>,
     pub remote_probes: Vec<ReplicatedProbeRecord>,
+    pub history_tail: serde_json::Value,
+    pub last_recoverable_obs_utc: Option<String>,
 }
 
 pub fn build_replication_snapshot(
@@ -233,6 +299,8 @@ pub fn build_replication_snapshot(
         .and_then(|s| s.parse().ok())
         .unwrap_or(1);
     let probes = db.get_remote_probes().unwrap_or_default();
+    let history_tail = db.export_recent_history_tail(500);
+    let last_recoverable_obs_utc = db.last_recoverable_observation_utc();
     ClusterReplicationSnapshot {
         cluster_id: cfg.cluster_id,
         leader_id,
@@ -255,6 +323,8 @@ pub fn build_replication_snapshot(
             .iter()
             .map(ReplicatedProbeRecord::from_probe)
             .collect(),
+        history_tail,
+        last_recoverable_obs_utc,
     }
 }
 
@@ -290,7 +360,7 @@ pub fn apply_replication_snapshot(
         .cloned()
         .map(ReplicatedProbeRecord::into_probe)
         .collect();
-    db.apply_replicated_state(
+    let applied = db.apply_replicated_state(
         &snap.leader_id,
         snap.leader_term,
         snap.config_version,
@@ -305,7 +375,11 @@ pub fn apply_replication_snapshot(
         &snap.maintenance_windows,
         &probes,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if !snap.history_tail.is_null() {
+        let _ = db.apply_replicated_history_tail(&snap.history_tail);
+    }
+    Ok(applied)
 }
 
 const FAILURE_MODEL_SUMMARY: &str = "Soft lease + monotonic term fencing. Multi-peer clusters require majority quorum (N/2 + 1 reachable nodes) before automatic standby promotion; isolated standbys block promotion, and returning former primaries step down upon higher-term peer responses.";
@@ -373,6 +447,8 @@ pub fn evaluate_cluster_state(
         let _ = db.upsert_cluster_node(&local);
         let nodes = db.get_cluster_nodes().unwrap_or_else(|_| vec![local]);
         let events = db.get_cluster_events().unwrap_or_default();
+        let last_rec = db.last_recoverable_observation_utc();
+        let contract = ha_replication_contract(cfg.heartbeat_interval_secs, cfg.failover_timeout_secs);
         return ClusterStatusResponse {
             local_role: "primary".into(),
             active_leader_id: cfg.node_id.clone(),
@@ -387,10 +463,13 @@ pub fn evaluate_cluster_state(
             replicated_term: rep_term,
             replication_status: "standalone".into(),
             last_replication_utc: last_sync_utc,
+            replication_lag_secs: Some(0),
+            last_recoverable_obs_utc: last_rec,
             last_replication_error: None,
             failover_ready: false,
             readiness_reason: "HA Clustering is disabled (standalone primary)".into(),
             failure_model: FAILURE_MODEL_SUMMARY.into(),
+            per_table_contract: contract,
             settings: cfg,
             nodes,
             events,
@@ -638,6 +717,17 @@ pub fn evaluate_cluster_state(
         )
     };
 
+    let replication_lag_secs = if is_active_leader {
+        Some(0)
+    } else {
+        last_sync_utc
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| (now - d.with_timezone(&Utc)).num_seconds().max(0))
+    };
+    let last_recoverable_obs_utc = db.last_recoverable_observation_utc();
+    let per_table_contract = ha_replication_contract(cfg.heartbeat_interval_secs, cfg.failover_timeout_secs);
+
     ClusterStatusResponse {
         local_role: if is_active_leader { "primary" } else { "standby" }.into(),
         active_leader_id: leader_id,
@@ -652,10 +742,13 @@ pub fn evaluate_cluster_state(
         replicated_term: rep_term,
         replication_status,
         last_replication_utc: last_sync_utc,
+        replication_lag_secs,
+        last_recoverable_obs_utc,
         last_replication_error: last_sync_err,
         failover_ready,
         readiness_reason,
         failure_model: FAILURE_MODEL_SUMMARY.into(),
+        per_table_contract,
         settings: cfg,
         nodes,
         events,

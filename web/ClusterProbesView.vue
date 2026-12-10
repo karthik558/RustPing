@@ -12,6 +12,7 @@ const props = defineProps({
 const emit = defineEmits(['flash', 'probesUpdated'])
 
 const clusterStatus = ref(null)
+const schedulerHealth = ref(null)
 const probes = ref([])
 const loading = ref(false)
 const savingCluster = ref(false)
@@ -62,10 +63,14 @@ function formatShortTs(iso) {
 async function loadAll() {
   loading.value = true
   try {
-    const [cRes, pRes] = await Promise.all([
+    const [cRes, pRes, sRes] = await Promise.all([
       fetch('/api/cluster/status'),
-      fetch('/api/probes')
+      fetch('/api/probes'),
+      fetch('/api/system/scheduler-health')
     ])
+    if (sRes.ok) {
+      schedulerHealth.value = await sRes.json()
+    }
     if (cRes.ok) {
       const c = await cRes.json()
       clusterStatus.value = c
@@ -256,8 +261,58 @@ onMounted(loadAll)
       <strong style="color:var(--ink)">Cluster Failure Model &amp; Sync Health:</strong>
       {{ clusterStatus.failure_model }}
       <span v-if="clusterStatus.last_replication_utc" class="mono"> · Last sync: {{ clusterStatus.last_replication_utc }}</span>
+      <span v-if="clusterStatus.replication_lag_secs !== null && clusterStatus.replication_lag_secs !== undefined" class="mono"> · Lag: {{ clusterStatus.replication_lag_secs }}s</span>
+      <span v-if="clusterStatus.last_recoverable_obs_utc" class="mono"> · Last recoverable obs: {{ clusterStatus.last_recoverable_obs_utc }}</span>
       <span v-if="clusterStatus.last_replication_error" style="color:var(--danger)"> · Sync Error: {{ clusterStatus.last_replication_error }}</span>
     </div>
+
+    <section v-if="schedulerHealth" class="panel" style="margin-bottom:16px">
+      <div class="panel-title">
+        <div>
+          <small>SCHEDULER OBSERVABILITY &amp; SLOW-TARGET ISOLATION</small>
+          <h2>Polling, Report &amp; Ingest Pipeline Health</h2>
+        </div>
+      </div>
+      <div class="metric-grid" style="margin-bottom:0">
+        <article>
+          <div><small>LAST POLL DURATION</small><strong>{{ schedulerHealth.last_poll_duration_ms || 0 }} ms</strong></div>
+          <p>Due lag: <b>{{ schedulerHealth.scheduler_lag_ms || 0 }} ms</b> · Budget: {{ schedulerHealth.slow_target_budget_ms || 12000 }} ms</p>
+        </article>
+        <article>
+          <div><small>IN-FLIGHT / SLOW TARGETS</small><strong>{{ schedulerHealth.in_flight_polls || 0 }} / {{ schedulerHealth.slow_targets_isolated || 0 }}</strong></div>
+          <p>Queue depth: <b>{{ schedulerHealth.queued_ingest_items || 0 }}</b></p>
+        </article>
+        <article>
+          <div><small>WRITER FAILURES</small><strong :style="{ color: schedulerHealth.writer_failures ? 'var(--danger)' : 'var(--lime)' }">{{ schedulerHealth.writer_failures || 0 }}</strong></div>
+          <p>Last ok: {{ formatShortTs(schedulerHealth.last_success_utc) }}</p>
+        </article>
+        <article>
+          <div><small>REPORT SCHEDULER LAG</small><strong>{{ schedulerHealth.report_scheduler_lag_ms || 0 }} ms</strong></div>
+          <p>Last tick: {{ formatShortTs(schedulerHealth.last_report_tick_utc) }}</p>
+        </article>
+      </div>
+    </section>
+
+    <section v-if="(clusterStatus?.per_table_contract || []).length" class="panel" style="margin-bottom:16px">
+      <div class="panel-title">
+        <div>
+          <small>HA PER-TABLE OWNERSHIP &amp; RECOVERY OBJECTIVES</small>
+          <h2>Data-Class Replication Contract (RPO / RTO)</h2>
+        </div>
+      </div>
+      <div class="data-table">
+        <div class="table-row table-head" style="grid-template-columns:1.2fr 1fr 1.2fr 1.4fr 1.8fr">
+          <span>Data Class</span><span>Ownership</span><span>RPO</span><span>RTO</span><span>Tables</span>
+        </div>
+        <div v-for="c in clusterStatus.per_table_contract" :key="c.data_class" class="table-row" style="grid-template-columns:1.2fr 1fr 1.2fr 1.4fr 1.8fr;align-items:start">
+          <span><b>{{ c.data_class }}</b><br><small style="color:var(--muted)">{{ c.notes }}</small></span>
+          <span class="mono" style="font-size:11px">{{ c.ownership_model }}</span>
+          <span class="mono" style="font-size:11px">{{ c.rpo_description }}</span>
+          <span class="mono" style="font-size:11px">{{ c.rto_description }}</span>
+          <span class="mono" style="font-size:11px">{{ (c.tables || []).join(', ') }}</span>
+        </div>
+      </div>
+    </section>
 
     <div class="ha-split-grid" style="margin-bottom:16px">
       <section class="panel">
@@ -368,13 +423,13 @@ onMounted(loadAll)
 
       <div class="data-table">
         <div class="table-row table-head probe-fleet-row">
-          <span>Probe</span><span>Location</span><span>Status</span><span>RTT</span><span>Cfg Ver</span><span>Assigned Groups</span><span>Last Seen</span><span style="text-align:right">Del</span>
+          <span>Probe</span><span>Location</span><span>Status</span><span>RTT / Spool</span><span>Cfg Ver</span><span>Assigned Groups</span><span>Last Seen</span><span style="text-align:right">Del</span>
         </div>
         <div v-for="p in probes" :key="p.id" class="table-row probe-fleet-row">
           <span><b>{{ p.name }}</b><br><small class="mono" style="color:var(--muted)">{{ p.id }}</small></span>
           <span class="mono">{{ p.location }}</span>
           <span><em :class="['status-pill', { offline: p.status !== 'online' }]"><i></i>{{ p.status }}</em></span>
-          <span class="mono">{{ p.latency_ms }} ms</span>
+          <span class="mono">{{ p.latency_ms }} ms · q={{ p.queue_depth || 0 }}{{ (p.discarded_count || 0) ? ` · drop=${p.discarded_count}` : '' }}{{ (p.oldest_queued_age_secs || 0) ? ` · age=${p.oldest_queued_age_secs}s` : '' }}</span>
           <span class="mono">v{{ p.config_version }}</span>
           <span class="mono">{{ (p.assigned_groups || []).join(', ') || 'Direct devices only' }}</span>
           <span class="mono">{{ formatShortTs(p.last_seen_utc) }}</span>

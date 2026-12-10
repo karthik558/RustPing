@@ -79,6 +79,17 @@ pub struct SensorConfigField {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilityContract {
+    pub vantage_point: String,
+    pub required_permissions: Vec<String>,
+    pub supported_channels: Vec<String>,
+    pub platform: String,
+    pub evidence_type: String,
+    pub fixture_status: String,
+    pub missing_prerequisite: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SensorDefinition {
     pub id: String,
     pub name: String,
@@ -100,6 +111,7 @@ pub struct SensorDefinition {
     pub units: Vec<String>,
     pub config_fields: Vec<SensorConfigField>,
     pub lifecycle: LifecycleState,
+    pub capability_contract: CapabilityContract,
     pub notes: String,
 }
 
@@ -202,11 +214,23 @@ pub struct PushBucket {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowRecord {
     pub protocol: String,
+    #[serde(default)]
+    pub version_key: String,
+    #[serde(default)]
+    pub exporter_ip: String,
     pub src_ip: String,
     pub dst_ip: String,
+    #[serde(default)]
+    pub src_port: u16,
     pub dst_port: u16,
+    #[serde(default)]
+    pub transport_proto: String,
     pub bytes: u64,
     pub packets: u64,
+    #[serde(default)]
+    pub sampling_rate: u32,
+    #[serde(default)]
+    pub adjusted_bytes: u64,
     pub summary: String,
     pub timestamp_utc: String,
 }
@@ -216,30 +240,103 @@ pub struct ToplistEntry {
     pub key: String,
     pub bytes: u64,
     pub packets: u64,
+    #[serde(default)]
+    pub adjusted_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FlowToplistResponse {
     pub total_packets: u64,
     pub total_bytes: u64,
+    #[serde(default)]
+    pub total_adjusted_bytes: u64,
     pub listener_ports: HashMap<String, u16>,
+    #[serde(default)]
+    pub listener_status: HashMap<String, crate::netflow::ReceiverBindStatus>,
+    #[serde(default)]
+    pub exporters: Vec<crate::netflow::ExporterHealthStats>,
     pub top_talkers: Vec<ToplistEntry>,
     pub top_destinations: Vec<ToplistEntry>,
     pub top_protocols: Vec<ToplistEntry>,
     pub recent_records: Vec<FlowRecord>,
+    #[serde(default)]
+    pub active_filters: serde_json::Value,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SensorRuntimeStores {
     pub push_buckets: Arc<RwLock<HashMap<String, PushBucket>>>,
     pub packet_counters: Arc<RwLock<HashMap<String, u64>>>,
     pub flow_records: Arc<RwLock<VecDeque<FlowRecord>>>,
+    pub network_events: Arc<RwLock<VecDeque<crate::netflow::DecodedNetworkEvent>>>,
+    pub flow_decoder: Arc<RwLock<crate::netflow::FlowDecoderState>>,
     pub listener_ports: Arc<RwLock<HashMap<String, u16>>>,
+    pub listener_status: Arc<RwLock<HashMap<String, crate::netflow::ReceiverBindStatus>>>,
+    pub db: Option<crate::db::Database>,
+}
+
+impl Default for SensorRuntimeStores {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SensorRuntimeStores {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            push_buckets: Arc::new(RwLock::new(HashMap::new())),
+            packet_counters: Arc::new(RwLock::new(HashMap::new())),
+            flow_records: Arc::new(RwLock::new(VecDeque::new())),
+            network_events: Arc::new(RwLock::new(VecDeque::new())),
+            flow_decoder: Arc::new(RwLock::new(crate::netflow::FlowDecoderState::new(300))),
+            listener_ports: Arc::new(RwLock::new(HashMap::new())),
+            listener_status: Arc::new(RwLock::new(HashMap::new())),
+            db: None,
+        }
+    }
+
+    pub fn with_db(db: crate::db::Database) -> Self {
+        let mut dec = crate::netflow::FlowDecoderState::new(300);
+        if let Ok(tpls) = db.load_flow_templates() {
+            dec.load_templates(tpls);
+        }
+        if let Ok(exps) = db.load_exporter_health() {
+            dec.load_exporters(exps);
+        }
+        let mut flow_records = VecDeque::new();
+        if let Ok((_, _, _, _, _, _, recent)) = db.query_flow_toplists_bounded(None, None, None, None, None) {
+            for r in recent {
+                flow_records.push_back(r);
+            }
+        }
+        let mut network_events = VecDeque::new();
+        if let Ok(evts) = db.query_network_events(None, None, None, None, None, None, None, 200) {
+            for e in evts {
+                network_events.push_back(crate::netflow::DecodedNetworkEvent {
+                    source_kind: e.source_kind,
+                    exporter_ip: e.exporter_ip,
+                    facility: e.facility,
+                    severity_num: e.severity_num,
+                    severity_label: e.severity_label,
+                    hostname: e.hostname,
+                    app_name: e.app_name,
+                    trap_oid: e.trap_oid,
+                    raw_length: e.raw_length,
+                    message: e.message,
+                    observed_at_utc: e.observed_at_utc,
+                });
+            }
+        }
+        Self {
+            push_buckets: Arc::new(RwLock::new(HashMap::new())),
+            packet_counters: Arc::new(RwLock::new(HashMap::new())),
+            flow_records: Arc::new(RwLock::new(flow_records)),
+            network_events: Arc::new(RwLock::new(network_events)),
+            flow_decoder: Arc::new(RwLock::new(dec)),
+            listener_ports: Arc::new(RwLock::new(HashMap::new())),
+            listener_status: Arc::new(RwLock::new(HashMap::new())),
+            db: Some(db),
+        }
     }
 
     pub async fn record_push(&self, token: &str, payload: serde_json::Value) -> PushBucket {
@@ -258,152 +355,375 @@ impl SensorRuntimeStores {
         *entry
     }
 
+    /// Decodes a UDP datagram via `netflow::FlowDecoderState`, keeping NetFlow/sFlow/IPFIX traffic
+    /// strictly separate per exporter/protocol version and keeping Syslog/Trap events out of bandwidth toplists.
+    pub async fn ingest_udp_datagram(&self, socket_kind: &str, peer_ip: &str, data: &[u8]) {
+        self.ingest_udp_datagram_at(socket_kind, peer_ip, data, Utc::now())
+            .await;
+    }
+
+    pub async fn ingest_udp_datagram_at(
+        &self,
+        socket_kind: &str,
+        peer_ip: &str,
+        data: &[u8],
+        now: chrono::DateTime<Utc>,
+    ) {
+        let (flows, event_opt, tpls, exps) = {
+            let mut dec = self.flow_decoder.write().await;
+            let (flows, ev_opt) = dec.decode_flow_datagram(socket_kind, peer_ip, data, now);
+            let tpls = dec.export_templates();
+            let exps = dec.export_exporters();
+            (flows, ev_opt, tpls, exps)
+        };
+        if let Some(ref db) = self.db {
+            let _ = db.save_flow_templates(&tpls);
+            let _ = db.upsert_exporter_health_batch(&exps);
+        }
+        if let Some(ev) = event_opt {
+            let key = match ev.source_kind.as_str() {
+                "syslog" => "syslog_receiver",
+                "snmp_trap" => "snmp_trap_receiver",
+                other => other,
+            };
+            {
+                let mut map = self.packet_counters.write().await;
+                *map.entry(key.to_string()).or_insert(0) += 1;
+                *map.entry(format!("{key}:{peer_ip}")).or_insert(0) += 1;
+            }
+            if let Some(ref db) = self.db {
+                let _ = db.ingest_network_event_with_rules(&ev);
+            }
+            let mut ev_q = self.network_events.write().await;
+            if ev_q.len() >= 2000 {
+                ev_q.pop_back();
+            }
+            ev_q.push_front(ev);
+            return;
+        }
+        if !flows.is_empty() {
+            if let Some(ref db) = self.db {
+                let _ = db.record_flow_samples(&flows);
+            }
+            let mut pc = self.packet_counters.write().await;
+            let mut fq = self.flow_records.write().await;
+            for f in flows {
+                let proto_keys: &[&str] = match f.version_key.as_str() {
+                    "netflow_v5" => &["netflow_v5", "netflow_v5_custom", "jflow_v5", "jflow_v5_custom"],
+                    "netflow_v9" => &["netflow_v9", "netflow_v9_custom"],
+                    "ipfix" => &["ipfix", "ipfix_custom"],
+                    "sflow" => &["sflow", "sflow_custom"],
+                    _ => &["packet_sniffer", "packet_sniffer_custom"],
+                };
+                for pk in proto_keys {
+                    *pc.entry((*pk).to_string()).or_insert(0) += 1;
+                    *pc.entry(format!("{pk}:{peer_ip}")).or_insert(0) += 1;
+                }
+                if fq.len() >= 2000 {
+                    fq.pop_back();
+                }
+                fq.push_front(FlowRecord {
+                    protocol: f.protocol,
+                    version_key: f.version_key,
+                    exporter_ip: f.exporter_ip,
+                    src_ip: f.src_ip,
+                    dst_ip: f.dst_ip,
+                    src_port: f.src_port,
+                    dst_port: f.dst_port,
+                    transport_proto: f.transport_proto,
+                    bytes: f.bytes,
+                    packets: f.packets,
+                    sampling_rate: f.sampling_rate,
+                    adjusted_bytes: f.adjusted_bytes,
+                    summary: f.summary,
+                    timestamp_utc: f.timestamp_utc,
+                });
+            }
+        }
+    }
+
     pub async fn record_flow(&self, kind_keys: &[&str], record: FlowRecord) {
         {
             let mut map = self.packet_counters.write().await;
             for k in kind_keys {
                 let entry = map.entry((*k).to_string()).or_insert(0);
-                *entry += record.packets.max(1);
+                *entry += record.packets;
             }
         }
+        // Only record genuine traffic flow records into bandwidth flow_records; events belong in network_events.
+        if matches!(record.protocol.as_str(), "Syslog" | "SNMP Trap") {
+            return;
+        }
         let mut q = self.flow_records.write().await;
-        if q.len() >= 500 {
+        if q.len() >= 2000 {
             q.pop_back();
         }
         q.push_front(record);
     }
 
     pub async fn get_toplists(&self) -> FlowToplistResponse {
-        let records = self.flow_records.read().await;
-        let listeners = self.listener_ports.read().await.clone();
-        let mut src_map: HashMap<String, (u64, u64)> = HashMap::new();
-        let mut dst_map: HashMap<String, (u64, u64)> = HashMap::new();
-        let mut proto_map: HashMap<String, (u64, u64)> = HashMap::new();
-        let mut total_packets = 0u64;
-        let mut total_bytes = 0u64;
+        self.get_toplists_filtered(None, None, None, None, None).await
+    }
 
-        for rec in records.iter() {
-            total_packets += rec.packets;
-            total_bytes += rec.bytes;
-            let s = src_map.entry(rec.src_ip.clone()).or_insert((0, 0));
-            s.0 += rec.bytes;
-            s.1 += rec.packets;
-            let d = dst_map.entry(rec.dst_ip.clone()).or_insert((0, 0));
-            d.0 += rec.bytes;
-            d.1 += rec.packets;
-            let pkey = if rec.dst_port > 0 {
-                format!("{}:{}", rec.protocol, rec.dst_port)
-            } else {
-                rec.protocol.clone()
-            };
-            let p = proto_map.entry(pkey).or_insert((0, 0));
-            p.0 += rec.bytes;
-            p.1 += rec.packets;
+    pub async fn get_toplists_filtered(
+        &self,
+        start_utc: Option<&str>,
+        end_utc: Option<&str>,
+        version_key: Option<&str>,
+        exporter_ip: Option<&str>,
+        proto: Option<&str>,
+    ) -> FlowToplistResponse {
+        let listeners = self.listener_ports.read().await.clone();
+        let listener_status = self.listener_status.read().await.clone();
+        let dec = self.flow_decoder.read().await;
+        let mut exporters: Vec<crate::netflow::ExporterHealthStats> =
+            dec.exporters.values().cloned().collect();
+        if let Some(exp_f) = exporter_ip.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            exporters.retain(|e| e.exporter_ip == exp_f);
+        }
+        if let Some(ver_f) = version_key.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            exporters.retain(|e| e.protocol_key == ver_f);
+        }
+        exporters.sort_by(|a, b| {
+            a.exporter_ip
+                .cmp(&b.exporter_ip)
+                .then_with(|| a.protocol_key.cmp(&b.protocol_key))
+        });
+
+        let filters_json = serde_json::json!({
+            "start_utc": start_utc,
+            "end_utc": end_utc,
+            "version_key": version_key,
+            "exporter_ip": exporter_ip,
+            "proto": proto,
+        });
+
+        if let Some(ref db) = self.db {
+            if let Ok((total_packets, total_bytes, total_adjusted_bytes, top_talkers, top_destinations, top_protocols, recent_records)) =
+                db.query_flow_toplists_bounded(start_utc, end_utc, version_key, exporter_ip, proto)
+            {
+                return FlowToplistResponse {
+                    total_packets,
+                    total_bytes,
+                    total_adjusted_bytes,
+                    listener_ports: listeners,
+                    listener_status,
+                    exporters,
+                    top_talkers,
+                    top_destinations,
+                    top_protocols,
+                    recent_records,
+                    active_filters: filters_json,
+                };
+            }
         }
 
-        let top_sort = |m: HashMap<String, (u64, u64)>| -> Vec<ToplistEntry> {
+        let start_norm = start_utc
+            .and_then(|s| if s.trim().is_empty() { None } else { crate::tz::parse_observation_utc(s).map(|dt| dt.to_rfc3339()) });
+        let end_norm = end_utc
+            .and_then(|s| if s.trim().is_empty() { None } else { crate::tz::parse_observation_utc(s).map(|dt| dt.to_rfc3339()) });
+        let v_f = version_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let exp_f = exporter_ip.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let p_f = proto.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+
+        let records = self.flow_records.read().await;
+        let mut src_map: HashMap<String, (u64, u64, u64)> = HashMap::new();
+        let mut dst_map: HashMap<String, (u64, u64, u64)> = HashMap::new();
+        let mut proto_map: HashMap<String, (u64, u64, u64)> = HashMap::new();
+        let mut total_packets = 0u64;
+        let mut total_bytes = 0u64;
+        let mut total_adjusted_bytes = 0u64;
+        let mut recent = Vec::new();
+
+        for rec in records.iter() {
+            if matches!(rec.protocol.as_str(), "Syslog" | "SNMP Trap") {
+                continue;
+            }
+            let ts_iso = crate::tz::parse_observation_utc(&rec.timestamp_utc)
+                .map(|dt| dt.to_rfc3339())
+                .unwrap_or_else(|| rec.timestamp_utc.clone());
+            if let Some(ref st) = start_norm {
+                if ts_iso < *st {
+                    continue;
+                }
+            }
+            if let Some(ref en) = end_norm {
+                if ts_iso > *en {
+                    continue;
+                }
+            }
+            if let Some(ref vf) = v_f {
+                if &rec.version_key != vf {
+                    continue;
+                }
+            }
+            if let Some(ref ef) = exp_f {
+                if &rec.exporter_ip != ef {
+                    continue;
+                }
+            }
+            if let Some(ref pf) = p_f {
+                let lbl = format!("{}:{}", rec.transport_proto, rec.dst_port).to_ascii_lowercase();
+                if !rec.transport_proto.to_ascii_lowercase().contains(pf) && !lbl.contains(pf) {
+                    continue;
+                }
+            }
+            let adj = if rec.adjusted_bytes > 0 || rec.bytes == 0 {
+                rec.adjusted_bytes
+            } else {
+                rec.bytes
+            };
+            total_packets += rec.packets;
+            total_bytes += rec.bytes;
+            total_adjusted_bytes += adj;
+
+            let s = src_map.entry(rec.src_ip.clone()).or_insert((0, 0, 0));
+            s.0 += rec.bytes;
+            s.1 += rec.packets;
+            s.2 += adj;
+
+            let d = dst_map.entry(rec.dst_ip.clone()).or_insert((0, 0, 0));
+            d.0 += rec.bytes;
+            d.1 += rec.packets;
+            d.2 += adj;
+
+            let tp = if rec.transport_proto.is_empty() {
+                rec.protocol.clone()
+            } else {
+                rec.transport_proto.clone()
+            };
+            let pkey = if rec.dst_port > 0 {
+                format!("{}:{}", tp, rec.dst_port)
+            } else {
+                tp
+            };
+            let p = proto_map.entry(pkey).or_insert((0, 0, 0));
+            p.0 += rec.bytes;
+            p.1 += rec.packets;
+            p.2 += adj;
+
+            if recent.len() < 50 {
+                recent.push(rec.clone());
+            }
+        }
+
+        let top_sort = |m: HashMap<String, (u64, u64, u64)>| -> Vec<ToplistEntry> {
             let mut v: Vec<ToplistEntry> = m
                 .into_iter()
-                .map(|(key, (bytes, packets))| ToplistEntry { key, bytes, packets })
+                .map(|(key, (bytes, packets, adjusted_bytes))| ToplistEntry {
+                    key,
+                    bytes,
+                    packets,
+                    adjusted_bytes,
+                })
                 .collect();
-            v.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| b.packets.cmp(&a.packets)));
-            v.truncate(10);
+            v.sort_by(|a, b| {
+                b.adjusted_bytes
+                    .cmp(&a.adjusted_bytes)
+                    .then_with(|| b.bytes.cmp(&a.bytes))
+                    .then_with(|| b.packets.cmp(&a.packets))
+                    .then_with(|| a.key.cmp(&b.key))
+            });
+            v.truncate(15);
             v
         };
 
         FlowToplistResponse {
             total_packets,
             total_bytes,
+            total_adjusted_bytes,
             listener_ports: listeners,
+            listener_status,
+            exporters,
             top_talkers: top_sort(src_map),
             top_destinations: top_sort(dst_map),
             top_protocols: top_sort(proto_map),
-            recent_records: records.iter().take(25).cloned().collect(),
+            recent_records: recent,
+            active_filters: filters_json,
         }
     }
 }
 
 pub fn decode_udp_datagram(kind: &str, peer_ip: &str, data: &[u8]) -> (Vec<&'static str>, FlowRecord) {
-    let ts = Utc::now().to_rfc3339();
-    if kind == "netflow" && data.len() >= 24 {
-        let ver = u16::from_be_bytes([data[0], data[1]]);
-        if ver == 5 && data.len() >= 72 {
-            // NetFlow v5 24-byte header + 48-byte flow record
-            let src = format!("{}.{}.{}.{}", data[24], data[25], data[26], data[27]);
-            let dst = format!("{}.{}.{}.{}", data[28], data[29], data[30], data[31]);
-            let pkts = u32::from_be_bytes([data[40], data[41], data[42], data[43]]) as u64;
-            let bytes = u32::from_be_bytes([data[44], data[45], data[46], data[47]]) as u64;
-            let dport = u16::from_be_bytes([data[58], data[59]]);
-            return (
-                vec!["netflow_v5", "netflow_v5_custom", "netflow_v9", "ipfix"],
-                FlowRecord {
-                    protocol: "NetFlow v5".into(),
-                    src_ip: src.clone(),
-                    dst_ip: dst.clone(),
-                    dst_port: dport,
-                    bytes: bytes.max(data.len() as u64),
-                    packets: pkts.max(1),
-                    summary: format!("{} -> {}:{} ({} bytes)", src, dst, dport, bytes),
-                    timestamp_utc: ts,
+    let mut tmp = crate::netflow::FlowDecoderState::new(300);
+    let now = Utc::now();
+    let (flows, ev_opt) = tmp.decode_flow_datagram(kind, peer_ip, data, now);
+    if let Some(ev) = ev_opt {
+        let is_trap = ev.source_kind == "snmp_trap";
+        let keys: Vec<&'static str> = if is_trap {
+            vec!["snmp_trap_receiver"]
+        } else {
+            vec!["syslog_receiver"]
+        };
+        return (
+            keys,
+            FlowRecord {
+                protocol: if is_trap {
+                    "SNMP Trap".into()
+                } else {
+                    "Syslog".into()
                 },
-            );
-        }
-        return (
-            vec!["netflow_v9", "netflow_v9_custom", "ipfix", "ipfix_custom"],
-            FlowRecord {
-                protocol: format!("Flow v{}", ver),
-                src_ip: peer_ip.to_string(),
+                version_key: ev.source_kind,
+                exporter_ip: peer_ip.to_string(),
+                src_ip: ev.exporter_ip,
                 dst_ip: "collector".into(),
-                dst_port: 2055,
-                bytes: data.len() as u64,
-                packets: 1,
-                summary: format!("Flow v{} datagram from {} ({} B)", ver, peer_ip, data.len()),
-                timestamp_utc: ts,
+                src_port: 0,
+                dst_port: if is_trap { 162 } else { 514 },
+                transport_proto: "UDP".into(),
+                bytes: 0,
+                packets: 0,
+                sampling_rate: 1,
+                adjusted_bytes: 0,
+                summary: ev.message,
+                timestamp_utc: ev.observed_at_utc,
             },
         );
     }
-    if kind == "sflow" {
+    if let Some(f) = flows.into_iter().next() {
+        let keys: Vec<&'static str> = match f.version_key.as_str() {
+            "netflow_v5" => vec!["netflow_v5", "netflow_v5_custom", "jflow_v5", "jflow_v5_custom"],
+            "netflow_v9" => vec!["netflow_v9", "netflow_v9_custom"],
+            "ipfix" => vec!["ipfix", "ipfix_custom"],
+            "sflow" => vec!["sflow", "sflow_custom"],
+            _ => vec!["packet_sniffer"],
+        };
         return (
-            vec!["sflow", "sflow_custom"],
+            keys,
             FlowRecord {
-                protocol: "sFlow".into(),
-                src_ip: peer_ip.to_string(),
-                dst_ip: "collector".into(),
-                dst_port: 6343,
-                bytes: data.len() as u64,
-                packets: 1,
-                summary: format!("sFlow sample from {} ({} B)", peer_ip, data.len()),
-                timestamp_utc: ts,
+                protocol: f.protocol,
+                version_key: f.version_key,
+                exporter_ip: f.exporter_ip,
+                src_ip: f.src_ip,
+                dst_ip: f.dst_ip,
+                src_port: f.src_port,
+                dst_port: f.dst_port,
+                transport_proto: f.transport_proto,
+                bytes: f.bytes,
+                packets: f.packets,
+                sampling_rate: f.sampling_rate,
+                adjusted_bytes: f.adjusted_bytes,
+                summary: f.summary,
+                timestamp_utc: f.timestamp_utc,
             },
         );
     }
-    if kind == "trap" {
-        return (
-            vec!["snmp_trap_receiver"],
-            FlowRecord {
-                protocol: "SNMP Trap".into(),
-                src_ip: peer_ip.to_string(),
-                dst_ip: "collector".into(),
-                dst_port: 162,
-                bytes: data.len() as u64,
-                packets: 1,
-                summary: format!("SNMP Trap BER ({} B) from {}", data.len(), peer_ip),
-                timestamp_utc: ts,
-            },
-        );
-    }
-    let msg = String::from_utf8_lossy(data).trim().chars().take(160).collect::<String>();
     (
-        vec!["syslog_receiver"],
+        vec![],
         FlowRecord {
-            protocol: "Syslog".into(),
+            protocol: format!("Unknown ({kind})"),
+            version_key: "unsupported".into(),
+            exporter_ip: peer_ip.to_string(),
             src_ip: peer_ip.to_string(),
             dst_ip: "collector".into(),
-            dst_port: 514,
-            bytes: data.len() as u64,
-            packets: 1,
-            summary: if msg.is_empty() { format!("Syslog packet ({} B)", data.len()) } else { msg },
-            timestamp_utc: ts,
+            src_port: 0,
+            dst_port: 0,
+            transport_proto: "UDP".into(),
+            bytes: 0,
+            packets: 0,
+            sampling_rate: 1,
+            adjusted_bytes: 0,
+            summary: format!("Unrecognized/incomplete {kind} datagram ({} B) from {peer_ip}", data.len()),
+            timestamp_utc: now.to_rfc3339(),
         },
     )
 }
@@ -422,19 +742,54 @@ pub fn spawn_udp_flow_listeners(stores: SensorRuntimeStores) {
             .unwrap_or(default_port);
         let st = stores.clone();
         tokio::spawn(async move {
-            if let Ok(sock) = UdpSocket::bind(("0.0.0.0", port)).await {
-                let bound_port = sock.local_addr().map(|a| a.port()).unwrap_or(port);
-                st.listener_ports.write().await.insert(kind.to_string(), bound_port);
-                let mut buf = [0u8; 4096];
-                loop {
-                    match sock.recv_from(&mut buf).await {
-                        Ok((n, peer)) => {
-                            let peer_ip = peer.ip().to_string();
-                            let (keys, record) = decode_udp_datagram(kind, &peer_ip, &buf[..n]);
-                            st.record_flow(&keys, record).await;
+            match UdpSocket::bind(("0.0.0.0", port)).await {
+                Ok(sock) => {
+                    let bound_port = sock.local_addr().map(|a| a.port()).unwrap_or(port);
+                    st.listener_ports.write().await.insert(kind.to_string(), bound_port);
+                    st.listener_status.write().await.insert(
+                        kind.to_string(),
+                        crate::netflow::ReceiverBindStatus {
+                            kind: kind.to_string(),
+                            requested_port: port,
+                            bound_port: Some(bound_port),
+                            bound: true,
+                            bind_error: None,
+                        },
+                    );
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        match sock.recv_from(&mut buf).await {
+                            Ok((n, peer)) => {
+                                let peer_ip = peer.ip().to_string();
+                                st.ingest_udp_datagram(kind, &peer_ip, &buf[..n]).await;
+                            }
+                            Err(e) => {
+                                st.listener_status.write().await.insert(
+                                    kind.to_string(),
+                                    crate::netflow::ReceiverBindStatus {
+                                        kind: kind.to_string(),
+                                        requested_port: port,
+                                        bound_port: Some(bound_port),
+                                        bound: false,
+                                        bind_error: Some(format!("UDP receive error: {e}")),
+                                    },
+                                );
+                                break;
+                            }
                         }
-                        Err(_) => break,
                     }
+                }
+                Err(e) => {
+                    st.listener_status.write().await.insert(
+                        kind.to_string(),
+                        crate::netflow::ReceiverBindStatus {
+                            kind: kind.to_string(),
+                            requested_port: port,
+                            bound_port: None,
+                            bound: false,
+                            bind_error: Some(format!("UDP bind failed on port {port}: {e}")),
+                        },
+                    );
                 }
             }
         });
@@ -494,7 +849,7 @@ fn classify_sensor(
             "ICMP echo reachability, RTT, and packet loss".to_string(),
         );
     }
-    if nl.contains("jitter") || nl.starts_with("qos ") || nl == "cisco ip sla" {
+    if nl.contains("jitter") || nl.starts_with("qos ") {
         return (
             CollectorAdapter::PingJitterQos,
             "cross_platform",
@@ -1083,6 +1438,145 @@ fn fields_for_adapter(adapter: &CollectorAdapter) -> Vec<SensorConfigField> {
     }
 }
 
+fn build_capability_contract(
+    id: &str,
+    adapter: &CollectorAdapter,
+    platform: &str,
+    lifecycle: &LifecycleState,
+    units: &[&str],
+    opt_in_required: bool,
+) -> CapabilityContract {
+    let is_ip_sla = id == "cisco_ip_sla";
+    let (vantage_point, required_permissions, evidence_type, missing_prerequisite) = if *lifecycle == LifecycleState::Blocked {
+        let missing = if opt_in_required {
+            "Explicit operator opt-in required (beta or active script execution sensor)".to_string()
+        } else {
+            format!("Required platform runtime or collector dependency unavailable on current host ({platform})")
+        };
+        (
+            "unsupported_or_blocked_prerequisite",
+            vec![platform.to_string()],
+            "blocked_missing_runtime",
+            Some(missing),
+        )
+    } else if is_ip_sla {
+        (
+            "router_snmp_agent",
+            vec!["snmp_v2c_community_or_v3_usm".to_string(), "cisco_rttmon_mib".to_string()],
+            "snmp_oid_get",
+            Some("Requires SNMP access to target router Cisco RTTMON MIB (1.3.6.1.4.1.9.9.42); does not substitute local ICMP jitter".to_string()),
+        )
+    } else {
+        match adapter {
+            CollectorAdapter::IcmpPing | CollectorAdapter::PingJitterQos | CollectorAdapter::TracerouteHops => (
+                "central_or_probe_active_icmp",
+                vec!["icmp_ping_binary_or_raw_socket".to_string()],
+                "icmp_echo",
+                None,
+            ),
+            CollectorAdapter::TcpPort => (
+                "central_or_probe_tcp_socket",
+                vec!["outbound_tcp_connect".to_string()],
+                "tcp_connect_handshake",
+                None,
+            ),
+            CollectorAdapter::HttpWeb | CollectorAdapter::TlsSecurity => (
+                "central_or_probe_http_client",
+                vec!["outbound_tcp_http_or_tls".to_string()],
+                "http_tls_probe",
+                None,
+            ),
+            CollectorAdapter::HttpPushReceiver => (
+                "inbound_http_push_token",
+                vec!["push_endpoint_token".to_string()],
+                "passive_http_push_ingest",
+                None,
+            ),
+            CollectorAdapter::DnsLookup | CollectorAdapter::SntpTime => (
+                "central_or_probe_udp_query",
+                vec!["outbound_udp_53_or_123".to_string()],
+                "udp_protocol_query",
+                None,
+            ),
+            CollectorAdapter::SnmpProtocol => (
+                "target_snmp_agent",
+                vec!["snmp_v2c_community_or_v3_usm".to_string()],
+                "snmp_oid_or_table_walk",
+                None,
+            ),
+            CollectorAdapter::PacketFlowListener => (
+                "passive_udp_exporter_listener",
+                vec!["udp_listener_port_bind".to_string()],
+                "passive_udp_datagram_decode",
+                None,
+            ),
+            CollectorAdapter::OsSshHost => (
+                "local_os_host_or_remote_ssh_banner",
+                vec!["local_os_metrics_or_tcp_22_ssh".to_string()],
+                "os_local_or_ssh_reachability",
+                Some("Full remote command execution adapter is disabled; remote targets verify SSH reachability and return Blocked for remote OS internals".to_string()),
+            ),
+            CollectorAdapter::AwsCloud => (
+                "aws_regional_api",
+                vec!["aws_sigv4_readonly_credentials".to_string()],
+                "vendor_rest_api",
+                None,
+            ),
+            CollectorAdapter::VmwareVsphere => (
+                "vmware_vcenter_or_esxi",
+                vec!["vmware_readonly_api_user".to_string()],
+                "vendor_rest_or_soap_api",
+                None,
+            ),
+            CollectorAdapter::VendorAppliance => (
+                "vendor_appliance_endpoint",
+                vec!["vendor_api_token_or_snmp_creds".to_string()],
+                "vendor_rest_or_snmp_mib",
+                None,
+            ),
+            CollectorAdapter::WindowsWmi => (
+                "windows_winrm_or_local_cim",
+                vec!["winrm_wsman_credentials".to_string()],
+                "winrm_wql_cim_probe",
+                None,
+            ),
+            CollectorAdapter::InternalCustom => (
+                "rustping_internal_engine",
+                vec!["internal_state".to_string()],
+                "internal_telemetry",
+                None,
+            ),
+            _ => (
+                "central_or_probe_protocol_client",
+                vec!["target_service_credentials_optional".to_string()],
+                "wire_protocol_exchange",
+                None,
+            ),
+        }
+    };
+    let fixture_status = match lifecycle {
+        LifecycleState::LiveVerified => "live_verified_core",
+        LifecycleState::IntegrationTested => "integration_fixture_tested",
+        LifecycleState::FixtureTested => "fixture_tested",
+        LifecycleState::Implemented => "implemented",
+        LifecycleState::Blocked => "blocked_missing_prerequisite",
+        LifecycleState::NotApplicable => "not_applicable",
+    };
+    let supported_channels = units
+        .iter()
+        .map(|u| format!("{id}:{u}"))
+        .collect();
+    CapabilityContract {
+        vantage_point: vantage_point.to_string(),
+        required_permissions,
+        supported_channels,
+        platform: platform.to_string(),
+        evidence_type: evidence_type.to_string(),
+        fixture_status: fixture_status.to_string(),
+        missing_prerequisite,
+    }
+}
+
 fn build_sensor_registry() -> Vec<SensorDefinition> {
     let parsed: RawCatalogFile =
         serde_json::from_str(RAW_CATALOG_JSON).expect("sensor-catalog.json must parse");
@@ -1094,6 +1588,14 @@ fn build_sensor_registry() -> Vec<SensorDefinition> {
             let nl = item.name.to_lowercase();
             let opt_in_required = item.beta || nl.starts_with("exe/script") || nl == "script v2";
             let config_fields = fields_for_adapter(&adapter);
+            let capability_contract = build_capability_contract(
+                &item.id,
+                &adapter,
+                platform,
+                &lifecycle,
+                &units,
+                opt_in_required,
+            );
             SensorDefinition {
                 id: item.id,
                 name: item.name,
@@ -1115,6 +1617,7 @@ fn build_sensor_registry() -> Vec<SensorDefinition> {
                 units: units.into_iter().map(|s| s.to_string()).collect(),
                 config_fields,
                 lifecycle,
+                capability_contract,
                 notes,
             }
         })
@@ -3202,42 +3705,173 @@ async fn run_packet_flow(
     req: &SensorRunRequest,
     stores: &SensorRuntimeStores,
 ) -> SensorProbeResult {
-    let key = if req.target.trim().is_empty() {
+    const STALE_AFTER_SECS: i64 = 300;
+    let exporter_filter = req.target.trim();
+    let (socket_kind, proto_key) = match spec.id.as_str() {
+        "netflow_v5" | "netflow_v5_custom" | "jflow_v5" | "jflow_v5_custom" => ("netflow", "netflow_v5"),
+        "netflow_v9" | "netflow_v9_custom" => ("netflow", "netflow_v9"),
+        "ipfix" | "ipfix_custom" => ("netflow", "ipfix"),
+        "sflow" | "sflow_custom" => ("sflow", "sflow"),
+        "syslog_receiver" => ("syslog", "syslog"),
+        "snmp_trap_receiver" => ("trap", "snmp_trap"),
+        _ => ("netflow", spec.id.as_str()),
+    };
+    let key = if exporter_filter.is_empty() {
         spec.id.clone()
     } else {
-        format!("{}:{}", spec.id, req.target.trim())
+        format!("{}:{exporter_filter}", spec.id)
     };
-    let Some(count) = stores.packet_counters.read().await.get(&key).copied() else {
+
+    if let Some(bind_st) = stores.listener_status.read().await.get(socket_kind) {
+        if !bind_st.bound {
+            return make_result(
+                spec,
+                &key,
+                ProbeStatus::Down,
+                bind_st.bind_error.clone().unwrap_or_else(|| "Flow listener not bound".into()),
+                1,
+                vec![],
+                Some("listener_bind_failed"),
+            );
+        }
+    }
+
+    let dec = stores.flow_decoder.read().await;
+    let matching: Vec<&crate::netflow::ExporterHealthStats> = dec
+        .exporters
+        .values()
+        .filter(|ex| {
+            ex.protocol_key == proto_key
+                && (exporter_filter.is_empty() || ex.exporter_ip == exporter_filter)
+        })
+        .collect();
+
+    if matching.is_empty() {
+        // Check legacy packet_counters ONLY when matching the exact protocol + target key
+        let pc_count = stores.packet_counters.read().await.get(&key).copied();
+        if let Some(cnt) = pc_count {
+            return make_result(
+                spec,
+                &key,
+                ProbeStatus::Up,
+                format!("Flow/Event receiver active ({cnt} records)"),
+                1,
+                vec![ChannelMetric {
+                    name: "Decoded Records".into(),
+                    value: cnt.to_string(),
+                    numeric_value: Some(cnt as f64),
+                    unit: "records".into(),
+                    status: ProbeStatus::Up,
+                }],
+                None,
+            );
+        }
         return make_result(
             spec,
             &key,
             ProbeStatus::Warning,
-            "No samples received".into(),
+            if exporter_filter.is_empty() {
+                "No samples received".into()
+            } else {
+                format!("No {proto_key} samples received from exporter {exporter_filter}")
+            },
             0,
             vec![],
             Some("no_data"),
         );
+    }
+
+    let mut datagrams = 0u64;
+    let mut records = 0u64;
+    let mut packets = 0u64;
+    let mut octets = 0u64;
+    let mut diag_errors = 0u64;
+    let mut newest_ts: Option<chrono::DateTime<Utc>> = None;
+    let mut newest_iso = String::new();
+    for ex in &matching {
+        datagrams += ex.datagrams_received;
+        records += ex.decoded_records;
+        packets += ex.reported_packets;
+        octets += ex.adjusted_octets;
+        diag_errors += ex.malformed_datagrams
+            + ex.truncated_datagrams
+            + ex.unsupported_datagrams
+            + ex.missing_template_packets;
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&ex.last_seen_utc) {
+            let dt_u = dt.with_timezone(&Utc);
+            if newest_ts.is_none_or(|prev| dt_u > prev) {
+                newest_ts = Some(dt_u);
+                newest_iso = ex.last_seen_utc.clone();
+            }
+        }
+    }
+
+    let is_stale = newest_ts.is_some_and(|dt| (Utc::now() - dt).num_seconds() > STALE_AFTER_SECS);
+    if is_stale {
+        return make_result(
+            spec,
+            &key,
+            ProbeStatus::Warning,
+            format!("Stale exporter telemetry (last sample {newest_iso}, {records} decoded records)"),
+            1,
+            vec![ChannelMetric {
+                name: "Decoded Records".into(),
+                value: records.to_string(),
+                numeric_value: Some(records as f64),
+                unit: "records".into(),
+                status: ProbeStatus::Warning,
+            }],
+            Some("stale_data"),
+        );
+    }
+
+    let status = if records == 0 && diag_errors > 0 {
+        ProbeStatus::Warning
+    } else {
+        ProbeStatus::Up
     };
+
     make_result(
         spec,
         &key,
-        ProbeStatus::Up,
-        format!("Flow/Trap receiver active ({} packets recorded)", count),
+        status.clone(),
+        format!(
+            "{proto_key} active ({datagrams} datagrams, {records} records, {octets} B, last {newest_iso})"
+        ),
         1,
-        vec![ChannelMetric {
-            name: "Packets Received".into(),
-            value: format!("{}", count),
-            numeric_value: Some(count as f64),
-            unit: "packets".into(),
-            status: ProbeStatus::Up,
-        }],
+        vec![
+            ChannelMetric {
+                name: "Decoded Records".into(),
+                value: records.to_string(),
+                numeric_value: Some(records as f64),
+                unit: "records".into(),
+                status: status.clone(),
+            },
+            ChannelMetric {
+                name: "Reported Bytes".into(),
+                value: format!("{octets} B"),
+                numeric_value: Some(octets as f64),
+                unit: "bytes".into(),
+                status: status.clone(),
+            },
+            ChannelMetric {
+                name: "Reported Packets".into(),
+                value: packets.to_string(),
+                numeric_value: Some(packets as f64),
+                unit: "packets".into(),
+                status,
+            },
+        ],
         None,
     )
 }
 
 async fn run_os_ssh(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorProbeResult {
     let host = clean_host(&req.target);
-    let is_local = host == "127.0.0.1" || host == "localhost" || host == "::1" || host.is_empty();
+    let custom_remote_port = req.port.is_some_and(|p| p > 1 && p != 22);
+    let is_local = (host == "127.0.0.1" || host == "localhost" || host == "::1" || host.is_empty())
+        && !custom_remote_port
+        && req.username.is_none();
     let start = Instant::now();
 
     if is_local {
@@ -3296,7 +3930,7 @@ async fn run_os_ssh(spec: &SensorDefinition, req: &SensorRunRequest) -> SensorPr
             let ms = start.elapsed().as_millis().max(1) as u64;
             make_result(spec, &addr, ProbeStatus::Blocked, format!("Remote metric collection requires an SSH adapter. SSH daemon reachable on {} ({} ms)", addr, ms), ms, vec![
                 ChannelMetric { name: "SSH Connect".into(), value: format!("{} ms", ms), numeric_value: Some(ms as f64), unit: "ms".into(), status: ProbeStatus::Up }
-            ], None)
+            ], Some("missing_dependency_or_platform"))
         }
         _ => make_result(
             spec,
@@ -4243,22 +4877,70 @@ mod tests {
         assert_eq!(tns_res.status, ProbeStatus::Up);
         assert!(tns_res.summary.contains("Oracle TNS"));
 
-        // 4. NetFlow v5 binary decoder & Toplist aggregation
-        let mut nf = vec![0u8; 72];
-        nf[0] = 0x00; nf[1] = 0x05; // version 5
-        nf[24..28].copy_from_slice(&[10, 0, 0, 5]); // src
-        nf[28..32].copy_from_slice(&[10, 0, 0, 99]); // dst
-        nf[40..44].copy_from_slice(&12u32.to_be_bytes()); // pkts
-        nf[44..48].copy_from_slice(&4096u32.to_be_bytes()); // bytes
-        nf[58..60].copy_from_slice(&443u16.to_be_bytes()); // dport
-        let (keys, rec) = decode_udp_datagram("netflow", "10.0.0.5", &nf);
-        assert_eq!(rec.src_ip, "10.0.0.5");
-        assert_eq!(rec.dst_port, 443);
-        stores.record_flow(&keys, rec).await;
+        // 4. NetFlow v5 multi-record binary decoder, exporter isolation, & syslog separation (P0-1)
+        let mut nf = vec![0u8; 24 + 2 * 48];
+        nf[0..2].copy_from_slice(&5u16.to_be_bytes());
+        nf[2..4].copy_from_slice(&2u16.to_be_bytes()); // 2 records declared
+        nf[24..28].copy_from_slice(&[10, 0, 0, 5]);
+        nf[28..32].copy_from_slice(&[10, 0, 0, 99]);
+        nf[40..44].copy_from_slice(&4u32.to_be_bytes());
+        nf[44..48].copy_from_slice(&1000u32.to_be_bytes());
+        nf[58..60].copy_from_slice(&443u16.to_be_bytes());
+        nf[62] = 6; // TCP
+        nf[72..76].copy_from_slice(&[10, 0, 0, 5]);
+        nf[76..80].copy_from_slice(&[10, 0, 0, 100]);
+        nf[88..92].copy_from_slice(&8u32.to_be_bytes());
+        nf[92..96].copy_from_slice(&2000u32.to_be_bytes());
+        nf[106..108].copy_from_slice(&53u16.to_be_bytes());
+        nf[110] = 17; // UDP
+
+        stores.ingest_udp_datagram("netflow", "10.0.0.5", &nf).await;
+        // Syslog must contribute 0 traffic bytes to bandwidth top-lists
+        stores
+            .ingest_udp_datagram("syslog", "10.0.0.5", b"<134>1 2026-12-09T00:00:00Z fw sshd - - - msg")
+            .await;
+
         let top = stores.get_toplists().await;
         assert_eq!(top.total_packets, 12);
-        assert_eq!(top.total_bytes, 4096);
+        assert_eq!(top.total_bytes, 3000);
         assert_eq!(top.top_talkers[0].key, "10.0.0.5");
+
+        let v5_a = run_sensor_probe(
+            &SensorRunRequest {
+                sensor_id: "netflow_v5".into(),
+                target: "10.0.0.5".into(),
+                ..Default::default()
+            },
+            &stores,
+            4,
+        )
+        .await;
+        assert_eq!(v5_a.status, ProbeStatus::Up);
+
+        // Exporter B & NetFlow v9 must NOT be satisfied by Exporter A's v5 traffic
+        let v5_b = run_sensor_probe(
+            &SensorRunRequest {
+                sensor_id: "netflow_v5".into(),
+                target: "10.0.0.77".into(),
+                ..Default::default()
+            },
+            &stores,
+            4,
+        )
+        .await;
+        assert_eq!(v5_b.status, ProbeStatus::Warning);
+
+        let v9_a = run_sensor_probe(
+            &SensorRunRequest {
+                sensor_id: "netflow_v9".into(),
+                target: "10.0.0.5".into(),
+                ..Default::default()
+            },
+            &stores,
+            4,
+        )
+        .await;
+        assert_eq!(v9_a.status, ProbeStatus::Warning);
 
         // 5. Sensor Factory composite SLA
         let fac = run_sensor_probe(&SensorRunRequest {

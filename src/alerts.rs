@@ -4,7 +4,7 @@
 //! transferred-volume (MB) triggers.
 
 use crate::db::Database;
-use crate::models::{AlertRule, AlertRuleState, Device as ModelDevice};
+use crate::models::{AlertRule, AlertRuleState, ChannelReadingReport, Device as ModelDevice};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::collections::HashMap;
 
@@ -101,29 +101,83 @@ pub fn extract_snapshot(dev: &ModelDevice, ping_rtt_ms: Option<f64>) -> DeviceTe
 }
 
 pub fn classify_reading_status(reading: &str) -> &'static str {
-    let upper = reading.to_ascii_uppercase();
+    let trimmed = reading.trim();
+    if trimmed.is_empty() {
+        return "Unknown";
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper == "PAUSED (DEPENDENCY)" || upper.starts_with("PAUSED (DEPENDENCY") {
+        return "Paused (Dependency)";
+    }
+    if upper == "PAUSED" || upper.starts_with("PAUSED ") || upper.starts_with("PAUSED·") {
+        return "Paused";
+    }
+    if upper == "CHECKING" || upper.starts_with("CHECKING ") || upper.starts_with("PENDING") {
+        return "Checking";
+    }
+    if upper.starts_with("BLOCKED") {
+        return "Blocked";
+    }
+    if upper == "UNKNOWN"
+        || upper == "N/A"
+        || upper == "NO DATA"
+        || upper == "MISSING"
+        || upper.starts_with("NO SAMPLES")
+        || upper.starts_with("INSUFFICIENT")
+    {
+        return "Unknown";
+    }
     if upper.starts_with("DOWN")
         || upper.starts_with("FAIL")
         || upper.starts_with("TIMEOUT")
         || upper.starts_with("OFFLINE")
         || upper.starts_with("EXPIRED")
         || upper.starts_with("UNREACHABLE")
-        || reading
+        || trimmed
             .strip_suffix("% packet loss")
             .and_then(|v| v.parse::<f64>().ok())
             == Some(100.0)
     {
-        "Down"
-    } else if upper.starts_with("WARN")
+        return "Down";
+    }
+    if upper.starts_with("WARN")
         || upper.starts_with("EXPIRING")
-        || upper.starts_with("BLOCKED")
+        || upper.starts_with("STALE")
         || upper.contains("UNAVAILABLE")
         || upper.starts_with("AGENT")
     {
-        "Warning"
-    } else {
-        "Up"
+        return "Warning";
     }
+    // Positive observed health states (explicit tokens or finite numeric measurements like "12.4 ms" / "80% free")
+    if upper == "UP"
+        || upper == "OK"
+        || upper.starts_with("UP ")
+        || upper.starts_with("OK ")
+        || upper.starts_with("OPEN")
+        || upper.starts_with("VALID")
+        || upper.starts_with("RESOLVED")
+        || upper.starts_with("SYNCED")
+        || upper.starts_with("REACHABLE")
+        || upper.starts_with("CONNECTED")
+        || upper.starts_with("HEALTHY")
+        || upper.starts_with("NORMAL")
+        || upper.starts_with("ACTIVE")
+        || upper.starts_with("HTTP ")
+        || upper.starts_with("HTTPS ")
+        || upper.starts_with("SNMP")
+        || upper.starts_with("FILE ")
+        || upper.starts_with("FOLDER ")
+        || upper.starts_with("CPU ")
+        || trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+    {
+        "Up"
+    } else {
+        "Unknown"
+    }
+}
+
+fn is_eligible_for_healthy_recovery(state: &str) -> bool {
+    matches!(state, "Up")
 }
 
 fn compare_numeric(val: f64, op: &str, threshold: f64) -> bool {
@@ -145,6 +199,18 @@ pub fn evaluate_alert_rules(
     suppressed: bool,
     now_utc: DateTime<Utc>,
 ) -> Vec<AlertTransition> {
+    let empty_channels: HashMap<String, Vec<ChannelReadingReport>> = HashMap::new();
+    evaluate_alert_rules_with_channels(db, devices, rtt_by_device_id, &empty_channels, suppressed, now_utc)
+}
+
+pub fn evaluate_alert_rules_with_channels(
+    db: &Database,
+    devices: &[ModelDevice],
+    rtt_by_device_id: &HashMap<String, f64>,
+    channels_by_device_id: &HashMap<String, Vec<ChannelReadingReport>>,
+    suppressed: bool,
+    now_utc: DateTime<Utc>,
+) -> Vec<AlertTransition> {
     if suppressed {
         return Vec::new();
     }
@@ -161,6 +227,7 @@ pub fn evaluate_alert_rules(
         .map(|s| ((s.rule_id.clone(), s.target_key.clone()), s))
         .collect();
 
+    let windows = db.get_maintenance_windows().unwrap_or_default();
     let mut transitions = Vec::new();
     let now_iso = now_utc.to_rfc3339();
 
@@ -170,6 +237,12 @@ pub fn evaluate_alert_rules(
         }
         for dev in devices {
             if dev.paused {
+                continue;
+            }
+            if windows
+                .iter()
+                .any(|w| crate::sla::maintenance_window_active_at(w, Some(dev), now_utc))
+            {
                 continue;
             }
             let Some(ref dev_id) = dev.id else {
@@ -191,130 +264,12 @@ pub fn evaluate_alert_rules(
 
             let rtt = rtt_by_device_id.get(dev_id).copied();
             let snap = extract_snapshot(dev, rtt);
+            let typed_chans = channels_by_device_id.get(dev_id).map(Vec::as_slice).unwrap_or(&[]);
             let sensor_filter = rule
                 .sensor_key
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != "any");
-
-            let eval: Option<(bool, f64, String)> = match rule.metric.as_str() {
-                "sensor_status" => {
-                    let expected = rule
-                        .threshold_text
-                        .as_deref()
-                        .unwrap_or("Down")
-                        .trim();
-                    let status_opt = if let Some(skey) = sensor_filter {
-                        dev.sensor_readings
-                            .get(skey)
-                            .map(|r| classify_reading_status(r))
-                            .or_else(|| match skey {
-                                "core:Ping" => dev.ping_status.as_deref().map(classify_reading_status),
-                                "core:Port" => dev.port_status.as_deref().map(classify_reading_status),
-                                "core:SslCert" => dev.ssl_status.as_deref().map(classify_reading_status),
-                                "core:Dns" => dev.dns_status.as_deref().map(classify_reading_status),
-                                "core:Database" => dev.db_status.as_deref().map(classify_reading_status),
-                                "core:Ssh" => dev.ssh_status.as_deref().map(classify_reading_status),
-                                "core:CpuLoad" => dev.cpu_load.as_deref().map(classify_reading_status),
-                                "core:DiskSpace" => dev.disk_space.as_deref().map(classify_reading_status),
-                                _ => None,
-                            })
-                    } else {
-                        dev.health_status.as_deref().map(classify_reading_status)
-                    };
-                    status_opt.map(|actual| {
-                        let matched = if rule.operator.eq_ignore_ascii_case("ne") {
-                            !actual.eq_ignore_ascii_case(expected)
-                        } else {
-                            actual.eq_ignore_ascii_case(expected)
-                        };
-                        (matched, if actual == "Up" { 1.0 } else { 0.0 }, actual.to_string())
-                    })
-                }
-                "latency_ms" => {
-                    let val = sensor_filter
-                        .and_then(|k| dev.sensor_readings.get(k))
-                        .and_then(|s| parse_first_number(s))
-                        .or(snap.ping_rtt_ms)
-                        .or(snap.http_ttfb_ms)
-                        .or(snap.jitter_ms);
-                    val.map(|v| {
-                        (
-                            compare_numeric(v, &rule.operator, rule.threshold_value),
-                            v,
-                            format!("{v:.2} ms"),
-                        )
-                    })
-                }
-                "packet_loss_pct" => snap.packet_loss_pct.map(|v| {
-                    (
-                        compare_numeric(v, &rule.operator, rule.threshold_value),
-                        v,
-                        format!("{v:.1}%"),
-                    )
-                }),
-                "cpu_pct" => snap.cpu_pct.map(|v| {
-                    (
-                        compare_numeric(v, &rule.operator, rule.threshold_value),
-                        v,
-                        format!("{v:.1}%"),
-                    )
-                }),
-                "disk_used_pct" => snap.disk_used_pct.map(|v| {
-                    (
-                        compare_numeric(v, &rule.operator, rule.threshold_value),
-                        v,
-                        format!("{v:.1}% used"),
-                    )
-                }),
-                "ssl_days_remaining" => snap.ssl_days_left.map(|v| {
-                    (
-                        compare_numeric(v, &rule.operator, rule.threshold_value),
-                        v,
-                        format!("{v:.0} days"),
-                    )
-                }),
-                "traffic_rate_mbps" => snap.bandwidth_mbps.map(|v| {
-                    (
-                        compare_numeric(v, &rule.operator, rule.threshold_value),
-                        v,
-                        format!("{v:.2} Mbps"),
-                    )
-                }),
-                "transferred_volume_mb" => {
-                    let since = (now_utc - ChronoDuration::minutes(rule.window_minutes.max(1) as i64))
-                        .to_rfc3339();
-                    let until = (now_utc + ChronoDuration::milliseconds(1)).to_rfc3339();
-                    db.sum_traffic_volume_mb_at(dev_id, &since, &until)
-                        .ok()
-                        .and_then(|(mb, _, cnt)| {
-                            (cnt > 0).then(|| {
-                                (
-                                    compare_numeric(mb, &rule.operator, rule.threshold_value),
-                                    (mb * 100.0).round() / 100.0,
-                                    format!("{mb:.2} MB / {}m", rule.window_minutes.max(1)),
-                                )
-                            })
-                        })
-                }
-                _ => {
-                    // Numeric extraction from explicit custom/prtg sensor reading string
-                    sensor_filter
-                        .and_then(|k| dev.sensor_readings.get(k))
-                        .and_then(|s| parse_first_number(s))
-                        .map(|v| {
-                            (
-                                compare_numeric(v, &rule.operator, rule.threshold_value),
-                                v,
-                                format!("{v:.2}"),
-                            )
-                        })
-                }
-            };
-
-            let Some((breached, numeric_val, disp_val)) = eval else {
-                continue;
-            };
 
             let target_key = format!(
                 "{}:{}",
@@ -332,6 +287,199 @@ pub fn evaluate_alert_rules(
                     ..Default::default()
                 });
             st.device_name = dev.name.clone();
+
+            // Helper: look up typed channel numeric measurement for a specific sensor attachment/channel key.
+            let typed_val_for = |skey: &str| -> Option<f64> {
+                typed_chans
+                    .iter()
+                    .find(|c| {
+                        (c.attachment_id == skey || c.channel_id == skey || c.channel_name == skey)
+                            && c.quality != "missing"
+                            && c.status != "Unknown"
+                    })
+                    .and_then(|c| c.numeric_value.filter(|v| v.is_finite()))
+            };
+
+            enum EvalOutcome {
+                Evaluated {
+                    breached: bool,
+                    recovered_eligible: bool,
+                    numeric_val: f64,
+                    disp_val: String,
+                },
+                MissingData(&'static str),
+            }
+
+            let outcome = match rule.metric.as_str() {
+                "sensor_status" => {
+                    let expected = rule
+                        .threshold_text
+                        .as_deref()
+                        .unwrap_or("Down")
+                        .trim();
+                    let status_opt: Option<&str> = if let Some(skey) = sensor_filter {
+                        typed_chans
+                            .iter()
+                            .find(|c| c.attachment_id == skey || c.channel_id == skey)
+                            .map(|c| classify_reading_status(&c.status))
+                            .or_else(|| dev.sensor_readings.get(skey).map(|r| classify_reading_status(r)))
+                            .or_else(|| match skey {
+                                "core:Ping" => dev.ping_status.as_deref().map(classify_reading_status),
+                                "core:Port" => dev.port_status.as_deref().map(classify_reading_status),
+                                "core:Http" | "core:Https" => dev.http_status.as_deref().map(classify_reading_status),
+                                "core:SslCert" => dev.ssl_status.as_deref().map(classify_reading_status),
+                                "core:Dns" => dev.dns_status.as_deref().map(classify_reading_status),
+                                "core:Database" => dev.db_status.as_deref().map(classify_reading_status),
+                                "core:Ssh" => dev.ssh_status.as_deref().map(classify_reading_status),
+                                "core:CpuLoad" => dev.cpu_load.as_deref().map(classify_reading_status),
+                                "core:DiskSpace" => dev.disk_space.as_deref().map(classify_reading_status),
+                                "core:WebSocket" => dev.ws_status.as_deref().map(classify_reading_status),
+                                _ => None,
+                            })
+                    } else {
+                        dev.health_status.as_deref().map(classify_reading_status)
+                    };
+                    match status_opt {
+                        None => EvalOutcome::MissingData("Missing status"),
+                        Some(actual) => {
+                            let explicitly_targeted = actual.eq_ignore_ascii_case(expected);
+                            let matched = if rule.operator.eq_ignore_ascii_case("ne") {
+                                !explicitly_targeted
+                            } else {
+                                explicitly_targeted
+                            };
+                            let eligible = is_eligible_for_healthy_recovery(actual)
+                                || (rule.operator.eq_ignore_ascii_case("ne") && !matches!(actual, "Unknown" | "Checking" | "Paused" | "Paused (Dependency)" | "Blocked"));
+                            if matches!(actual, "Unknown" | "Checking" | "Paused" | "Paused (Dependency)" | "Blocked") && !explicitly_targeted {
+                                EvalOutcome::MissingData("Ineligible non-terminal state")
+                            } else {
+                                EvalOutcome::Evaluated {
+                                    breached: matched,
+                                    recovered_eligible: eligible,
+                                    numeric_val: if actual == "Up" { 1.0 } else { 0.0 },
+                                    disp_val: actual.to_string(),
+                                }
+                            }
+                        }
+                    }
+                }
+                "latency_ms" => {
+                    let val = if let Some(skey) = sensor_filter {
+                        typed_val_for(skey).or_else(|| match skey {
+                            "core:Ping" => snap.ping_rtt_ms,
+                            "core:HttpLatency" => snap.http_ttfb_ms.or_else(|| dev.sensor_readings.get(skey).and_then(|s| parse_first_number(s))),
+                            "core:Jitter" => snap.jitter_ms.or_else(|| dev.sensor_readings.get(skey).and_then(|s| parse_first_number(s))),
+                            "core:Http" | "core:Https" => snap.http_ttfb_ms.or_else(|| dev.sensor_readings.get(skey).and_then(|s| parse_first_number(s))),
+                            other => dev.sensor_readings.get(other).and_then(|s| parse_first_number(s)),
+                        })
+                    } else {
+                        snap.ping_rtt_ms.or(snap.http_ttfb_ms).or(snap.jitter_ms)
+                    };
+                    match val {
+                        Some(v) => EvalOutcome::Evaluated {
+                            breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                            recovered_eligible: true,
+                            numeric_val: v,
+                            disp_val: format!("{v:.2} ms"),
+                        },
+                        None => EvalOutcome::MissingData("Missing latency data"),
+                    }
+                }
+                "packet_loss_pct" => match sensor_filter.and_then(typed_val_for).or(snap.packet_loss_pct) {
+                    Some(v) => EvalOutcome::Evaluated {
+                        breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                        recovered_eligible: true,
+                        numeric_val: v,
+                        disp_val: format!("{v:.1}%"),
+                    },
+                    None => EvalOutcome::MissingData("Missing packet loss data"),
+                },
+                "cpu_pct" => match sensor_filter.and_then(typed_val_for).or(snap.cpu_pct) {
+                    Some(v) => EvalOutcome::Evaluated {
+                        breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                        recovered_eligible: true,
+                        numeric_val: v,
+                        disp_val: format!("{v:.1}%"),
+                    },
+                    None => EvalOutcome::MissingData("Missing CPU data"),
+                },
+                "disk_used_pct" => match snap.disk_used_pct {
+                    Some(v) => EvalOutcome::Evaluated {
+                        breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                        recovered_eligible: true,
+                        numeric_val: v,
+                        disp_val: format!("{v:.1}% used"),
+                    },
+                    None => EvalOutcome::MissingData("Missing disk usage data"),
+                },
+                "ssl_days_remaining" => match snap.ssl_days_left {
+                    Some(v) => EvalOutcome::Evaluated {
+                        breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                        recovered_eligible: true,
+                        numeric_val: v,
+                        disp_val: format!("{v:.0} days"),
+                    },
+                    None => EvalOutcome::MissingData("Missing SSL days data"),
+                },
+                "traffic_rate_mbps" => match sensor_filter.and_then(typed_val_for).or(snap.bandwidth_mbps) {
+                    Some(v) => EvalOutcome::Evaluated {
+                        breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                        recovered_eligible: true,
+                        numeric_val: v,
+                        disp_val: format!("{v:.2} Mbps"),
+                    },
+                    None => EvalOutcome::MissingData("Missing bandwidth rate"),
+                },
+                "transferred_volume_mb" => {
+                    let since = (now_utc - ChronoDuration::minutes(rule.window_minutes.max(1) as i64))
+                        .to_rfc3339();
+                    let until = (now_utc + ChronoDuration::milliseconds(1)).to_rfc3339();
+                    match db
+                        .sum_traffic_volume_mb_at(dev_id, &since, &until)
+                        .ok()
+                        .and_then(|(mb, _, cnt)| {
+                            (cnt > 0).then(|| EvalOutcome::Evaluated {
+                                breached: compare_numeric(mb, &rule.operator, rule.threshold_value),
+                                recovered_eligible: true,
+                                numeric_val: (mb * 100.0).round() / 100.0,
+                                disp_val: format!("{mb:.2} MB / {}m", rule.window_minutes.max(1)),
+                            })
+                        }) {
+                        Some(ev) => ev,
+                        None => EvalOutcome::MissingData("Missing transferred volume samples"),
+                    }
+                }
+                _ => {
+                    let v_opt = sensor_filter.and_then(|k| {
+                        typed_val_for(k)
+                            .or_else(|| dev.sensor_readings.get(k).and_then(|s| parse_first_number(s)))
+                    });
+                    match v_opt {
+                        Some(v) => EvalOutcome::Evaluated {
+                            breached: compare_numeric(v, &rule.operator, rule.threshold_value),
+                            recovered_eligible: true,
+                            numeric_val: v,
+                            disp_val: format!("{v:.2}"),
+                        },
+                        None => EvalOutcome::MissingData("Missing sensor numeric data"),
+                    }
+                }
+            };
+
+            let (breached, recovered_eligible, numeric_val, disp_val) = match outcome {
+                EvalOutcome::MissingData(reason) => {
+                    // Retain current active_alert/incident disposition on missing or ineligible states; NEVER false-recover!
+                    st.last_message = reason.to_string();
+                    let _ = db.upsert_alert_rule_state(&st);
+                    continue;
+                }
+                EvalOutcome::Evaluated {
+                    breached,
+                    recovered_eligible,
+                    numeric_val,
+                    disp_val,
+                } => (breached, recovered_eligible, numeric_val, disp_val),
+            };
             st.last_value = numeric_val;
             st.last_message = disp_val.clone();
 
@@ -378,7 +526,7 @@ pub fn evaluate_alert_rules(
                         });
                     }
                 }
-            } else {
+            } else if recovered_eligible {
                 if st.active_alert {
                     transitions.push(AlertTransition {
                         rule: rule.clone(),
@@ -455,6 +603,7 @@ mod tests {
             disk_space: None,
             ws_status: None,
             sensor_instances: Vec::new(),
+            ..Default::default()
         };
 
         // 1. Sustained latency rule requiring 2 consecutive breaches and >= 10s sustained
@@ -518,5 +667,83 @@ mod tests {
         let ev4 = evaluate_alert_rules(&db, &[dev], &rtts, false, t0 + ChronoDuration::seconds(20));
         assert_eq!(ev4.len(), 1);
         assert!(ev4[0].recovered);
+    }
+
+    #[test]
+    fn checking_paused_unknown_and_missing_https_do_not_trigger_healthy_recovery() {
+        assert_eq!(classify_reading_status("Checking"), "Checking");
+        assert_eq!(classify_reading_status("Paused (Dependency)"), "Paused (Dependency)");
+        assert_eq!(classify_reading_status("Unknown"), "Unknown");
+        assert_eq!(classify_reading_status("Missing"), "Unknown");
+        assert_eq!(classify_reading_status("WARN · 450 ms"), "Warning");
+        assert_eq!(classify_reading_status("Up"), "Up");
+
+        let db = Database::new(":memory:").unwrap();
+        let mut dev = Device {
+            id: Some("d-http".into()),
+            name: "WebApp".into(),
+            ip: "10.0.1.5".into(),
+            category: "Servers".into(),
+            sensors: vec![SensorType::Ping, SensorType::HttpLatency],
+            health_status: Some("Up".into()),
+            ping_status: Some("Up".into()),
+            http_latency: Some("420 ms".into()),
+            ..Default::default()
+        };
+        let _r_lat = db
+            .save_alert_rule(&AlertRule {
+                name: "HTTPS Latency".into(),
+                enabled: true,
+                device_id: Some("d-http".into()),
+                sensor_key: Some("core:HttpLatency".into()),
+                metric: "latency_ms".into(),
+                operator: "gt".into(),
+                threshold_value: 200.0,
+                consecutive_breaches: 1,
+                severity: "warning".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let _r_stat = db
+            .save_alert_rule(&AlertRule {
+                name: "Device Status".into(),
+                enabled: true,
+                device_id: Some("d-http".into()),
+                metric: "sensor_status".into(),
+                operator: "eq".into(),
+                threshold_text: Some("Down".into()),
+                consecutive_breaches: 1,
+                severity: "critical".into(),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let t0 = Utc::now();
+        // Fast ping (4ms) is present, HTTPS latency breaches (420ms > 200ms) -> alert fires!
+        let rtts = HashMap::from([("d-http".into(), 4.0)]);
+        let ev1 = evaluate_alert_rules(&db, &[dev.clone()], &rtts, false, t0);
+        assert_eq!(ev1.len(), 1);
+        assert_eq!(ev1[0].rule.name, "HTTPS Latency");
+
+        // Now HTTPS latency is missing, while ping RTT is STILL fast (4ms)!
+        // Must NOT fall back to ping RTT or fire recovery!
+        dev.http_latency = None;
+        dev.health_status = Some("Down".into());
+        let ev2 = evaluate_alert_rules(&db, &[dev.clone()], &rtts, false, t0 + ChronoDuration::seconds(5));
+        assert_eq!(ev2.len(), 1);
+        assert_eq!(ev2[0].rule.name, "Device Status");
+        assert!(!ev2[0].recovered);
+
+        // Parent dependency suppresses device -> Paused (Dependency) must NOT clear Down alert!
+        dev.health_status = Some("Paused (Dependency)".into());
+        let ev3 = evaluate_alert_rules(&db, &[dev.clone()], &rtts, false, t0 + ChronoDuration::seconds(10));
+        assert!(ev3.is_empty());
+
+        // True recovery when health returns Up and HTTPS latency is below threshold
+        dev.health_status = Some("Up".into());
+        dev.http_latency = Some("35 ms".into());
+        let ev4 = evaluate_alert_rules(&db, &[dev], &rtts, false, t0 + ChronoDuration::seconds(15));
+        assert_eq!(ev4.len(), 2);
+        assert!(ev4.iter().all(|e| e.recovered));
     }
 }

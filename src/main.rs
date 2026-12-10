@@ -2,27 +2,53 @@
 extern crate rocket;
 
 mod alerts;
+mod aruba;
+mod auth_crypto;
+mod benchmark;
 mod cluster;
 mod db;
 mod discovery;
+mod discovery_cidr;
 mod email;
+mod enterprise_auth;
 mod enterprise_protocols;
+mod infra_extensions;
+mod interfaces;
 mod models;
+mod netflow;
+mod sla;
 mod probe_agent;
 mod reports_engine;
 mod sensor_lab;
 mod sensors;
 mod snmpv3;
+#[cfg(test)]
+mod tests_milestone1;
+#[cfg(test)]
+mod tests_milestone2;
+#[cfg(test)]
+mod tests_milestone3;
+#[cfg(test)]
+mod tests_milestone4;
+#[cfg(test)]
+mod tests_milestone5;
+#[cfg(test)]
+mod tests_milestone6;
+#[cfg(test)]
+mod tests_milestone7;
+#[cfg(test)]
+mod tests_milestone8;
 mod traffic;
+mod tz;
 
 use db::Database;
 use log::{debug, error, info};
 use models::{
-    AlertRule, AuditLog, ClusterNode, CustomDashboard, Device as ModelDevice, DeviceAlertState,
-    DeviceGroup, DeviceTemplate, DiscoveredObject, GeneratedReport, IncidentTicket,
-    MaintenanceWindow, ProbeConfigSync, ProbeDeviceResult, ProbeResultsBatch, RemoteProbe,
-    ReportSchedule, ReportTemplate, SensorAttachment, SensorSettings, SensorType, StatusPage, User,
-    UserPermissions, UserRole,
+    AlertRule, AuditLog, ChannelReadingReport, ClusterNode, CustomDashboard, Device as ModelDevice,
+    DeviceAlertState, DeviceGroup, DeviceTemplate, DiscoveredObject, GeneratedReport,
+    IncidentTicket, MaintenanceWindow, ProbeBatchAck, ProbeConfigSync, ProbeDeviceResult,
+    ProbeResultsBatch, RemoteProbe, ReportSchedule, ReportTemplate, SensorAttachment,
+    SensorSettings, SensorType, StatusPage, User, UserPermissions, UserRole,
 };
 use rocket::fs::{relative, FileServer, NamedFile};
 use rocket::serde::json::Json;
@@ -174,11 +200,14 @@ async fn not_found(request: &Request<'_>) -> rocket::Either<NamedFile, &'static 
 
 // API to get the list of devices from persistent database
 #[get("/devices")]
-async fn get_devices(_auth: Auth, db: &State<Database>) -> Result<Json<Vec<ModelDevice>>, Status> {
-    db.get_devices().map(Json).map_err(|e| {
-        error!("Failed to fetch devices from database: {}", e);
-        Status::InternalServerError
-    })
+async fn get_devices(auth: Auth, db: &State<Database>) -> Result<Json<Vec<ModelDevice>>, Status> {
+    db.get_devices()
+        .map(|devs| enterprise_auth::filter_devices_for_user(&auth.0, devs))
+        .map(Json)
+        .map_err(|e| {
+            error!("Failed to fetch devices from database: {}", e);
+            Status::InternalServerError
+        })
 }
 
 fn csv_field(value: &str) -> String {
@@ -639,18 +668,30 @@ impl<'r> FromRequest<'r> for Auth {
     type Error = ();
 
     async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
-        let Some(cookie) = request.cookies().get("auth") else {
-            return Outcome::Error((Status::Unauthorized, ()));
-        };
         let db = request
             .rocket()
             .state::<Database>()
             .expect("managed database");
-        match db.session_user(cookie.value()) {
-            Ok(Some(user)) => Outcome::Success(Auth(user)),
-            Ok(None) => Outcome::Error((Status::Unauthorized, ())),
-            Err(_) => Outcome::Error((Status::InternalServerError, ())),
+        if let Some(cookie) = request.cookies().get("auth") {
+            return match db.session_user(cookie.value()) {
+                Ok(Some(user)) => Outcome::Success(Auth(user)),
+                Ok(None) => Outcome::Error((Status::Unauthorized, ())),
+                Err(_) => Outcome::Error((Status::InternalServerError, ())),
+            };
         }
+        let bearer_opt = request
+            .headers()
+            .get_one("Authorization")
+            .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+            .or_else(|| request.headers().get_one("X-Service-Token"));
+        if let Some(raw_tok) = bearer_opt {
+            return match db.authenticate_service_token(raw_tok) {
+                Ok(Some(user)) => Outcome::Success(Auth(user)),
+                Ok(None) => Outcome::Error((Status::Unauthorized, ())),
+                Err(_) => Outcome::Error((Status::InternalServerError, ())),
+            };
+        }
+        Outcome::Error((Status::Unauthorized, ()))
     }
 }
 
@@ -823,6 +864,10 @@ struct WebDevice {
     paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     http_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ws_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    disk_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -851,6 +896,10 @@ struct WebDevice {
     insecure_tls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     probe_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    probe_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observing_site: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_device: Option<String>,
 }
@@ -868,7 +917,9 @@ impl From<WebDevice> for ModelDevice {
             sensor_settings: HashMap::new(),
             sensor_readings: HashMap::new(),
             paused: web_device.paused,
-            http_path: web_device.http_path,
+            http_path: web_device.http_path.filter(|s| !s.trim().is_empty()),
+            ws_url: web_device.ws_url.filter(|s| !s.trim().is_empty()),
+            disk_path: web_device.disk_path.filter(|s| !s.trim().is_empty()),
             port: web_device.port,
             snmp_community: web_device.snmp_community,
             snmp_version: web_device.snmp_version,
@@ -883,6 +934,8 @@ impl From<WebDevice> for ModelDevice {
             cloud_region: web_device.cloud_region,
             insecure_tls: web_device.insecure_tls,
             probe_id: web_device.probe_id.filter(|p| !p.trim().is_empty()),
+            probe_policy: web_device.probe_policy.filter(|p| !p.trim().is_empty()),
+            observing_site: web_device.observing_site.filter(|s| !s.trim().is_empty()),
             parent_device: web_device.parent_device,
             ..Default::default()
         }
@@ -949,6 +1002,9 @@ async fn delete_web_device(
     else {
         return Status::NotFound;
     };
+    if !enterprise_auth::user_can_access_device(&_auth.0, &devices_locked[index]) {
+        return Status::Forbidden;
+    }
     if db.delete_device_by_id(id).is_err() {
         return Status::InternalServerError;
     }
@@ -990,6 +1046,9 @@ async fn update_device(
     else {
         return Status::NotFound;
     };
+    if !enterprise_auth::user_can_access_device(&_auth.0, &devices_locked[index]) {
+        return Status::Forbidden;
+    }
 
     let mut model_dev = ModelDevice::from(updated_web_device);
     if devices_locked
@@ -1288,7 +1347,8 @@ async fn change_device_sensor(
 #[derive(Deserialize)]
 struct LoginReq {
     username: String,
-    password_hash: String,
+    #[serde(alias = "password_hash")]
+    password: String,
 }
 
 #[post("/api/login", data = "<login_req>")]
@@ -1297,7 +1357,10 @@ async fn login_user(
     login_req: Json<LoginReq>,
     db: &State<Database>,
 ) -> Result<Json<User>, Status> {
-    match db.authenticate_user(&login_req.username, &login_req.password_hash) {
+    if login_req.username.trim().is_empty() || login_req.password.is_empty() {
+        return Err(Status::Unauthorized);
+    }
+    match db.authenticate_user(&login_req.username, &login_req.password) {
         Ok(Some(user)) => {
             let token = db
                 .start_session(&user.id)
@@ -1343,8 +1406,10 @@ async fn apple_touch_icon_precomposed() -> Option<NamedFile> {
 #[derive(Deserialize)]
 struct ChangePasswordReq {
     username: String,
-    old_password_hash: String,
-    new_password_hash: String,
+    #[serde(alias = "old_password_hash")]
+    old_password: String,
+    #[serde(alias = "new_password_hash")]
+    new_password: String,
 }
 
 #[post("/api/user/change-password", data = "<req>")]
@@ -1356,10 +1421,13 @@ async fn change_password(
     if _auth.0.username != req.username {
         return Status::Forbidden;
     }
+    if req.new_password.trim().is_empty() {
+        return Status::BadRequest;
+    }
     info!("Password change request for user: {}", req.username);
-    match db.authenticate_user(&req.username, &req.old_password_hash) {
+    match db.authenticate_user(&req.username, &req.old_password) {
         Ok(Some(_user)) => {
-            if let Ok(true) = db.update_user_password(&req.username, &req.new_password_hash) {
+            if let Ok(true) = db.update_user_password(&req.username, &req.new_password) {
                 let _ = db.log_audit(
                     &req.username,
                     "CHANGE_PASSWORD",
@@ -1401,9 +1469,12 @@ async fn get_users(_auth: ManageUsers, db: &State<Database>) -> Json<Vec<User>> 
 struct CreateUserReq {
     username: String,
     email: String,
-    password_hash: String,
+    #[serde(alias = "password_hash")]
+    password: String,
     role: String,
     permissions: UserPermissions,
+    #[serde(default)]
+    allowed_sites: Vec<String>,
 }
 
 #[post("/api/users", data = "<user_req>")]
@@ -1412,13 +1483,17 @@ async fn create_user(
     user_req: Json<CreateUserReq>,
     db: &State<Database>,
 ) -> Result<Json<User>, Status> {
+    if user_req.username.trim().is_empty() || user_req.password.is_empty() {
+        return Err(Status::BadRequest);
+    }
     let role = UserRole::from_str(&user_req.role);
-    match db.add_user(
+    match db.add_user_with_sites(
         &user_req.username,
         &user_req.email,
-        &user_req.password_hash,
+        &user_req.password,
         role,
         &user_req.permissions,
+        &user_req.allowed_sites,
     ) {
         Ok(user) => {
             let _ = db.log_audit(
@@ -1741,6 +1816,14 @@ struct CreateMaintenanceReq {
     title: String,
     start_time: String,
     end_time: String,
+    #[serde(default)]
+    scope_type: Option<String>,
+    #[serde(default)]
+    scope_value: Option<String>,
+    #[serde(default)]
+    recurrence_rule: Option<String>,
+    #[serde(default)]
+    timezone: Option<String>,
 }
 
 #[post("/api/maintenance", data = "<m_req>")]
@@ -1749,12 +1832,22 @@ async fn create_maintenance_window(
     m_req: Json<CreateMaintenanceReq>,
     db: &State<Database>,
 ) -> Result<Json<MaintenanceWindow>, Status> {
-    match db.add_maintenance_window(&m_req.title, &m_req.start_time, &m_req.end_time) {
+    let scope_t = m_req.scope_type.as_deref().unwrap_or("global");
+    let tz_s = m_req.timezone.as_deref().unwrap_or("UTC");
+    match db.add_scoped_maintenance_window(
+        &m_req.title,
+        &m_req.start_time,
+        &m_req.end_time,
+        scope_t,
+        m_req.scope_value.as_deref(),
+        m_req.recurrence_rule.as_deref(),
+        tz_s,
+    ) {
         Ok(win) => {
             let _ = db.log_audit(
                 &_auth.0.email,
                 "CREATE_MAINTENANCE",
-                &format!("Scheduled maintenance: {}", win.title),
+                &format!("Scheduled maintenance ({}): {}", win.scope_type, win.title),
             );
             Ok(Json(win))
         }
@@ -1762,6 +1855,22 @@ async fn create_maintenance_window(
             error!("Failed to create maintenance window: {}", e);
             Err(Status::InternalServerError)
         }
+    }
+}
+
+#[delete("/api/maintenance/<id>")]
+async fn delete_maintenance_window_api(
+    auth: ManageSettings,
+    id: &str,
+    db: &State<Database>,
+) -> Status {
+    match db.delete_maintenance_window(id) {
+        Ok(0) => Status::NotFound,
+        Ok(_) => {
+            let _ = db.log_audit(&auth.0.email, "DELETE_MAINTENANCE", id);
+            Status::Ok
+        }
+        Err(_) => Status::InternalServerError,
     }
 }
 
@@ -2350,70 +2459,51 @@ async fn detect_subnet(_auth: ManageDevices) -> Json<serde_json::Value> {
     Json(json!({ "subnet": format!("{}0/24", prefix) }))
 }
 
-/// GET /scan_network?subnet=192.168.1.0/24  — scans real local network across Windows, Linux, and macOS
-#[get("/scan_network?<subnet>")]
-async fn scan_network(_auth: ManageDevices, subnet: Option<&str>) -> Json<serde_json::Value> {
-    use tokio::process::Command;
-    use tokio::sync::Semaphore;
+static ACTIVE_SCAN_CANCEL: std::sync::OnceLock<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>> =
+    std::sync::OnceLock::new();
 
-    let raw_subnet = subnet.unwrap_or("").trim();
-    let base_prefix = if raw_subnet.is_empty() {
-        detect_local_subnet_prefix()
-    } else {
-        let addr_part = raw_subnet.split('/').next().unwrap_or(raw_subnet).trim();
-        let parts: Vec<&str> = addr_part.split('.').collect();
-        if parts.len() >= 3
-            && parts[0].parse::<u8>().is_ok()
-            && parts[1].parse::<u8>().is_ok()
-            && parts[2].parse::<u8>().is_ok()
-        {
-            format!("{}.{}.{}.", parts[0], parts[1], parts[2])
-        } else {
-            detect_local_subnet_prefix()
+fn current_scan_slot() -> &'static std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>> {
+    ACTIVE_SCAN_CANCEL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[post("/scan_network/cancel")]
+async fn cancel_network_scan(_auth: ManageDevices) -> Json<serde_json::Value> {
+    let mut cancelled = false;
+    if let Ok(guard) = current_scan_slot().lock() {
+        if let Some(ref flag) = *guard {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            cancelled = true;
+        }
+    }
+    Json(json!({ "cancelled": cancelled }))
+}
+
+/// GET /scan_network?subnet=192.0.2.8/30 — parses strict CIDR scope (autodetects ONLY when empty), enforces limit, supports cancellation
+#[get("/scan_network?<subnet>")]
+async fn scan_network(
+    _auth: ManageDevices,
+    subnet: Option<&str>,
+) -> (Status, Json<serde_json::Value>) {
+    use tokio::process::Command;
+
+    let scope = match discovery_cidr::parse_discovery_scope(
+        subnet,
+        detect_local_subnet_prefix,
+        discovery_cidr::DEFAULT_MAX_CIDR_HOSTS,
+    ) {
+        Ok(s) => s,
+        Err(err) => {
+            let st = Status::from_code(err.status_code).unwrap_or(Status::BadRequest);
+            return (st, Json(json!(err)));
         }
     };
 
-    let scanned_cidr = format!("{}0/24", base_prefix);
-    let semaphore = Arc::new(Semaphore::new(64));
-    let mut handles = Vec::with_capacity(254);
-
-    for i in 1..=254u8 {
-        let ip = format!("{}{}", base_prefix, i);
-        let sem = semaphore.clone();
-        handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire_owned().await.ok()?;
-            let start = std::time::Instant::now();
-            let mut cmd = Command::new("ping");
-            if cfg!(target_os = "windows") {
-                cmd.args(["-n", "1", "-w", "700", &ip]);
-            } else if cfg!(target_os = "macos") {
-                cmd.args(["-c", "1", "-W", "700", &ip]);
-            } else {
-                cmd.args(["-c", "1", "-W", "1", &ip]);
-            }
-
-            let out =
-                tokio::time::timeout(tokio::time::Duration::from_millis(1200), cmd.output()).await;
-
-            if out
-                .ok()
-                .and_then(|r| r.ok())
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-            {
-                let elapsed_ms = start.elapsed().as_millis().max(1);
-                Some((ip, elapsed_ms))
-            } else {
-                None
-            }
-        }));
-    }
-
-    let mut alive_hosts: Vec<(String, u128)> = Vec::new();
-    for handle in handles {
-        if let Ok(Some(item)) = handle.await {
-            alive_hosts.push(item);
+    let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Ok(mut guard) = current_scan_slot().lock() {
+        if let Some(ref old) = *guard {
+            old.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        *guard = Some(cancel_flag.clone());
     }
 
     // Collect ARP table for MAC addresses (cross-platform)
@@ -2426,8 +2516,6 @@ async fn scan_network(_auth: ManageDevices, subnet: Option<&str>) -> Json<serde_
     {
         let arp_text = String::from_utf8_lossy(&arp_out.stdout);
         for line in arp_text.lines() {
-            // macOS/Linux: "? (192.168.1.1) at aa:bb:cc:dd:ee:ff ..."
-            // Windows:     "  192.168.1.1           aa-bb-cc-dd-ee-ff     dynamic"
             let mut found_ip: Option<String> = None;
             let mut found_mac: Option<String> = None;
             for tok in line.split_whitespace() {
@@ -2462,8 +2550,45 @@ async fn scan_network(_auth: ManageDevices, subnet: Option<&str>) -> Json<serde_
         }
     }
 
+    let (exec_res, alive_enriched) = discovery_cidr::scan_scope_with_prober(
+        scope.clone(),
+        64,
+        Some(cancel_flag.clone()),
+        &arp_macs,
+        |ip| async move {
+            let start = std::time::Instant::now();
+            let mut cmd = Command::new("ping");
+            if cfg!(target_os = "windows") {
+                cmd.args(["-n", "1", "-w", "700", &ip]);
+            } else if cfg!(target_os = "macos") {
+                cmd.args(["-c", "1", "-W", "700", &ip]);
+            } else {
+                cmd.args(["-c", "1", "-W", "1", &ip]);
+            }
+            let out = tokio::time::timeout(
+                tokio::time::Duration::from_millis(1200),
+                cmd.kill_on_drop(true).output(),
+            )
+            .await;
+            out.ok()
+                .and_then(|r| r.ok())
+                .filter(|o| o.status.success())
+                .map(|_| start.elapsed().as_millis().max(1))
+        },
+    )
+    .await;
+
+    if let Ok(mut guard) = current_scan_slot().lock() {
+        *guard = None;
+    }
+
+    let alive_hosts: Vec<(String, u128)> = alive_enriched
+        .into_iter()
+        .map(|(ip, _, rtt)| (ip, rtt))
+        .collect();
+
     // Resolve hostnames & open ports concurrently for all alive hosts
-    let port_sem = Arc::new(Semaphore::new(32));
+    let port_sem = Arc::new(tokio::sync::Semaphore::new(32));
     let mut detail_handles = Vec::with_capacity(alive_hosts.len());
     for (ip, rtt_ms) in alive_hosts {
         let mac = arp_macs
@@ -2583,16 +2708,27 @@ async fn scan_network(_auth: ManageDevices, subnet: Option<&str>) -> Json<serde_
         }
     }
 
-    // Sort by last octet numerically
+    // Sort by IP address
     found.sort_by_key(|v| {
         v["ip"]
             .as_str()
-            .and_then(|s| s.rsplit('.').next())
-            .and_then(|n| n.parse::<u16>().ok())
-            .unwrap_or(999)
+            .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+            .map(u32::from)
+            .unwrap_or(u32::MAX)
     });
 
-    Json(json!({ "hosts": found, "total": found.len(), "subnet": scanned_cidr }))
+    (
+        Status::Ok,
+        Json(json!({
+            "hosts": found,
+            "total": found.len(),
+            "subnet": exec_res.scope.normalized_cidr,
+            "scope": exec_res.scope,
+            "cancelled": exec_res.cancelled,
+            "probed_count": exec_res.probed_count,
+            "ipv6_supported": false,
+        })),
+    )
 }
 
 #[get("/api/sensors/catalog")]
@@ -2665,22 +2801,36 @@ async fn ingest_packet_sensor(
     kind: &str,
     stores: &State<sensor_lab::SensorRuntimeStores>,
 ) -> Json<serde_json::Value> {
-    stores
-        .record_flow(
-            &[kind],
-            sensor_lab::FlowRecord {
-                protocol: kind.to_string(),
-                src_ip: "127.0.0.1".into(),
-                dst_ip: "collector".into(),
-                dst_port: if kind.contains("syslog") { 514 } else if kind.contains("sflow") { 6343 } else if kind.contains("trap") { 162 } else { 2055 },
-                bytes: 512,
-                packets: 1,
-                summary: format!("Sample {} telemetry packet recorded", kind),
-                timestamp_utc: chrono::Utc::now().to_rfc3339(),
-            },
-        )
-        .await;
-    let count = stores.packet_counters.read().await.get(kind).copied().unwrap_or(1);
+    let k_norm = kind.trim();
+    if k_norm.contains("syslog") {
+        stores
+            .ingest_udp_datagram(
+                "syslog",
+                "127.0.0.1",
+                b"<134>1 2026-12-09T00:00:00Z localhost rustping - - - Sample syslog telemetry event",
+            )
+            .await;
+    } else if k_norm.contains("trap") {
+        stores
+            .ingest_udp_datagram(
+                "trap",
+                "127.0.0.1",
+                &[0x30, 0x0c, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x06, 0x03, 0x01, 0x01, 0x05],
+            )
+            .await;
+    } else {
+        let mut nf = vec![0u8; 72];
+        nf[0..2].copy_from_slice(&5u16.to_be_bytes());
+        nf[2..4].copy_from_slice(&1u16.to_be_bytes());
+        nf[24..28].copy_from_slice(&[127, 0, 0, 1]);
+        nf[28..32].copy_from_slice(&[127, 0, 0, 1]);
+        nf[40..44].copy_from_slice(&1u32.to_be_bytes());
+        nf[44..48].copy_from_slice(&512u32.to_be_bytes());
+        nf[58..60].copy_from_slice(&2055u16.to_be_bytes());
+        nf[62] = 17;
+        stores.ingest_udp_datagram("netflow", "127.0.0.1", &nf).await;
+    }
+    let count = stores.packet_counters.read().await.get(k_norm).copied().unwrap_or(1);
     Json(json!({
         "status": "recorded",
         "kind": kind,
@@ -2688,12 +2838,115 @@ async fn ingest_packet_sensor(
     }))
 }
 
-#[get("/api/flows/toplists")]
+#[get("/api/flows/toplists?<start_utc>&<end_utc>&<version_key>&<exporter_ip>&<proto>")]
 async fn get_flow_toplists(
     _auth: Auth,
+    start_utc: Option<String>,
+    end_utc: Option<String>,
+    version_key: Option<String>,
+    exporter_ip: Option<String>,
+    proto: Option<String>,
     stores: &State<sensor_lab::SensorRuntimeStores>,
 ) -> Json<sensor_lab::FlowToplistResponse> {
-    Json(stores.get_toplists().await)
+    Json(
+        stores
+            .get_toplists_filtered(
+                start_utc.as_deref(),
+                end_utc.as_deref(),
+                version_key.as_deref(),
+                exporter_ip.as_deref(),
+                proto.as_deref(),
+            )
+            .await,
+    )
+}
+
+#[get("/api/events?<source_kind>&<severity_max>&<exporter_ip>&<trap_oid>&<q>&<start_utc>&<end_utc>&<limit>")]
+async fn get_network_events_api(
+    _auth: ViewLogs,
+    source_kind: Option<String>,
+    severity_max: Option<u8>,
+    exporter_ip: Option<String>,
+    trap_oid: Option<String>,
+    q: Option<String>,
+    start_utc: Option<String>,
+    end_utc: Option<String>,
+    limit: Option<usize>,
+    db: &State<Database>,
+) -> Json<Vec<models::StoredNetworkEvent>> {
+    Json(
+        db.query_network_events(
+            source_kind.as_deref(),
+            severity_max,
+            exporter_ip.as_deref(),
+            trap_oid.as_deref(),
+            q.as_deref(),
+            start_utc.as_deref(),
+            end_utc.as_deref(),
+            limit.unwrap_or(200),
+        )
+        .unwrap_or_default(),
+    )
+}
+
+#[derive(Deserialize)]
+struct FlowIngestReq {
+    kind: String, // "netflow" | "sflow" | "syslog" | "trap"
+    exporter_ip: Option<String>,
+    payload_hex: Option<String>,
+    payload_text: Option<String>,
+    observed_at_utc: Option<String>,
+}
+
+fn decode_hex_bytes(s: &str) -> Option<Vec<u8>> {
+    let clean: String = s.chars().filter(|c| !c.is_whitespace() && *c != ':').collect();
+    if clean.len() % 2 != 0 || clean.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() / 2);
+    for i in (0..clean.len()).step_by(2) {
+        let b = u8::from_str_radix(&clean[i..i + 2], 16).ok()?;
+        out.push(b);
+    }
+    Some(out)
+}
+
+#[post("/api/flows/ingest", data = "<req>")]
+async fn ingest_flow_datagram_api(
+    _auth: ManageDevices,
+    req: Json<FlowIngestReq>,
+    stores: &State<sensor_lab::SensorRuntimeStores>,
+) -> Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)> {
+    let exp = req.exporter_ip.as_deref().unwrap_or("127.0.0.1");
+    let raw_bytes = if let Some(ref hx) = req.payload_hex {
+        decode_hex_bytes(hx).ok_or_else(|| {
+            (
+                Status::BadRequest,
+                Json(json!({ "error": "Invalid hex payload" })),
+            )
+        })?
+    } else if let Some(ref txt) = req.payload_text {
+        txt.as_bytes().to_vec()
+    } else {
+        return Err((
+            Status::BadRequest,
+            Json(json!({ "error": "Provide payload_hex or payload_text" })),
+        ));
+    };
+    let obs_dt = req
+        .observed_at_utc
+        .as_deref()
+        .and_then(crate::tz::parse_observation_utc)
+        .unwrap_or_else(chrono::Utc::now);
+    stores
+        .ingest_udp_datagram_at(&req.kind, exp, &raw_bytes, obs_dt)
+        .await;
+    Ok(Json(json!({
+        "status": "ingested",
+        "kind": req.kind,
+        "exporter_ip": exp,
+        "bytes": raw_bytes.len(),
+    })))
 }
 
 #[get("/api/templates")]
@@ -2810,239 +3063,1178 @@ async fn update_ticket_api(
     }
 }
 
-async fn record_probe_traffic_samples(
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AcknowledgeTicketReq {
+    note: Option<String>,
+}
+
+#[post("/api/tickets/<id>/acknowledge", data = "<req>")]
+async fn acknowledge_ticket_api(
+    auth: ManageDevices,
+    id: &str,
+    req: Option<Json<AcknowledgeTicketReq>>,
+    db: &State<Database>,
+) -> Result<Json<IncidentTicket>, Status> {
+    let note = req.and_then(|r| r.into_inner().note);
+    db.acknowledge_ticket(id, &auth.0.email, note.as_deref())
+        .map(Json)
+        .map_err(|_| Status::NotFound)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct EscalateTicketReq {
+    target: Option<String>,
+    reason: Option<String>,
+}
+
+#[post("/api/tickets/<id>/escalate", data = "<req>")]
+async fn escalate_ticket_api(
+    auth: ManageDevices,
+    id: &str,
+    req: Option<Json<EscalateTicketReq>>,
+    db: &State<Database>,
+) -> Result<Json<IncidentTicket>, Status> {
+    let body = req.map(|r| r.into_inner()).unwrap_or_default();
+    db.escalate_ticket(id, &auth.0.email, body.target.as_deref(), body.reason.as_deref())
+        .map(Json)
+        .map_err(|_| Status::NotFound)
+}
+
+#[derive(Deserialize)]
+struct TicketCommentReq {
+    comment: String,
+}
+
+#[post("/api/tickets/<id>/comment", data = "<req>")]
+async fn add_ticket_comment_api(
+    auth: ManageDevices,
+    id: &str,
+    req: Json<TicketCommentReq>,
+    db: &State<Database>,
+) -> Result<Json<models::IncidentTimelineEvent>, Status> {
+    if req.comment.trim().is_empty() {
+        return Err(Status::BadRequest);
+    }
+    db.add_ticket_timeline_comment(id, &auth.0.email, req.comment.trim())
+        .map(Json)
+        .map_err(|_| Status::InternalServerError)
+}
+
+#[get("/api/tickets/<id>/timeline")]
+async fn get_ticket_timeline_api(
+    _auth: ViewLogs,
+    id: &str,
+    db: &State<Database>,
+) -> Json<Vec<models::IncidentTimelineEvent>> {
+    Json(db.get_ticket_timeline(id).unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RunEscalationsReq {
+    max_unacked_secs: Option<i64>,
+    default_target: Option<String>,
+    as_of_utc: Option<String>,
+}
+
+#[post("/api/tickets/run-escalations", data = "<req>")]
+async fn run_ticket_escalations_api(
+    _auth: ManageSettings,
+    req: Option<Json<RunEscalationsReq>>,
+    db: &State<Database>,
+) -> Json<serde_json::Value> {
+    let body = req.map(|r| r.into_inner()).unwrap_or_default();
+    let now = body
+        .as_of_utc
+        .as_deref()
+        .and_then(crate::tz::parse_observation_utc)
+        .unwrap_or_else(chrono::Utc::now);
+    let max_secs = body.max_unacked_secs.unwrap_or(900);
+    let tgt = body.default_target.as_deref().unwrap_or("oncall-tier2");
+    let escalated = db.run_auto_escalations(now, max_secs, tgt).unwrap_or_default();
+    Json(json!({
+        "escalated_count": escalated.len(),
+        "escalated_tickets": escalated,
+    }))
+}
+
+#[get("/api/sla/summary?<start_utc>&<end_utc>&<device_id>&<category>&<max_stale_secs>")]
+async fn get_sla_summary_api(
+    auth: Auth,
+    start_utc: Option<String>,
+    end_utc: Option<String>,
+    device_id: Option<String>,
+    category: Option<String>,
+    max_stale_secs: Option<i64>,
+    db: &State<Database>,
+) -> Result<Json<models::SlaSummaryResponse>, Status> {
+    let now = chrono::Utc::now();
+    let end_dt = end_utc
+        .as_deref()
+        .and_then(crate::tz::parse_observation_utc)
+        .unwrap_or(now);
+    let start_dt = start_utc
+        .as_deref()
+        .and_then(crate::tz::parse_observation_utc)
+        .unwrap_or_else(|| end_dt - chrono::Duration::hours(24));
+    let stale = max_stale_secs.unwrap_or(300).max(10);
+    let all_devs = db.get_devices().unwrap_or_default();
+    if let Some(ref req_did) = device_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(d) = all_devs.iter().find(|d| d.id.as_deref() == Some(req_did)) {
+            if !enterprise_auth::user_can_access_device(&auth.0, d) {
+                return Err(Status::Forbidden);
+            }
+        }
+    }
+    let mut sum = db
+        .compute_sla_summary(start_dt, end_dt, device_id.as_deref(), category.as_deref(), stale)
+        .unwrap_or_default();
+    if !auth.0.allowed_sites.is_empty() {
+        let visible_ids: HashSet<String> = enterprise_auth::filter_devices_for_user(&auth.0, all_devs)
+            .into_iter()
+            .filter_map(|d| d.id)
+            .collect();
+        sum.devices.retain(|d| visible_ids.contains(&d.device_id));
+        sum.total_up_secs = sum.devices.iter().map(|d| d.up_secs).sum();
+        sum.total_down_secs = sum.devices.iter().map(|d| d.down_secs).sum();
+        sum.total_maintenance_secs = sum.devices.iter().map(|d| d.maintenance_secs).sum();
+        sum.total_unknown_secs = sum.devices.iter().map(|d| d.unknown_secs).sum();
+        let obs = sum.total_up_secs + sum.total_down_secs;
+        let tot: u64 = sum.devices.iter().map(|d| d.total_window_secs).sum();
+        sum.insufficient_data = obs == 0;
+        sum.overall_availability_pct = if obs > 0 {
+            Some(((sum.total_up_secs as f64 / obs as f64) * 10000.0).round() / 100.0)
+        } else {
+            None
+        };
+        sum.overall_coverage_pct = if tot > 0 {
+            (((obs + sum.total_maintenance_secs) as f64 / tot as f64) * 10000.0).round() / 100.0
+        } else {
+            0.0
+        };
+    }
+    Ok(Json(sum))
+}
+
+#[get("/api/service-paths?<device_id>&<source_probe_id>&<target_host>&<start_utc>&<end_utc>&<limit>")]
+async fn get_service_paths_api(
+    _auth: Auth,
+    device_id: Option<String>,
+    source_probe_id: Option<String>,
+    target_host: Option<String>,
+    start_utc: Option<String>,
+    end_utc: Option<String>,
+    limit: Option<usize>,
+    db: &State<Database>,
+) -> Json<Vec<models::ServicePathTrace>> {
+    Json(
+        db.query_service_paths(
+            device_id.as_deref(),
+            source_probe_id.as_deref(),
+            target_host.as_deref(),
+            start_utc.as_deref(),
+            end_utc.as_deref(),
+            limit.unwrap_or(100),
+        )
+        .unwrap_or_default(),
+    )
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct TraceServicePathReq {
+    device_id: Option<String>,
+    target_host: String,
+    source_probe_id: Option<String>,
+    protocol: Option<String>,
+    target_port: Option<u16>,
+    observed_at_utc: Option<String>,
+    hops: Option<Vec<models::ServicePathHop>>,
+}
+
+#[post("/api/service-paths/trace", data = "<req>")]
+async fn trace_service_path_api(
+    _auth: ManageDevices,
+    req: Json<TraceServicePathReq>,
+    db: &State<Database>,
+) -> Result<Json<models::ServicePathTrace>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    let tgt = body.target_host.trim().to_string();
+    if tgt.is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "target_host required" }))));
+    }
+    let probe = body
+        .source_probe_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("local")
+        .to_string();
+    let proto = body
+        .protocol
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("icmp")
+        .to_ascii_lowercase();
+
+    let mut trace = if let Some(hops) = body.hops {
+        let timeout_hops = hops.iter().filter(|h| h.status == "timeout").count();
+        let total = hops.len() as u8;
+        let reached = hops.iter().any(|h| {
+            h.status == "dest" || h.hop_ip.as_deref() == Some(tgt.as_str())
+        });
+        let total_rtt_ms = hops.iter().rev().find_map(|h| h.rtt_ms);
+        let loss = if total > 0 {
+            ((timeout_hops as f64 / total as f64) * 100.0 * 100.0).round() / 100.0
+        } else {
+            100.0
+        };
+        models::ServicePathTrace {
+            id: uuid::Uuid::new_v4().to_string(),
+            device_id: body.device_id,
+            target_host: tgt,
+            source_probe_id: probe,
+            protocol: proto,
+            target_port: body.target_port,
+            observed_at_utc: body
+                .observed_at_utc
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+            total_hops: total,
+            reached_destination: reached,
+            total_rtt_ms,
+            packet_loss_pct: loss,
+            path_changed_from_prev: false,
+            hops,
+        }
+    } else {
+        sla::run_live_service_path_probe(body.device_id, &tgt, &probe, &proto, body.target_port).await
+    };
+
+    if let Err(e) = db.record_service_path_trace(&mut trace) {
+        return Err((
+            Status::InternalServerError,
+            Json(json!({ "error": e.to_string() })),
+        ));
+    }
+    Ok(Json(trace))
+}
+
+#[get("/api/service-paths/compare?<left_id>&<right_id>")]
+async fn compare_service_paths_api(
+    _auth: Auth,
+    left_id: &str,
+    right_id: &str,
+    db: &State<Database>,
+) -> Result<Json<models::ServicePathCompareResponse>, Status> {
+    let left = db
+        .get_service_path_by_id(left_id)
+        .ok()
+        .flatten()
+        .ok_or(Status::NotFound)?;
+    let right = db
+        .get_service_path_by_id(right_id)
+        .ok()
+        .flatten()
+        .ok_or(Status::NotFound)?;
+    Ok(Json(sla::compare_service_paths(&left, &right)))
+}
+
+#[get("/api/wireless/connectors")]
+async fn list_wireless_connectors_api(
+    _auth: Auth,
+    db: &State<Database>,
+) -> Json<Vec<models::ArubaConnector>> {
+    Json(db.list_aruba_connectors().unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SaveArubaConnectorReq {
+    id: String,
+    name: String,
+    base_url: String,
+    api_version: Option<String>,
+    client_id: String,
+    oauth_token_url: String,
+    enabled: Option<bool>,
+    client_secret: Option<String>,
+    refresh_token: Option<String>,
+    access_token: Option<String>,
+    token_expires_at: Option<String>,
+}
+
+#[post("/api/wireless/connectors", data = "<req>")]
+async fn save_wireless_connector_api(
+    auth: ManageSettings,
+    req: Json<SaveArubaConnectorReq>,
+    db: &State<Database>,
+) -> Result<Json<models::ArubaConnector>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.name.trim().is_empty() || body.base_url.trim().is_empty() {
+        return Err((
+            Status::BadRequest,
+            Json(json!({ "error": "name and base_url are required" })),
+        ));
+    }
+    let cid = if body.id.trim().is_empty() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        body.id.trim().to_string()
+    };
+    let existing = db.get_aruba_connector_with_secrets(&cid).ok().flatten();
+    let sec = models::ArubaConnectorSecrets {
+        connector: models::ArubaConnector {
+            id: cid.clone(),
+            name: body.name.trim().to_string(),
+            base_url: body.base_url.trim().trim_end_matches('/').to_string(),
+            api_version: body
+                .api_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("v2")
+                .to_string(),
+            client_id: body.client_id.trim().to_string(),
+            oauth_token_url: body.oauth_token_url.trim().to_string(),
+            enabled: body.enabled.unwrap_or(true),
+            token_expires_at: body.token_expires_at.or_else(|| existing.as_ref().and_then(|e| e.connector.token_expires_at.clone())),
+            last_status: existing.as_ref().map(|e| e.connector.last_status.clone()).unwrap_or_else(|| "idle".into()),
+            ..Default::default()
+        },
+        client_secret: body.client_secret.unwrap_or_default(),
+        refresh_token: body.refresh_token.unwrap_or_default(),
+        access_token: body.access_token.unwrap_or_default(),
+    };
+    match db.save_aruba_connector_secrets(&sec) {
+        Ok(saved) => {
+            let _ = db.log_audit(
+                &auth.0.email,
+                "SAVE_ARUBA_CONNECTOR",
+                &format!("Saved read-only Aruba connector {} ({})", saved.name, saved.base_url),
+            );
+            Ok(Json(saved))
+        }
+        Err(e) => Err((
+            Status::InternalServerError,
+            Json(json!({ "error": e.to_string() })),
+        )),
+    }
+}
+
+#[delete("/api/wireless/connectors/<id>")]
+async fn delete_wireless_connector_api(
+    auth: ManageSettings,
+    id: &str,
+    db: &State<Database>,
+) -> Status {
+    match db.delete_aruba_connector(id) {
+        Ok(0) => Status::NotFound,
+        Ok(_) => {
+            let _ = db.log_audit(&auth.0.email, "DELETE_ARUBA_CONNECTOR", id);
+            Status::Ok
+        }
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[post("/api/wireless/connectors/<id>/sync")]
+async fn sync_wireless_connector_api(
+    _auth: ManageDevices,
+    id: &str,
+    db: &State<Database>,
+) -> Json<aruba::ArubaSyncSummary> {
+    Json(aruba::sync_aruba_connector(db, id).await)
+}
+
+#[get("/api/wireless/overview?<connector_id>&<site>")]
+async fn get_wireless_overview_api(
+    _auth: Auth,
+    connector_id: Option<String>,
+    site: Option<String>,
+    db: &State<Database>,
+) -> Json<models::WirelessOverviewResponse> {
+    Json(
+        db.get_wireless_overview(connector_id.as_deref(), site.as_deref())
+            .unwrap_or_default(),
+    )
+}
+
+#[get("/api/wireless/clients?<connector_id>&<site>&<ap_serial>&<q>&<failure_stage>")]
+async fn get_wireless_clients_api(
+    _auth: Auth,
+    connector_id: Option<String>,
+    site: Option<String>,
+    ap_serial: Option<String>,
+    q: Option<String>,
+    failure_stage: Option<String>,
+    db: &State<Database>,
+) -> Json<models::WirelessClientSearchResponse> {
+    Json(
+        db.search_wireless_clients(
+            connector_id.as_deref(),
+            site.as_deref(),
+            ap_serial.as_deref(),
+            q.as_deref(),
+            failure_stage.as_deref(),
+        )
+        .unwrap_or_default(),
+    )
+}
+
+#[get("/api/wireless/clients/<client_key>/events")]
+async fn get_wireless_client_events_api(
+    _auth: Auth,
+    client_key: &str,
+    db: &State<Database>,
+) -> Json<Vec<models::WirelessClientEvent>> {
+    Json(db.get_wireless_client_events(client_key).unwrap_or_default())
+}
+
+#[get("/api/ipam/subnets")]
+async fn get_ipam_subnets_api(_auth: Auth, db: &State<Database>) -> Json<Vec<models::IpamSubnet>> {
+    Json(db.get_ipam_subnets().unwrap_or_default())
+}
+
+#[post("/api/ipam/subnets", data = "<req>")]
+async fn save_ipam_subnet_api(
+    auth: ManageDevices,
+    req: Json<models::IpamSubnet>,
+    db: &State<Database>,
+) -> Result<Json<models::IpamSubnet>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    match db.save_ipam_subnet(&body) {
+        Ok(saved) => {
+            let _ = db.log_audit(
+                &auth.0.email,
+                "SAVE_IPAM_SUBNET",
+                &format!("Subnet {} ({})", saved.name, saved.cidr),
+            );
+            Ok(Json(saved))
+        }
+        Err(e) => Err((Status::BadRequest, Json(json!({ "error": e })))),
+    }
+}
+
+#[delete("/api/ipam/subnets/<id>")]
+async fn delete_ipam_subnet_api(auth: ManageDevices, id: &str, db: &State<Database>) -> Status {
+    match db.delete_ipam_subnet(id) {
+        Ok(0) => Status::NotFound,
+        Ok(_) => {
+            let _ = db.log_audit(&auth.0.email, "DELETE_IPAM_SUBNET", id);
+            Status::Ok
+        }
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/ipam/leases?<subnet_id>")]
+async fn get_ipam_leases_api(
+    _auth: Auth,
+    subnet_id: Option<String>,
+    db: &State<Database>,
+) -> Json<Vec<models::IpamLease>> {
+    Json(db.get_ipam_leases(subnet_id.as_deref()).unwrap_or_default())
+}
+
+#[post("/api/ipam/leases", data = "<req>")]
+async fn record_ipam_lease_api(
+    _auth: ManageDevices,
+    req: Json<models::IpamLease>,
+    db: &State<Database>,
+) -> Result<Json<models::IpamLease>, (Status, Json<serde_json::Value>)> {
+    match db.record_ipam_observation(&req.into_inner()) {
+        Ok(saved) => Ok(Json(saved)),
+        Err(e) => Err((Status::BadRequest, Json(json!({ "error": e })))),
+    }
+}
+
+#[get("/api/switch-ports?<switch_device_id>&<q>")]
+async fn get_switch_ports_api(
+    _auth: Auth,
+    switch_device_id: Option<String>,
+    q: Option<String>,
+    db: &State<Database>,
+) -> Json<Vec<models::SwitchPortMapping>> {
+    Json(
+        db.query_switch_port_mappings(switch_device_id.as_deref(), q.as_deref())
+            .unwrap_or_default(),
+    )
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SyncSwitchFdbEntry {
+    if_index: u32,
+    port_name: String,
+    vlan_id: Option<u32>,
+    mac_address: String,
+    evidence_source: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SyncSwitchPortsReq {
+    switch_device_id: String,
+    entries: Vec<SyncSwitchFdbEntry>,
+}
+
+#[post("/api/switch-ports/sync", data = "<req>")]
+async fn sync_switch_ports_api(
+    _auth: ManageDevices,
+    req: Json<SyncSwitchPortsReq>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<Vec<models::SwitchPortMapping>>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.switch_device_id.trim().is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "switch_device_id required" }))));
+    }
+    let dev_list = devices.lock().await.clone();
+    let sw_name = dev_list
+        .iter()
+        .find(|d| d.id.as_deref() == Some(body.switch_device_id.trim()))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| body.switch_device_id.clone());
+
+    let mut arp_map = std::collections::HashMap::new();
+    for l in db.get_ipam_leases(None).unwrap_or_default() {
+        if !l.mac_address.is_empty() && l.state != "dhcp_churn" {
+            arp_map.insert(
+                infra_extensions::normalize_mac(&l.mac_address),
+                (
+                    l.ip_address,
+                    if l.hostname.is_empty() { None } else { Some(l.hostname) },
+                    l.device_id,
+                ),
+            );
+        }
+    }
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let tuples: Vec<(u32, String, Option<u32>, String, String)> = body
+        .entries
+        .into_iter()
+        .map(|e| {
+            (
+                e.if_index,
+                e.port_name,
+                e.vlan_id,
+                e.mac_address,
+                e.evidence_source.unwrap_or_else(|| "fdb_table".into()),
+            )
+        })
+        .collect();
+    let mapped = infra_extensions::correlate_switch_port_entries(
+        body.switch_device_id.trim(),
+        &sw_name,
+        tuples,
+        &arp_map,
+        &now_iso,
+    );
+    if let Err(e) = db.save_switch_port_mappings(body.switch_device_id.trim(), &mapped) {
+        return Err((Status::InternalServerError, Json(json!({ "error": e.to_string() }))));
+    }
+    Ok(Json(mapped))
+}
+
+#[get("/api/configs/revisions?<device_id>")]
+async fn get_config_revisions_api(
+    auth: ViewLogs,
+    device_id: Option<String>,
+    db: &State<Database>,
+) -> Json<Vec<models::DeviceConfigRevision>> {
+    let _ = db.log_audit(
+        &auth.0.email,
+        "VIEW_CONFIG_REVISIONS",
+        device_id.as_deref().unwrap_or("all"),
+    );
+    Json(
+        db.get_device_config_revisions(device_id.as_deref())
+            .unwrap_or_default(),
+    )
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CaptureConfigReq {
+    device_id: String,
+    retrieved_via: Option<String>,
+    raw_config: Option<String>,
+    error_detail: Option<String>,
+}
+
+#[post("/api/configs/capture", data = "<req>")]
+async fn capture_config_revision_api(
+    auth: ManageDevices,
+    req: Json<CaptureConfigReq>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<models::DeviceConfigRevision>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.device_id.trim().is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "device_id required" }))));
+    }
+    let dev_list = devices.lock().await.clone();
+    let dev_name = dev_list
+        .iter()
+        .find(|d| d.id.as_deref() == Some(body.device_id.trim()))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| body.device_id.clone());
+
+    let outcome = if let Some(err) = body.error_detail.filter(|s| !s.trim().is_empty()) {
+        Err(err)
+    } else if let Some(raw) = body.raw_config {
+        Ok(raw)
+    } else {
+        Err("No configuration content retrieved (device SSH/API unavailable)".into())
+    };
+    let rev = infra_extensions::build_config_revision(
+        body.device_id.trim(),
+        &dev_name,
+        body.retrieved_via.as_deref().unwrap_or("manual"),
+        outcome,
+        &auth.0.email,
+    );
+    if let Err(e) = db.save_device_config_revision(&rev) {
+        return Err((Status::InternalServerError, Json(json!({ "error": e.to_string() }))));
+    }
+    let _ = db.log_audit(
+        &auth.0.email,
+        "CAPTURE_CONFIG_REVISION",
+        &format!(
+            "device={} status={} redactions={}",
+            rev.device_id, rev.status, rev.secret_redactions_count
+        ),
+    );
+    Ok(Json(rev))
+}
+
+#[get("/api/configs/diff?<left_id>&<right_id>")]
+async fn diff_device_configs_api(
+    auth: ViewLogs,
+    left_id: &str,
+    right_id: &str,
+    db: &State<Database>,
+) -> Result<Json<models::ConfigDiffResponse>, Status> {
+    let _ = db.log_audit(
+        &auth.0.email,
+        "DIFF_CONFIG_REVISION",
+        &format!("left={left_id} right={right_id}"),
+    );
+    match db.diff_device_configs(left_id, right_id) {
+        Ok(Some(d)) => Ok(Json(d)),
+        Ok(None) => Err(Status::NotFound),
+        Err(_) => Err(Status::InternalServerError),
+    }
+}
+
+#[get("/api/endpoints")]
+async fn get_endpoints_overview_api(_auth: Auth, db: &State<Database>) -> Json<serde_json::Value> {
+    Json(json!({
+        "connectors": db.list_endpoint_connectors().unwrap_or_default(),
+        "links": db.get_endpoint_links().unwrap_or_default(),
+    }))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SaveEndpointConnectorReq {
+    id: String,
+    provider: String,
+    name: String,
+    base_url: String,
+    consent_confirmed: bool,
+    enabled: bool,
+    client_id: String,
+    bearer_token: Option<String>,
+}
+
+#[post("/api/endpoints/connectors", data = "<req>")]
+async fn save_endpoint_connector_api(
+    auth: ManageSettings,
+    req: Json<SaveEndpointConnectorReq>,
+    db: &State<Database>,
+) -> Result<Json<models::EndpointConnectorConfig>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.name.trim().is_empty() || body.base_url.trim().is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "name and base_url required" }))));
+    }
+    if body.enabled && !body.consent_confirmed {
+        return Err((
+            Status::BadRequest,
+            Json(json!({ "error": "Explicit read-only integration consent must be confirmed before enabling" })),
+        ));
+    }
+    let cfg = models::EndpointConnectorConfig {
+        id: body.id,
+        provider: if body.provider.trim().is_empty() { "intune".into() } else { body.provider.trim().to_ascii_lowercase() },
+        name: body.name.trim().to_string(),
+        base_url: body.base_url.trim().to_string(),
+        consent_confirmed: body.consent_confirmed,
+        enabled: body.enabled && body.consent_confirmed,
+        client_id: body.client_id.trim().to_string(),
+        ..Default::default()
+    };
+    let saved = db
+        .save_endpoint_connector(&cfg, body.bearer_token.as_deref().unwrap_or(""))
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let _ = db.log_audit(&auth.0.email, "SAVE_ENDPOINT_CONNECTOR", &saved.name);
+    Ok(Json(saved))
+}
+
+#[post("/api/endpoints/connectors/<id>/sync")]
+async fn sync_endpoint_connector_api(
+    _auth: ManageDevices,
+    id: &str,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)> {
+    let Some((cfg, tok)) = db.get_endpoint_connector_with_token(id).ok().flatten() else {
+        return Err((Status::NotFound, Json(json!({ "error": "Connector not found" }))));
+    };
+    let devs = devices.lock().await.clone();
+    match infra_extensions::sync_endpoint_connector_readonly(&cfg, &tok, &devs).await {
+        Ok(links) => {
+            let cnt = links.len();
+            let _ = db.apply_endpoint_links(id, &links, "ok", None);
+            Ok(Json(json!({ "status": "ok", "links_synced": cnt })))
+        }
+        Err(err_msg) => {
+            let _ = db.apply_endpoint_links(id, &[], "error", Some(&err_msg));
+            Ok(Json(json!({ "status": "error", "error": err_msg })))
+        }
+    }
+}
+
+#[get("/api/sso/oidc/providers")]
+async fn list_oidc_providers_api(db: &State<Database>) -> Json<Vec<models::OidcProviderConfig>> {
+    Json(db.list_oidc_providers().unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SaveOidcProviderReq {
+    id: String,
+    name: String,
+    issuer_url: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    userinfo_endpoint: String,
+    client_id: String,
+    client_secret: Option<String>,
+    scopes: Option<String>,
+    group_claim: Option<String>,
+    group_role_map: HashMap<String, String>,
+    allowed_sites_map: HashMap<String, Vec<String>>,
+    enabled: Option<bool>,
+}
+
+#[post("/api/sso/oidc/providers", data = "<req>")]
+async fn save_oidc_provider_api(
+    auth: ManageUsers,
+    req: Json<SaveOidcProviderReq>,
+    db: &State<Database>,
+) -> Result<Json<models::OidcProviderConfig>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.name.trim().is_empty() || body.authorization_endpoint.trim().is_empty() || body.token_endpoint.trim().is_empty() || body.client_id.trim().is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "name, endpoints, and client_id are required" }))));
+    }
+    let cfg = models::OidcProviderConfig {
+        id: body.id,
+        name: body.name,
+        issuer_url: body.issuer_url,
+        authorization_endpoint: body.authorization_endpoint,
+        token_endpoint: body.token_endpoint,
+        userinfo_endpoint: body.userinfo_endpoint,
+        client_id: body.client_id,
+        scopes: body.scopes.unwrap_or_else(|| "openid profile email groups".into()),
+        group_claim: body.group_claim.unwrap_or_else(|| "groups".into()),
+        group_role_map: body.group_role_map,
+        allowed_sites_map: body.allowed_sites_map,
+        enabled: body.enabled.unwrap_or(true),
+        ..Default::default()
+    };
+    let saved = db
+        .save_oidc_provider(&cfg, body.client_secret.as_deref().unwrap_or(""))
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let _ = db.log_audit(&auth.0.email, "SAVE_OIDC_PROVIDER", &saved.name);
+    Ok(Json(saved))
+}
+
+#[delete("/api/sso/oidc/providers/<id>")]
+async fn delete_oidc_provider_api(auth: ManageUsers, id: &str, db: &State<Database>) -> Status {
+    match db.delete_oidc_provider(id) {
+        Ok(0) => Status::NotFound,
+        Ok(_) => {
+            let _ = db.log_audit(&auth.0.email, "DELETE_OIDC_PROVIDER", id);
+            Status::Ok
+        }
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/sso/oidc/login/<provider_id>?<redirect_uri>")]
+async fn start_oidc_login_api(
+    provider_id: &str,
+    redirect_uri: Option<String>,
+    db: &State<Database>,
+) -> Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)> {
+    let Some((cfg, _)) = db.get_oidc_provider_secret(provider_id).ok().flatten() else {
+        return Err((Status::NotFound, Json(json!({ "error": "OIDC provider not found" }))));
+    };
+    if !cfg.enabled {
+        return Err((Status::BadRequest, Json(json!({ "error": "OIDC provider is disabled" }))));
+    }
+    let redir = redirect_uri.unwrap_or_else(|| "http://127.0.0.1:8000/api/sso/oidc/callback".into());
+    let (state, verifier, challenge) = enterprise_auth::generate_pkce_state_and_verifier();
+    if let Err(e) = db.create_oidc_auth_state(&state, &verifier, provider_id, &redir) {
+        return Err((Status::InternalServerError, Json(json!({ "error": e.to_string() }))));
+    }
+    let auth_url = enterprise_auth::build_oidc_authorize_url(&cfg, &state, &challenge, &redir);
+    Ok(Json(json!({
+        "auth_url": auth_url,
+        "state": state,
+        "code_challenge_method": "S256",
+    })))
+}
+
+#[derive(Deserialize)]
+struct OidcExchangeReq {
+    code: String,
+    state: String,
+}
+
+async fn finish_oidc_login_flow(
+    jar: &CookieJar<'_>,
+    code: &str,
+    state: &str,
     db: &Database,
-    res: &ProbeDeviceResult,
-    device_name: &str,
-    res_key: &str,
-    obs_utc: chrono::DateTime<chrono::Utc>,
-    prev_obs_utc: Option<chrono::DateTime<chrono::Utc>>,
-    allow_fallback_secs: Option<u64>,
-) {
-    let obs_utc_iso = obs_utc.to_rfc3339();
-    if !res.traffic_samples.is_empty() {
-        for (idx, ts) in res.traffic_samples.iter().enumerate() {
-            let skey = if ts.sensor_key.trim().is_empty() {
-                "core:Bandwidth"
-            } else {
-                ts.sensor_key.trim()
-            };
-            let w_end = ts
-                .window_end_utc
-                .as_deref()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
-                .map(|d| d.with_timezone(&chrono::Utc))
-                .unwrap_or(obs_utc);
-            let w_end_iso = w_end.to_rfc3339();
-            let w_start = ts
-                .window_start_utc
-                .as_deref()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
-                .map(|d| d.with_timezone(&chrono::Utc));
-            let sample_key = format!("traffic:{}:{skey}:{res_key}:{idx}", res.device_id);
+) -> Result<User, (Status, Json<serde_json::Value>)> {
+    let Some((code_verifier, provider_id, redirect_uri)) = db.consume_oidc_auth_state(state).ok().flatten() else {
+        return Err((Status::Unauthorized, Json(json!({ "error": "Invalid or expired OIDC state" }))));
+    };
+    let Some((cfg, secret)) = db.get_oidc_provider_secret(&provider_id).ok().flatten() else {
+        return Err((Status::NotFound, Json(json!({ "error": "OIDC provider missing" }))));
+    };
+    let (username, email, sub, role, perms, allowed_sites) =
+        enterprise_auth::exchange_oidc_code_and_resolve_user(
+            &cfg,
+            &secret,
+            code,
+            &code_verifier,
+            &redirect_uri,
+        )
+        .await
+        .map_err(|e| (Status::Forbidden, Json(json!({ "error": e }))))?;
 
-            if let Some(curr_octets) = ts.raw_counter_bytes {
-                let baseline = db.get_traffic_counter_baseline(&res.device_id, skey).ok().flatten();
-                let prev_base_dt = baseline
-                    .as_ref()
-                    .and_then(|(_, p)| chrono::DateTime::parse_from_rfc3339(p.trim()).ok())
-                    .map(|d| d.with_timezone(&chrono::Utc));
+    let user = db
+        .upsert_sso_user(&username, &email, &cfg.name, &sub, role, &perms, &allowed_sites)
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let tok = db
+        .start_session(&user.id)
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let mut cookie = Cookie::new("auth", tok);
+    cookie.set_http_only(true);
+    cookie.set_path("/");
+    cookie.set_same_site(rocket::http::SameSite::Lax);
+    jar.add(cookie);
+    let _ = db.log_audit(
+        &user.email,
+        "OIDC_LOGIN",
+        &format!("provider={} role={} sites={:?}", cfg.name, user.role.as_str(), user.allowed_sites),
+    );
+    Ok(user)
+}
 
-                if prev_base_dt.is_some_and(|p| w_end <= p) {
-                    // Delayed sample older than current baseline: only record if it carried explicit measured delta + window
-                    if let (Some(delta), Some(ws)) = (ts.bytes_delta.filter(|b| *b >= 0), w_start) {
-                        let iv = ((w_end - ws).num_milliseconds() as f64 / 1000.0).max(0.0);
-                        if iv > 0.0 {
-                            let rate = ts
-                                .rate_mbps
-                                .filter(|r| r.is_finite() && *r >= 0.0)
-                                .unwrap_or_else(|| delta as f64 * 8.0 / iv / 1_000_000.0);
-                            let _ = db.record_traffic_volume_sample(
-                                &res.device_id,
-                                device_name,
-                                skey,
-                                rate,
-                                delta,
-                                &w_end_iso,
-                                Some(&sample_key),
-                                Some(&ws.to_rfc3339()),
-                                Some(&w_end_iso),
-                                iv,
-                                "measured_delta",
-                                ts.is_estimated,
-                            );
-                        }
-                    }
-                    continue;
-                }
+#[get("/api/sso/oidc/callback?<code>&<state>")]
+async fn oidc_callback_get_api(
+    jar: &CookieJar<'_>,
+    code: &str,
+    state: &str,
+    db: &State<Database>,
+) -> Result<Json<User>, (Status, Json<serde_json::Value>)> {
+    finish_oidc_login_flow(jar, code, state, db).await.map(Json)
+}
 
-                let _ = db.set_traffic_counter_baseline(&res.device_id, skey, curr_octets, &w_end_iso);
-                if let (Some((prev_octets, _)), Some(pdt)) = (baseline, prev_base_dt) {
-                    let iv = ((w_end - pdt).num_milliseconds() as f64 / 1000.0).max(0.0);
-                    if curr_octets >= prev_octets {
-                        let delta = (curr_octets - prev_octets) as i64;
-                        let rate = ts
-                            .rate_mbps
-                            .filter(|r| r.is_finite() && *r >= 0.0)
-                            .unwrap_or_else(|| {
-                                if iv > 0.0 {
-                                    delta as f64 * 8.0 / iv / 1_000_000.0
-                                } else {
-                                    0.0
-                                }
-                            });
-                        if rate.is_finite() {
-                            let _ = db.record_traffic_volume_sample(
-                                &res.device_id,
-                                device_name,
-                                skey,
-                                rate,
-                                delta,
-                                &w_end_iso,
-                                Some(&sample_key),
-                                Some(&pdt.to_rfc3339()),
-                                Some(&w_end_iso),
-                                iv,
-                                "measured_counter",
-                                false,
-                            );
-                        }
-                    } else {
-                        // Counter reset / wrap detected: do NOT subtract into huge wrapped numbers.
-                        let safe_delta = ts.bytes_delta.filter(|b| *b >= 0).unwrap_or(0);
-                        let rate = ts.rate_mbps.filter(|r| r.is_finite() && *r >= 0.0).unwrap_or(0.0);
-                        let _ = db.record_traffic_volume_sample(
-                            &res.device_id,
-                            device_name,
-                            skey,
-                            rate,
-                            safe_delta,
-                            &w_end_iso,
-                            Some(&sample_key),
-                            Some(&pdt.to_rfc3339()),
-                            Some(&w_end_iso),
-                            iv,
-                            "counter_reset",
-                            false,
-                        );
-                    }
-                } else if let Some(delta) = ts.bytes_delta.filter(|b| *b >= 0) {
-                    let iv = w_start
-                        .map(|ws| (w_end - ws).num_milliseconds() as f64 / 1000.0)
-                        .unwrap_or(ts.interval_secs)
-                        .max(0.0);
-                    let rate = ts
-                        .rate_mbps
-                        .filter(|r| r.is_finite() && *r >= 0.0)
-                        .unwrap_or_else(|| if iv > 0.0 { delta as f64 * 8.0 / iv / 1_000_000.0 } else { 0.0 });
-                    if rate.is_finite() {
-                        let _ = db.record_traffic_volume_sample(
-                            &res.device_id,
-                            device_name,
-                            skey,
-                            rate,
-                            delta,
-                            &w_end_iso,
-                            Some(&sample_key),
-                            w_start.map(|d| d.to_rfc3339()).as_deref(),
-                            Some(&w_end_iso),
-                            iv,
-                            "measured_delta",
-                            ts.is_estimated,
-                        );
-                    }
-                }
-            } else if let Some(delta) = ts.bytes_delta.filter(|b| *b >= 0) {
-                let iv = w_start
-                    .map(|ws| (w_end - ws).num_milliseconds() as f64 / 1000.0)
-                    .unwrap_or(ts.interval_secs)
-                    .max(0.0);
-                let rate = ts
-                    .rate_mbps
-                    .filter(|r| r.is_finite() && *r >= 0.0)
-                    .unwrap_or_else(|| if iv > 0.0 { delta as f64 * 8.0 / iv / 1_000_000.0 } else { 0.0 });
-                if rate.is_finite() {
-                    let _ = db.record_traffic_volume_sample(
-                        &res.device_id,
-                        device_name,
-                        skey,
-                        rate,
-                        delta,
-                        &w_end_iso,
-                        Some(&sample_key),
-                        w_start.map(|d| d.to_rfc3339()).as_deref(),
-                        Some(&w_end_iso),
-                        iv,
-                        if ts.is_estimated { "estimated_rate" } else { "measured_delta" },
-                        ts.is_estimated,
-                    );
-                }
-            } else if let Some(rate) = ts.rate_mbps.filter(|r| r.is_finite() && *r >= 0.0) {
-                let valid_iv = (ts.interval_secs.is_finite() && ts.interval_secs > 0.0)
-                    .then_some(ts.interval_secs)
-                    .or_else(|| {
-                        w_start
-                            .map(|ws| (w_end - ws).num_milliseconds() as f64 / 1000.0)
-                            .filter(|i| i.is_finite() && *i > 0.0)
-                    })
-                    .or_else(|| res.sample_interval_secs.filter(|i| i.is_finite() && *i > 0.0));
-                if let Some(iv) = valid_iv {
-                    let bytes = (rate * 125_000.0 * iv).round() as i64;
-                    let win_s = w_start
-                        .map(|d| d.to_rfc3339())
-                        .unwrap_or_else(|| (w_end - chrono::Duration::milliseconds((iv * 1000.0) as i64)).to_rfc3339());
-                    let _ = db.record_traffic_volume_sample(
-                        &res.device_id,
-                        device_name,
-                        skey,
-                        rate,
-                        bytes,
-                        &w_end_iso,
-                        Some(&sample_key),
-                        Some(&win_s),
-                        Some(&w_end_iso),
-                        iv,
-                        "estimated_rate",
-                        true,
-                    );
+#[post("/api/sso/oidc/exchange", data = "<req>")]
+async fn oidc_exchange_post_api(
+    jar: &CookieJar<'_>,
+    req: Json<OidcExchangeReq>,
+    db: &State<Database>,
+) -> Result<Json<User>, (Status, Json<serde_json::Value>)> {
+    finish_oidc_login_flow(jar, &req.code, &req.state, db).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct UpdateUserSitesReq {
+    allowed_sites: Vec<String>,
+}
+
+#[put("/api/users/<username>/sites", data = "<req>")]
+async fn update_user_sites_api(
+    auth: ManageUsers,
+    username: &str,
+    req: Json<UpdateUserSitesReq>,
+    db: &State<Database>,
+) -> Status {
+    match db.update_user_sites(username, &req.allowed_sites) {
+        Ok(true) => {
+            let _ = db.log_audit(&auth.0.email, "UPDATE_USER_SITES", &format!("{username} -> {:?}", req.allowed_sites));
+            Status::Ok
+        }
+        Ok(false) => Status::NotFound,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/service-identities")]
+async fn list_service_identities_api(_auth: ManageUsers, db: &State<Database>) -> Json<Vec<models::ServiceIdentity>> {
+    Json(db.list_service_identities().unwrap_or_default())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CreateServiceIdentityReq {
+    name: String,
+    role: String,
+    permissions: Option<UserPermissions>,
+    allowed_sites: Vec<String>,
+    expires_at_utc: Option<String>,
+}
+
+#[post("/api/service-identities", data = "<req>")]
+async fn create_service_identity_api(
+    auth: ManageUsers,
+    req: Json<CreateServiceIdentityReq>,
+    db: &State<Database>,
+) -> Result<Json<models::ServiceIdentityCreatedResponse>, (Status, Json<serde_json::Value>)> {
+    let body = req.into_inner();
+    if body.name.trim().is_empty() {
+        return Err((Status::BadRequest, Json(json!({ "error": "Service identity name required" }))));
+    }
+    let role = UserRole::from_str(&body.role);
+    let perms = body.permissions.unwrap_or_else(|| UserPermissions::for_role(&role));
+    let (identity, token) = db
+        .create_service_identity(
+            &body.name,
+            role,
+            &perms,
+            &body.allowed_sites,
+            body.expires_at_utc.as_deref(),
+            &auth.0.email,
+        )
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let _ = db.log_audit(&auth.0.email, "CREATE_SERVICE_IDENTITY", &identity.name);
+    Ok(Json(models::ServiceIdentityCreatedResponse { identity, token }))
+}
+
+#[derive(Deserialize)]
+struct ToggleServiceReq {
+    enabled: bool,
+}
+
+#[post("/api/service-identities/<id>/toggle", data = "<req>")]
+async fn toggle_service_identity_api(
+    auth: ManageUsers,
+    id: &str,
+    req: Json<ToggleServiceReq>,
+    db: &State<Database>,
+) -> Status {
+    match db.toggle_service_identity(id, req.enabled) {
+        Ok(true) => {
+            let _ = db.log_audit(&auth.0.email, "TOGGLE_SERVICE_IDENTITY", &format!("{id} enabled={}", req.enabled));
+            Status::Ok
+        }
+        Ok(false) => Status::NotFound,
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[delete("/api/service-identities/<id>")]
+async fn delete_service_identity_api(auth: ManageUsers, id: &str, db: &State<Database>) -> Status {
+    match db.delete_service_identity(id) {
+        Ok(0) => Status::NotFound,
+        Ok(_) => {
+            let _ = db.log_audit(&auth.0.email, "DELETE_SERVICE_IDENTITY", id);
+            Status::Ok
+        }
+        Err(_) => Status::InternalServerError,
+    }
+}
+
+#[get("/api/audit-logs/export?<format>&<start_utc>&<end_utc>&<action>")]
+async fn export_audit_logs_api(
+    auth: ViewLogs,
+    format: Option<String>,
+    start_utc: Option<String>,
+    end_utc: Option<String>,
+    action: Option<String>,
+    db: &State<Database>,
+) -> (rocket::http::ContentType, String) {
+    let rows = db
+        .get_audit_logs_filtered(start_utc.as_deref(), end_utc.as_deref(), action.as_deref(), 2000)
+        .unwrap_or_default();
+    let _ = db.log_audit(
+        &auth.0.email,
+        "EXPORT_AUDIT_LOGS",
+        &format!("count={} format={}", rows.len(), format.as_deref().unwrap_or("csv")),
+    );
+    if format.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("json")) {
+        return (
+            rocket::http::ContentType::JSON,
+            serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into()),
+        );
+    }
+    let mut csv = vec!["Timestamp,User,Action,Details,AuditId".to_string()];
+    for a in rows {
+        csv.push(
+            [
+                csv_field(&a.timestamp),
+                csv_field(&a.user_email),
+                csv_field(&a.action),
+                csv_field(&a.details),
+                csv_field(&a.id),
+            ]
+            .join(","),
+        );
+    }
+    (rocket::http::ContentType::CSV, csv.join("\n"))
+}
+
+#[get("/api/system/compatibility")]
+async fn get_system_compatibility_api(_auth: Auth) -> Json<serde_json::Value> {
+    Json(json!({
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "probe_protocol_version": "2.0.0",
+        "supported_probe_versions": ["1.9.0", "2.0.0"],
+        "schema_version": 8,
+        "storage_mode": "sqlite-wal",
+        "break_glass_local_login_enabled": true,
+    }))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct BackupReq {
+    dest_path: Option<String>,
+}
+
+#[post("/api/system/backup", data = "<req>")]
+async fn create_system_backup_api(
+    auth: ManageSettings,
+    req: Option<Json<BackupReq>>,
+    db: &State<Database>,
+) -> Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)> {
+    let custom = req.and_then(|r| r.into_inner().dest_path).filter(|s| !s.trim().is_empty());
+    let dest = custom.unwrap_or_else(|| {
+        std::env::temp_dir()
+            .join(format!("rustping_backup_{}.db", chrono::Utc::now().format("%Y%m%d_%H%M%S")))
+            .to_string_lossy()
+            .to_string()
+    });
+    let (bytes, integrity_ok) = db
+        .backup_sqlite_to_path(&dest)
+        .map_err(|e| (Status::InternalServerError, Json(json!({ "error": e.to_string() }))))?;
+    let _ = db.log_audit(&auth.0.email, "CREATE_SYSTEM_BACKUP", &format!("{dest} ({bytes} B, ok={integrity_ok})"));
+    Ok(Json(json!({
+        "backup_path": dest,
+        "size_bytes": bytes,
+        "integrity_ok": integrity_ok,
+    })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct BenchmarkReq {
+    device_count: Option<usize>,
+    cycles: Option<usize>,
+}
+
+#[post("/api/system/benchmark", data = "<req>")]
+async fn run_benchmark_api(
+    _auth: ManageSettings,
+    req: Option<Json<BenchmarkReq>>,
+) -> Json<models::BenchmarkMetrics> {
+    let body = req.map(|r| r.into_inner()).unwrap_or_default();
+    let devs = body.device_count.unwrap_or(100).clamp(20, 1000);
+    let cycs = body.cycles.unwrap_or(4).clamp(2, 20);
+    let metrics = tokio::task::spawn_blocking(move || benchmark::run_realistic_benchmark(devs, cycs))
+        .await
+        .unwrap_or_default();
+    Json(metrics)
+}
+
+/// Dispatches durable post-commit alert notifications from `notification_outbox`
+/// without holding the `devices` mutex or SQLite transaction lock during network I/O.
+async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
+    let items = db.get_pending_outbox_items(32).unwrap_or_default();
+    if items.is_empty() {
+        return;
+    }
+    let site_cfg = db.get_site_settings().unwrap_or_default();
+    let webhook_target = site_cfg.webhook_url.clone().filter(|u| !u.trim().is_empty());
+    let email_enabled = site_cfg.alert_emails_enabled;
+
+    for item in items {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&item.payload_json).unwrap_or_else(|_| json!({}));
+        let notify_wh = parsed["notify_webhook"].as_bool().unwrap_or(true);
+        let notify_em = parsed["notify_email"].as_bool().unwrap_or(true);
+        let mut all_ok = true;
+
+        if notify_wh {
+            if let Some(ref wh_url) = webhook_target {
+                let wh_payload = json!({
+                    "text": format!("[RustPing] {} · {}", item.title, item.message),
+                    "device": parsed["device_name"].as_str().unwrap_or(""),
+                    "ip": parsed["device_ip"].as_str().unwrap_or(""),
+                    "severity": item.severity,
+                    "title": item.title,
+                    "message": item.message,
+                    "timestamp": item.created_at_utc,
+                });
+                let sent = match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+                    Ok(client) => client
+                        .post(wh_url)
+                        .json(&wh_payload)
+                        .send()
+                        .await
+                        .is_ok_and(|r| r.status().is_success()),
+                    Err(_) => false,
+                };
+                if !sent {
+                    all_ok = false;
                 }
             }
         }
-        return;
-    }
 
-    // Legacy / rate-only fallback: only estimate volume for a valid measured positive interval.
-    if let Some(bw) = res.bandwidth_usage.filter(|v| v.is_finite() && *v >= 0.0) {
-        let valid_iv = res
-            .sample_interval_secs
-            .filter(|i| i.is_finite() && *i > 0.0)
-            .or_else(|| {
-                prev_obs_utc.and_then(|p| {
-                    let secs = (obs_utc - p).num_milliseconds() as f64 / 1000.0;
-                    (secs.is_finite() && secs > 0.0 && secs <= 3600.0).then_some(secs)
-                })
-            })
-            .or_else(|| allow_fallback_secs.filter(|s| *s > 0).map(|s| s as f64));
-        if let Some(interval) = valid_iv {
-            let bytes_delta = (bw * 125_000.0 * interval).round() as i64;
-            let win_start = (obs_utc - chrono::Duration::milliseconds((interval * 1000.0) as i64))
-                .to_rfc3339();
-            let sample_key = format!("rate:{}:{res_key}", res.device_id);
-            let _ = db.record_traffic_volume_sample(
-                &res.device_id,
-                device_name,
-                "core:Bandwidth",
-                bw,
-                bytes_delta,
-                &obs_utc_iso,
-                Some(&sample_key),
-                Some(&win_start),
-                Some(&obs_utc_iso),
-                interval,
-                "estimated_rate",
-                true,
+        if notify_em && email_enabled {
+            let html_body = format!(
+                "<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0'>\
+                 <h2 style='margin:0 0 8px'>{}</h2>\
+                 <p style='margin:0 0 8px;color:#334155'>{}</p>\
+                 <small style='color:#64748b'>Target: {} ({}) at {}</small></div>",
+                email::html_escape(&item.title),
+                email::html_escape(&item.message),
+                email::html_escape(parsed["device_name"].as_str().unwrap_or("")),
+                email::html_escape(parsed["device_ip"].as_str().unwrap_or("")),
+                email::html_escape(&item.created_at_utc),
             );
+            // When email service isn't configured, don't treat skipped email as failure unless SMTP is configured
+            let email_res = email_service.send_custom_html(&[], &item.title, &html_body).await;
+            if let Err(ref e) = email_res {
+                let lower = e.to_string().to_ascii_lowercase();
+                if !lower.contains("not configured") && !lower.contains("disabled") {
+                    debug!("Outbox alert email failed for {}: {}", item.id, e);
+                    all_ok = false;
+                }
+            }
         }
+
+        let _ = db.mark_outbox_result(&item.id, all_ok);
     }
 }
 
@@ -3057,16 +4249,38 @@ async fn apply_probe_results_pipeline(
     only_device_ids: Option<&HashSet<String>>,
     orig_configs: Option<&HashMap<String, ModelDevice>>,
 ) -> usize {
-    let site_cfg = db.get_site_settings().unwrap_or_default();
-    let email_enabled = site_cfg.alert_emails_enabled;
-    let webhook_target = site_cfg.webhook_url.clone().filter(|u| !u.trim().is_empty());
+    let ack = apply_probe_results_pipeline_detailed(
+        results,
+        source_probe_id,
+        db,
+        devices_arc,
+        email_service,
+        elapsed_secs,
+        only_device_ids,
+        orig_configs,
+    )
+    .await;
+    ack.applied
+}
 
-    let mut alerted_transitions: HashMap<String, bool> = HashMap::new();
-    let mut alert_timestamps: HashMap<String, (chrono::DateTime<chrono::Utc>, String)> = HashMap::new();
+#[allow(clippy::too_many_arguments)]
+async fn apply_probe_results_pipeline_detailed(
+    results: Vec<ProbeDeviceResult>,
+    source_probe_id: &str,
+    db: &Database,
+    devices_arc: &SharedDevices,
+    email_service: &EmailService,
+    elapsed_secs: u64,
+    only_device_ids: Option<&HashSet<String>>,
+    orig_configs: Option<&HashMap<String, ModelDevice>>,
+) -> ProbeBatchAck {
     let mut rtt_by_device_id: HashMap<String, f64> = HashMap::new();
-    let mut updated_ids: Vec<String> = Vec::new();
+    let mut channels_by_device_id: HashMap<String, Vec<ChannelReadingReport>> = HashMap::new();
     let mut applied_count = 0usize;
     let mut in_order_devices: Vec<ModelDevice> = Vec::new();
+    let mut accepted_ids: Vec<String> = Vec::new();
+    let mut duplicate_ids: Vec<String> = Vec::new();
+    let mut failed_ids: Vec<String> = Vec::new();
     let mut latest_rule_obs_utc: Option<chrono::DateTime<chrono::Utc>> = None;
     let mut latest_sample_ts = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
@@ -3085,8 +4299,7 @@ async fn apply_probe_results_pipeline(
             .filter_map(|(i, d)| d.id.clone().map(|id| (id, i)))
             .collect();
 
-        // Build projected health state for cross-probe parent dependency checks
-        // combining existing cluster-wide device states with fresh non-stale batch results.
+        // Build projected health state for cross-probe parent dependency checks.
         let mut projected_health: HashMap<String, String> = devices_locked
             .iter()
             .filter_map(|d| {
@@ -3120,52 +4333,15 @@ async fn apply_probe_results_pipeline(
             projected_health.insert(res.device_id.clone(), res.health_status.clone());
         }
 
-        let down_parent_refs: Vec<(String, String, String)> = devices_locked
-            .iter()
-            .filter_map(|d| {
-                let did = d.id.as_ref()?;
-                let h = projected_health
-                    .get(did)
-                    .map(String::as_str)
-                    .or(d.health_status.as_deref())
-                    .unwrap_or("");
-                matches!(h, "Down" | "Unreachable")
-                    .then(|| (did.clone(), d.name.to_lowercase(), d.ip.clone()))
-            })
-            .collect();
+        let transitive_suppressed = interfaces::compute_transitive_suppressions(&devices_locked, &projected_health);
 
-        let is_parent_down = |child_id: &str, parent_ref: &str| -> bool {
-            let p_trim = parent_ref.trim();
-            if p_trim.is_empty() {
-                return false;
-            }
-            let p_lower = p_trim.to_lowercase();
-            down_parent_refs.iter().any(|(did, dname_l, dip)| {
-                did != child_id && (did == p_trim || *dname_l == p_lower || dip == p_trim)
-            })
-        };
+        let mut log_file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(LOG_FILE)
+            .ok();
 
         for mut res in results {
-            if let Some(allowed) = only_device_ids {
-                if !allowed.contains(&res.device_id) {
-                    continue;
-                }
-            }
-            let Some(&idx) = device_index.get(&res.device_id) else {
-                continue;
-            };
-            {
-                let dev_ref = &devices_locked[idx];
-                if let Some(expected) = orig_configs.and_then(|m| m.get(&res.device_id)) {
-                    if !dev_ref.same_monitor_config(expected) {
-                        continue;
-                    }
-                }
-                if dev_ref.paused && res.health_status != "Paused" {
-                    continue;
-                }
-            }
-
             let obs_utc = chrono::DateTime::parse_from_rfc3339(res.checked_at_utc.trim())
                 .map(|d| d.with_timezone(&chrono::Utc))
                 .unwrap_or_else(|_| chrono::Utc::now());
@@ -3179,343 +4355,211 @@ async fn apply_probe_results_pipeline(
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("{source_probe_id}:{}:{obs_utc_iso}", res.device_id));
 
-            if !db
-                .claim_probe_result_id(&res_key, source_probe_id, &res.device_id, &obs_utc_iso)
-                .unwrap_or(true)
-            {
-                // Duplicate / retry submission — no extra state changes, traffic, or alerts.
+            if let Some(allowed) = only_device_ids {
+                if !allowed.contains(&res.device_id) {
+                    continue;
+                }
+            }
+            let Some(&idx) = device_index.get(&res.device_id) else {
                 continue;
-            }
-
-            let parent_down = {
-                let dev_ref = &devices_locked[idx];
-                !dev_ref.paused
-                    && res.health_status != "Paused"
-                    && dev_ref
-                        .parent_device
-                        .as_deref()
-                        .is_some_and(|p| is_parent_down(&res.device_id, p))
             };
-            if parent_down {
-                res.health_status = "Paused (Dependency)".into();
-            }
+            let device_name = {
+                let dev_ref = &devices_locked[idx];
+                if let Some(expected) = orig_configs.and_then(|m| m.get(&res.device_id)) {
+                    if !dev_ref.same_monitor_config(expected) {
+                        continue;
+                    }
+                }
+                if dev_ref.paused && res.health_status != "Paused" {
+                    continue;
+                }
+                if !dev_ref.paused
+                    && res.health_status != "Paused"
+                    && transitive_suppressed.contains_key(&res.device_id)
+                {
+                    res.health_status = "Paused (Dependency)".into();
+                }
+                dev_ref.name.clone()
+            };
 
-            let prev_state = db.get_device_alert_state(&res.device_id).ok().flatten();
-            let prev_obs_utc = prev_state
-                .as_ref()
-                .and_then(|st| chrono::DateTime::parse_from_rfc3339(st.last_checked_utc.trim()).ok())
-                .map(|d| d.with_timezone(&chrono::Utc));
-            let is_out_of_order = prev_obs_utc.is_some_and(|prev_dt| obs_utc < prev_dt);
-
-            let device_name = devices_locked[idx].name.clone();
-
-            // Historical telemetry at observation time (delayed results keep their original observation time).
-            for (ch_name, ch_val, ch_unit) in &res.channel_values {
-                let _ = db.add_channel_sample_for_device(
-                    Some(&res.device_id),
-                    &device_name,
-                    ch_name,
-                    *ch_val,
-                    ch_unit,
-                    res.ping_status.as_deref().unwrap_or(&res.health_status),
-                    &sample_ts,
-                );
-            }
-            record_probe_traffic_samples(
-                db,
+            let fallback_iv = (elapsed_secs > 0 && source_probe_id == "local").then_some(elapsed_secs as f64);
+            match db.commit_probe_observation_tx(
                 &res,
                 &device_name,
                 &res_key,
+                source_probe_id,
                 obs_utc,
-                prev_obs_utc,
-                (elapsed_secs > 0 && source_probe_id == "local").then_some(elapsed_secs),
-            )
-            .await;
-
-            // Out-of-order delayed results must NOT roll back current device health or fire alerts.
-            if is_out_of_order {
-                continue;
-            }
-
-            applied_count += 1;
-            let alerts_suppressed = db.alerts_suppressed(&obs_utc_iso).unwrap_or(true);
-            let health = res.health_status.as_str();
-            let prev_alerted = prev_state.as_ref().is_some_and(|s| s.alerted_down);
-            let mut new_alerted = prev_alerted;
-
-            match health {
-                "Down" => {
-                    if !alerts_suppressed && !prev_alerted {
-                        alerted_transitions.insert(res.device_id.clone(), true);
-                        new_alerted = true;
+                &obs_utc_iso,
+                &sample_ts,
+                fallback_iv,
+                false,
+            ) {
+                Ok(db::ObsCommitOutcome::Duplicate) => {
+                    duplicate_ids.push(res_key);
+                    continue;
+                }
+                Ok(db::ObsCommitOutcome::Committed {
+                    applied,
+                    out_of_order,
+                    alert_transition,
+                    ..
+                }) => {
+                    accepted_ids.push(res_key);
+                    if !applied || out_of_order {
+                        continue;
                     }
-                }
-                "Up" => {
-                    if prev_alerted {
-                        if !alerts_suppressed {
-                            alerted_transitions.insert(res.device_id.clone(), false);
-                        }
-                        new_alerted = false;
+                    applied_count += 1;
+
+                    if let Some(rtt) = res.ping_rtt_ms {
+                        rtt_by_device_id.insert(res.device_id.clone(), rtt);
                     }
-                }
-                _ => {
-                    // Paused / Paused (Dependency) / Warning / Checking preserve alerted_down without false recovery.
-                }
-            }
+                    if !res.channel_readings.is_empty() {
+                        channels_by_device_id.insert(res.device_id.clone(), res.channel_readings.clone());
+                    }
+                    if latest_rule_obs_utc.is_none_or(|prev| obs_utc > prev) {
+                        latest_rule_obs_utc = Some(obs_utc);
+                        latest_sample_ts = sample_ts.clone();
+                    }
 
-            let _ = db.upsert_device_alert_state(&DeviceAlertState {
-                device_id: res.device_id.clone(),
-                last_health: health.to_string(),
-                alerted_down: new_alerted,
-                last_checked_utc: obs_utc_iso.clone(),
-                last_source: source_probe_id.to_string(),
-            });
-            alert_timestamps.insert(res.device_id.clone(), (obs_utc, sample_ts.clone()));
+                    let device = &mut devices_locked[idx];
+                    device.ping_status = res.ping_status.clone();
+                    device.port_status = res.port_status.clone();
+                    device.health_status = Some(res.health_status.clone());
+                    device.http_status = res.http_status.clone();
+                    device.bandwidth_usage = res.bandwidth_usage;
+                    device.ssl_status = res.ssl_status.clone();
+                    device.dns_status = res.dns_status.clone();
+                    device.db_status = res.db_status.clone();
+                    device.ssh_status = res.ssh_status.clone();
+                    device.smtp_status = res.smtp_status.clone();
+                    device.ntp_status = res.ntp_status.clone();
+                    device.ftp_status = res.ftp_status.clone();
+                    device.jitter_status = res.jitter_status.clone();
+                    device.http_latency = res.http_latency.clone();
+                    device.packet_loss = res.packet_loss.clone();
+                    device.cpu_load = res.cpu_load.clone();
+                    device.disk_space = res.disk_space.clone();
+                    device.ws_status = res.ws_status.clone();
+                    device.sensor_readings = res.sensor_readings.clone();
+                    device.last_observing_probe = Some(source_probe_id.to_string());
+                    if source_probe_id == "local" {
+                        device.observing_site = Some("central".to_string());
+                    } else if let Some(p) = db
+                        .get_remote_probes()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|p| p.id == source_probe_id)
+                    {
+                        device.observing_site = Some(p.location);
+                    }
 
-            if let Some(rtt) = res.ping_rtt_ms {
-                rtt_by_device_id.insert(res.device_id.clone(), rtt);
-            }
-            if latest_rule_obs_utc.is_none_or(|prev| obs_utc > prev) {
-                latest_rule_obs_utc = Some(obs_utc);
-                latest_sample_ts = sample_ts.clone();
-            }
-
-            let device = &mut devices_locked[idx];
-            device.ping_status = res.ping_status.clone();
-            device.port_status = res.port_status.clone();
-            device.health_status = Some(res.health_status.clone());
-            device.http_status = res.http_status.clone();
-            device.bandwidth_usage = res.bandwidth_usage;
-            device.ssl_status = res.ssl_status.clone();
-            device.dns_status = res.dns_status.clone();
-            device.db_status = res.db_status.clone();
-            device.ssh_status = res.ssh_status.clone();
-            device.smtp_status = res.smtp_status.clone();
-            device.ntp_status = res.ntp_status.clone();
-            device.ftp_status = res.ftp_status.clone();
-            device.jitter_status = res.jitter_status.clone();
-            device.http_latency = res.http_latency.clone();
-            device.packet_loss = res.packet_loss.clone();
-            device.cpu_load = res.cpu_load.clone();
-            device.disk_space = res.disk_space.clone();
-            device.ws_status = res.ws_status.clone();
-            device.sensor_readings = res.sensor_readings.clone();
-
-            let _ = db.update_device_statuses(
-                &res.device_id,
-                res.ping_status.as_deref(),
-                res.http_status.as_deref(),
-                res.bandwidth_usage,
-                res.ssl_status.as_deref(),
-                res.dns_status.as_deref(),
-                res.db_status.as_deref(),
-                res.ssh_status.as_deref(),
-                res.smtp_status.as_deref(),
-                res.ntp_status.as_deref(),
-                res.ftp_status.as_deref(),
-                res.jitter_status.as_deref(),
-                res.http_latency.as_deref(),
-                res.packet_loss.as_deref(),
-                res.cpu_load.as_deref(),
-                res.disk_space.as_deref(),
-                res.ws_status.as_deref(),
-                res.port_status.as_deref(),
-                health,
-                &device.sensor_readings,
-            );
-            in_order_devices.push(device.clone());
-            updated_ids.push(res.device_id);
-        }
-
-        // Write history & dispatch host-level notifications
-        let updated_set: HashSet<String> = updated_ids.into_iter().collect();
-        let mut file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(LOG_FILE)
-            .map_err(|e| error!("Failed to open monitoring log: {}", e))
-            .ok();
-
-        for dev in devices_locked.iter() {
-            let Some(dev_id) = dev.id.as_deref() else { continue; };
-            if !updated_set.contains(dev_id) {
-                continue;
-            }
-            let Some(health) = dev.health_status.as_deref() else { continue; };
-            if matches!(health, "Paused" | "Paused (Dependency)" | "Checking") {
-                continue;
-            }
-            let (obs_utc, obs_ts_str) = alert_timestamps
-                .get(dev_id)
-                .cloned()
-                .unwrap_or_else(|| (chrono::Utc::now(), Local::now().format("%Y-%m-%d %H:%M:%S").to_string()));
-            let obs_local = obs_utc.with_timezone(&Local);
-            let http_status = if dev.sensors.contains(&SensorType::Http)
-                || dev.sensors.contains(&SensorType::Https)
-            {
-                dev.http_status.as_deref().unwrap_or("N/A")
-            } else {
-                "N/A"
-            };
-            let bandwidth = dev
-                .bandwidth_usage
-                .map_or_else(|| "N/A".to_string(), |b| format!("{b:.2} Mbps"));
-            let ping_status_str = dev.ping_status.as_deref().unwrap_or("N/A");
-
-            let log_entry = format!(
-                "{} - {} ({}): Ping: {}, HTTP: {}, Bandwidth: {}\n",
-                obs_ts_str, dev.name, dev.ip, ping_status_str, http_status, bandwidth
-            );
-            if let Some(log) = &mut file {
-                let _ = log.write_all(log_entry.as_bytes());
-            }
-            let _ = db.add_sensor_log(
-                Some(dev_id),
-                &dev.name,
-                &dev.ip,
-                ping_status_str,
-                http_status,
-                &bandwidth,
-                &obs_ts_str,
-                Some(health),
-            );
-
-            if let Some(down) = alerted_transitions.get(dev_id) {
-                let state = if *down { "down" } else { "recovered" };
-                let _ = db.add_notification(
-                    &dev.name,
-                    &dev.ip,
-                    &format!("{} ({}) is {}", dev.name, dev.ip, state),
-                    &format!(
-                        "Health: {} · Ping: {} · HTTP: {}",
-                        health, ping_status_str, http_status
-                    ),
-                    if *down { "critical" } else { "info" },
-                    &obs_ts_str,
-                );
-                if *down {
-                    let _ = db.open_incident_ticket_for_device(
-                        Some(dev_id),
-                        &dev.name,
-                        &dev.ip,
-                        &format!("{} ({}) has a monitoring failure", dev.name, dev.ip),
-                        &format!(
-                            "Automated incident: health={}, ping={}, HTTP={}",
-                            health, ping_status_str, http_status
-                        ),
-                        "critical",
-                    );
-                }
-                if let Some(ref wh_url) = webhook_target {
-                    let wh_url_c = wh_url.clone();
-                    let payload = json!({
-                        "text": format!("[RustPing] {} ({}) is {} · PING: {} · HTTP: {}", dev.name, dev.ip, state, ping_status_str, http_status),
-                        "device": dev.name,
-                        "ip": dev.ip,
-                        "state": state,
-                        "health": health,
-                        "ping": ping_status_str,
-                        "http": http_status,
-                        "timestamp": obs_ts_str,
-                    });
-                    tokio::spawn(async move {
-                        if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
-                            let _ = client.post(wh_url_c).json(&payload).send().await;
+                    if !matches!(res.health_status.as_str(), "Paused" | "Paused (Dependency)" | "Checking") {
+                        let http_status = if device.sensors.contains(&SensorType::Http)
+                            || device.sensors.contains(&SensorType::Https)
+                        {
+                            device.http_status.as_deref().unwrap_or("N/A")
+                        } else {
+                            "N/A"
+                        };
+                        let bandwidth = device
+                            .bandwidth_usage
+                            .map_or_else(|| "N/A".to_string(), |b| format!("{b:.2} Mbps"));
+                        let ping_status_str = device.ping_status.as_deref().unwrap_or("N/A");
+                        if let Some(log) = &mut log_file {
+                            let _ = log.write_all(
+                                format!(
+                                    "{} - {} ({}): Ping: {}, HTTP: {}, Bandwidth: {}\n",
+                                    sample_ts, device.name, device.ip, ping_status_str, http_status, bandwidth
+                                )
+                                .as_bytes(),
+                            );
                         }
-                    });
-                }
-                if email_enabled {
-                    let log_data = email::LogData {
-                        recovered: !down,
-                        device_ip: dev.ip.clone(),
-                        category: dev.category.clone(),
-                        date: obs_local.format("%Y-%m-%d").to_string(),
-                        time: obs_local.format("%H:%M:%S").to_string(),
-                        ping_status: ping_status_str.to_string(),
-                        http_status: http_status.to_string(),
-                        bandwidth: bandwidth.clone(),
-                    };
-                    let dname = dev.name.clone();
-                    let email_c = email_service.clone();
-                    tokio::spawn(async move {
-                        if let Err(e) = email_c.send_email(&dname, &log_data).await {
-                            debug!("Alert email skipped/failed for {}: {}", dname, e);
+                        if alert_transition == Some(true) {
+                            let _ = db.open_incident_ticket_for_device(
+                                Some(&res.device_id),
+                                &device.name,
+                                &device.ip,
+                                &format!("{} ({}) has a monitoring failure", device.name, device.ip),
+                                &format!(
+                                    "Automated incident: health={}, ping={}, HTTP={}",
+                                    res.health_status, ping_status_str, http_status
+                                ),
+                                "critical",
+                            );
                         }
-                    });
+                    }
+
+                    in_order_devices.push(device.clone());
+                }
+                Err(e) => {
+                    error!("Atomic commit failed for probe result {}: {}", res_key, e);
+                    failed_ids.push(res_key);
                 }
             }
         }
+    } // `devices_locked` mutex released BEFORE rule notification persistence and external HTTP/SMTP I/O!
 
-        // Evaluate advanced per-sensor / sustained / traffic-rate / volume rules ONLY for updated in-order devices
-        if !in_order_devices.is_empty() {
-            let eval_utc = latest_rule_obs_utc.unwrap_or_else(chrono::Utc::now);
-            let eval_suppressed = db.alerts_suppressed(&eval_utc.to_rfc3339()).unwrap_or(true);
-            let rule_transitions = alerts::evaluate_alert_rules(
-                db,
-                &in_order_devices,
-                &rtt_by_device_id,
-                eval_suppressed,
-                eval_utc,
+    if !in_order_devices.is_empty() {
+        let eval_utc = latest_rule_obs_utc.unwrap_or_else(chrono::Utc::now);
+        let eval_suppressed = db.alerts_suppressed(&eval_utc.to_rfc3339()).unwrap_or(true);
+        let rule_transitions = alerts::evaluate_alert_rules_with_channels(
+            db,
+            &in_order_devices,
+            &rtt_by_device_id,
+            &channels_by_device_id,
+            eval_suppressed,
+            eval_utc,
+        );
+        for tr in rule_transitions {
+            let verb = if tr.recovered { "RECOVERED" } else { "TRIGGERED" };
+            let sev = if tr.recovered { "info" } else { &tr.rule.severity };
+            let title = format!("[Rule: {}] {} — {}", tr.rule.name, tr.device_name, verb);
+            let msg = format!(
+                "Metric: {} · Measured: {} · Threshold: {} {} ({} checks / {}s sustained)",
+                tr.rule.metric,
+                tr.measured_value,
+                tr.rule.operator,
+                tr.rule.threshold_text.as_deref().unwrap_or(&tr.rule.threshold_value.to_string()),
+                tr.rule.consecutive_breaches,
+                tr.rule.sustained_seconds
             );
-            for tr in rule_transitions {
-                let verb = if tr.recovered { "RECOVERED" } else { "TRIGGERED" };
-                let sev = if tr.recovered { "info" } else { &tr.rule.severity };
-                let title = format!("[Rule: {}] {} — {}", tr.rule.name, tr.device_name, verb);
-                let msg = format!(
-                    "Metric: {} · Measured: {} · Threshold: {} {} ({} checks / {}s sustained)",
-                    tr.rule.metric,
-                    tr.measured_value,
-                    tr.rule.operator,
-                    tr.rule.threshold_text.as_deref().unwrap_or(&tr.rule.threshold_value.to_string()),
-                    tr.rule.consecutive_breaches,
-                    tr.rule.sustained_seconds
-                );
-                let _ = db.add_notification(&tr.device_name, &tr.device_ip, &title, &msg, sev, &latest_sample_ts);
-                if !tr.recovered && tr.rule.create_ticket {
-                    let _ = db.open_incident_ticket_for_device(Some(&tr.device_id), &tr.device_name, &tr.device_ip, &title, &msg, sev);
-                }
-                if tr.rule.notify_webhook {
-                    if let Some(ref wh_url) = webhook_target {
-                        let wh_url_c = wh_url.clone();
-                        let payload = json!({
-                            "text": format!("{title} · {msg}"),
-                            "rule": tr.rule.name,
-                            "device": tr.device_name,
-                            "ip": tr.device_ip,
-                            "recovered": tr.recovered,
-                            "measured": tr.measured_value,
-                            "severity": sev,
-                            "timestamp": latest_sample_ts,
-                        });
-                        tokio::spawn(async move {
-                            if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
-                                let _ = client.post(wh_url_c).json(&payload).send().await;
-                            }
-                        });
-                    }
-                }
-                if tr.rule.notify_email && email_enabled {
-                    let html_body = format!(
-                        "<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0'>\
-                         <h2 style='margin:0 0 8px'>{}</h2>\
-                         <p style='margin:0 0 8px;color:#334155'>{}</p>\
-                         <small style='color:#64748b'>Target: {} ({}) at {}</small></div>",
-                        email::html_escape(&title),
-                        email::html_escape(&msg),
-                        email::html_escape(&tr.device_name),
-                        email::html_escape(&tr.device_ip),
-                        email::html_escape(&latest_sample_ts),
-                    );
-                    let email_c = email_service.clone();
-                    let title_c = title.clone();
-                    tokio::spawn(async move {
-                        let _ = email_c.send_custom_html(&[], &title_c, &html_body).await;
-                    });
-                }
+            let _ = db.add_notification(&tr.device_name, &tr.device_ip, &title, &msg, sev, &latest_sample_ts);
+            if !tr.recovered && tr.rule.create_ticket {
+                let _ = db.open_incident_ticket_for_device(Some(&tr.device_id), &tr.device_name, &tr.device_ip, &title, &msg, sev);
             }
+            let outbox_id = format!("rule:{}:{}:{}:{}", tr.rule.id, tr.target_key, eval_utc.timestamp(), verb);
+            let payload = json!({
+                "kind": "alert_rule",
+                "rule": tr.rule.name,
+                "device_name": tr.device_name,
+                "device_ip": tr.device_ip,
+                "recovered": tr.recovered,
+                "measured": tr.measured_value,
+                "notify_webhook": tr.rule.notify_webhook,
+                "notify_email": tr.rule.notify_email,
+            })
+            .to_string();
+            let _ = db.enqueue_notification_outbox(&outbox_id, &tr.device_id, &title, &msg, sev, &payload);
         }
     }
-    applied_count
+
+    dispatch_pending_outbox(db, email_service).await;
+
+    let status = if !failed_ids.is_empty() && accepted_ids.is_empty() && duplicate_ids.is_empty() {
+        "failed"
+    } else if !failed_ids.is_empty() {
+        "partial"
+    } else {
+        "ok"
+    };
+
+    ProbeBatchAck {
+        status: status.to_string(),
+        applied: applied_count,
+        accepted_ids,
+        duplicate_ids,
+        failed_ids,
+    }
 }
 
 #[get("/api/probes")]
@@ -3617,6 +4661,12 @@ struct ProbeHeartbeatReq {
     latency_ms: u64,
     #[serde(default)]
     queue_depth: u64,
+    #[serde(default)]
+    discarded_count: u64,
+    #[serde(default)]
+    oldest_queued_age_secs: u64,
+    #[serde(default)]
+    version: Option<String>,
 }
 fn default_probe_status() -> String {
     "online".to_string()
@@ -3633,16 +4683,29 @@ async fn probe_heartbeat_api(
             return Err(Status::Forbidden);
         }
     }
-    db.upsert_remote_probe(
+    let res = db.upsert_remote_probe(
         &req.id,
         &req.name,
         &req.location,
         &req.status,
         req.latency_ms,
         req.queue_depth,
-    )
-    .map(Json)
-    .map_err(|_| Status::InternalServerError)
+    );
+    if let Ok(mut p) = res {
+        let ver = req.version.as_deref().filter(|s| !s.trim().is_empty());
+        let _ = db.touch_remote_probe_metrics(
+            &p.id,
+            req.latency_ms,
+            req.queue_depth,
+            req.discarded_count,
+            req.oldest_queued_age_secs,
+            ver,
+        );
+        p.discarded_count = req.discarded_count;
+        p.oldest_queued_age_secs = req.oldest_queued_age_secs;
+        return Ok(Json(p));
+    }
+    Err(Status::InternalServerError)
 }
 
 #[get("/api/probes/<id>/config")]
@@ -3690,7 +4753,14 @@ async fn post_probe_results_api(
     email_service: &State<EmailService>,
 ) -> Result<Json<serde_json::Value>, Status> {
     let ver = (!batch.version.trim().is_empty()).then_some(batch.version.as_str());
-    let _ = db.touch_remote_probe(id, batch.latency_ms, batch.queue_depth, ver);
+    let _ = db.touch_remote_probe_metrics(
+        id,
+        batch.latency_ms,
+        batch.queue_depth,
+        batch.discarded_count,
+        batch.oldest_queued_age_secs,
+        ver,
+    );
 
     let probes = db.get_remote_probes().unwrap_or_default();
     let allowed_ids: HashSet<String> = {
@@ -3702,7 +4772,7 @@ async fn post_probe_results_api(
             .collect()
     };
 
-    let applied_count = apply_probe_results_pipeline(
+    let ack = apply_probe_results_pipeline_detailed(
         batch.into_inner().results,
         id,
         db.inner(),
@@ -3714,7 +4784,19 @@ async fn post_probe_results_api(
     )
     .await;
 
-    Ok(Json(json!({ "ok": true, "probe_id": id, "ingested": applied_count })))
+    if ack.status == "failed" {
+        return Err(Status::InternalServerError);
+    }
+
+    Ok(Json(json!({
+        "ok": ack.failed_ids.is_empty(),
+        "status": ack.status,
+        "probe_id": id,
+        "ingested": ack.applied,
+        "accepted_ids": ack.accepted_ids,
+        "duplicate_ids": ack.duplicate_ids,
+        "failed_ids": ack.failed_ids,
+    })))
 }
 
 #[post("/api/discovery/inspect", data = "<req>")]
@@ -4619,7 +5701,7 @@ async fn delete_alert_rule_api(auth: ManageSettings, id: &str, db: &State<Databa
 
 #[get("/api/analytics/traffic-volume?<window_minutes>")]
 async fn get_traffic_volume_api(
-    _auth: Auth,
+    auth: Auth,
     window_minutes: Option<i64>,
     db: &State<Database>,
 ) -> Json<Vec<serde_json::Value>> {
@@ -4627,28 +5709,240 @@ async fn get_traffic_volume_api(
     let now = chrono::Utc::now();
     let since = (now - chrono::Duration::minutes(mins)).to_rfc3339();
     let until = (now + chrono::Duration::seconds(1)).to_rfc3339();
-    let names_by_id: BTreeMap<String, String> = db
-        .get_devices()
-        .unwrap_or_default()
+    let visible_devs = enterprise_auth::filter_devices_for_user(
+        &auth.0,
+        db.get_devices().unwrap_or_default(),
+    );
+    let restricted = !auth.0.allowed_sites.is_empty() && !auth.0.allowed_sites.iter().any(|s| s == "*");
+    let allowed_ids: Option<HashSet<String>> = if restricted {
+        Some(visible_devs.iter().filter_map(|d| d.id.clone()).collect())
+    } else {
+        None
+    };
+    let names_by_id: BTreeMap<String, String> = visible_devs
         .into_iter()
         .filter_map(|d| Some((d.id?, d.name)))
         .collect();
     Json(
-        db.get_traffic_volume_summary_bounded(&since, &until, None, Some(&names_by_id), false)
+        db.get_traffic_volume_summary_bounded(&since, &until, allowed_ids.as_ref(), Some(&names_by_id), restricted)
             .unwrap_or_default(),
     )
 }
 
-#[get("/api/analytics/device-history/<device_name>")]
+#[get("/api/analytics/device-history/<device_name>?<channel>")]
 async fn get_device_channel_history_api(
-    _auth: Auth,
+    auth: Auth,
     device_name: &str,
+    channel: Option<&str>,
     db: &State<Database>,
-) -> Json<Vec<serde_json::Value>> {
-    Json(
-        db.get_channel_samples_for_device(device_name, None, 120)
-            .unwrap_or_default(),
-    )
+    devices: &State<SharedDevices>,
+) -> Result<Json<Vec<serde_json::Value>>, Status> {
+    let resolved = {
+        let locked = devices.lock().await;
+        locked
+            .iter()
+            .find(|d| d.id.as_deref() == Some(device_name) || d.name == device_name)
+            .cloned()
+    };
+    if let Some(ref dev) = resolved {
+        if !enterprise_auth::user_can_access_device(&auth.0, dev) {
+            return Err(Status::Forbidden);
+        }
+    } else if !auth.0.allowed_sites.is_empty() {
+        return Err(Status::Forbidden);
+    }
+    let resolved_id = resolved.and_then(|d| d.id);
+    Ok(Json(
+        db.get_channel_samples_for_device_id(
+            resolved_id.as_deref(),
+            device_name,
+            channel,
+            120,
+        )
+        .unwrap_or_default(),
+    ))
+}
+
+#[get("/api/analytics/device-coverage/<device_id>?<channel>&<hours>&<bucket_secs>")]
+async fn get_device_channel_coverage_api(
+    auth: Auth,
+    device_id: &str,
+    channel: Option<&str>,
+    hours: Option<u64>,
+    bucket_secs: Option<u64>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<models::SeriesCoverageReport>, Status> {
+    let resolved_dev = {
+        let locked = devices.lock().await;
+        locked
+            .iter()
+            .find(|d| d.id.as_deref() == Some(device_id) || d.name == device_id)
+            .cloned()
+    };
+    if let Some(ref d) = resolved_dev {
+        if !enterprise_auth::user_can_access_device(&auth.0, d) {
+            return Err(Status::Forbidden);
+        }
+    } else if !auth.0.allowed_sites.is_empty() {
+        return Err(Status::Forbidden);
+    }
+    let resolved_id = resolved_dev
+        .and_then(|d| d.id)
+        .unwrap_or_else(|| device_id.to_string());
+    let end_utc = chrono::Utc::now();
+    let span_hrs = hours.unwrap_or(24).clamp(1, 24 * 365);
+    let start_utc = end_utc - chrono::Duration::hours(span_hrs as i64);
+    let bsecs = bucket_secs.unwrap_or(300);
+    Ok(Json(
+        db.query_channel_series_with_coverage(
+            &resolved_id,
+            channel.unwrap_or(""),
+            start_utc,
+            end_utc,
+            5,
+            bsecs,
+        )
+        .unwrap_or_default(),
+    ))
+}
+
+#[get("/api/system/scheduler-health")]
+async fn get_scheduler_health_api(
+    _auth: Auth,
+    sched: &State<SharedSchedulerHealth>,
+) -> Json<models::SchedulerHealth> {
+    Json(sched.read().await.clone())
+}
+
+#[get("/api/system/retention")]
+async fn get_retention_policy_api(
+    _auth: ViewLogs,
+    db: &State<Database>,
+) -> Json<models::RetentionPolicy> {
+    Json(db.get_retention_policy())
+}
+
+#[post("/api/system/retention", data = "<policy>")]
+async fn save_retention_policy_api(
+    auth: ManageSettings,
+    policy: Json<models::RetentionPolicy>,
+    db: &State<Database>,
+) -> Result<Json<models::RetentionPolicy>, Status> {
+    let mut p = policy.into_inner();
+    p.raw_channel_days = p.raw_channel_days.clamp(1, 3650);
+    p.raw_logs_days = p.raw_logs_days.clamp(1, 3650);
+    p.raw_traffic_days = p.raw_traffic_days.clamp(1, 3650);
+    p.rollup_days = p.rollup_days.clamp(7, 3650);
+    p.probe_dedupe_days = p.probe_dedupe_days.clamp(1, 365);
+    p.batch_delete_size = p.batch_delete_size.clamp(100, 10000);
+    db.save_retention_policy(&p).map_err(|_| Status::InternalServerError)?;
+    let _ = db.log_audit(&auth.0.email, "UPDATE_RETENTION", &format!("raw_ch={}d, rollup={}d", p.raw_channel_days, p.rollup_days));
+    Ok(Json(p))
+}
+
+#[post("/api/system/retention/compact")]
+async fn compact_retention_api(
+    auth: ManageSettings,
+    db: &State<Database>,
+) -> Result<Json<models::RetentionSummary>, Status> {
+    let policy = db.get_retention_policy();
+    let res = db.compact_and_prune_history(&policy, chrono::Utc::now()).map_err(|_| Status::InternalServerError)?;
+    let _ = db.log_audit(&auth.0.email, "COMPACT_RETENTION", &format!("pruned_ch={}, rollups_5m={}", res.raw_channels_pruned, res.channel_rollups_5m_written));
+    Ok(Json(res))
+}
+
+#[get("/api/interfaces")]
+async fn get_all_interfaces_api(
+    _auth: Auth,
+    db: &State<Database>,
+) -> Json<Vec<models::NetworkInterface>> {
+    Json(db.get_device_interfaces(None).unwrap_or_default())
+}
+
+#[get("/api/devices/<id>/interfaces")]
+async fn get_device_interfaces_api(
+    auth: Auth,
+    id: &str,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<Vec<models::NetworkInterface>>, Status> {
+    if let Some(d) = devices.lock().await.iter().find(|d| d.id.as_deref() == Some(id)) {
+        if !enterprise_auth::user_can_access_device(&auth.0, d) {
+            return Err(Status::Forbidden);
+        }
+    }
+    Ok(Json(db.get_device_interfaces(Some(id)).unwrap_or_default()))
+}
+
+#[get("/api/interfaces/<iface_id>/samples")]
+async fn get_interface_samples_api(
+    _auth: Auth,
+    iface_id: &str,
+    db: &State<Database>,
+) -> Json<Vec<models::InterfaceSample>> {
+    Json(db.get_interface_samples(iface_id, 120).unwrap_or_default())
+}
+
+#[post("/api/devices/<id>/interfaces/poll")]
+async fn poll_device_interfaces_api(
+    _auth: ManageDevices,
+    id: &str,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)> {
+    let dev = {
+        let locked = devices.lock().await;
+        locked
+            .iter()
+            .find(|d| d.id.as_deref() == Some(id))
+            .cloned()
+    }
+    .ok_or_else(|| (Status::NotFound, Json(json!({"error": "Device not found"}))))?;
+    if !enterprise_auth::user_can_access_device(&_auth.0, &dev) {
+        return Err((Status::Forbidden, Json(json!({"error": "Device outside site scope"}))));
+    }
+
+    let creds = probe_agent::build_snmp_creds_for(
+        dev.snmp_version.as_deref(),
+        dev.snmp_community.as_deref(),
+        dev.snmp_username.as_deref(),
+        dev.snmp_security_level.as_deref(),
+        dev.snmp_auth_protocol.as_deref(),
+        dev.snmp_auth_password.as_deref(),
+        dev.snmp_priv_protocol.as_deref(),
+        dev.snmp_priv_password.as_deref(),
+        dev.sensor_settings.get("core:Bandwidth").or_else(|| dev.sensor_settings.get("core:Snmp")),
+    );
+    let port = dev.port.unwrap_or(161);
+    match interfaces::poll_and_reconcile_interfaces(db.inner(), &dev, port, &creds, chrono::Utc::now()).await {
+        Ok(report) => Ok(Json(json!({
+            "device_id": report.device_id,
+            "interfaces": report.interfaces,
+            "lldp_links": report.lldp_links,
+        }))),
+        Err(e) => Err((Status::BadGateway, Json(json!({ "error": e })))),
+    }
+}
+
+#[get("/api/topology/lldp-links")]
+async fn get_lldp_links_api(
+    _auth: Auth,
+    db: &State<Database>,
+) -> Json<Vec<models::LldpLink>> {
+    Json(db.get_lldp_links().unwrap_or_default())
+}
+
+#[get("/api/dependencies/graph")]
+async fn get_dependency_graph_api(
+    _auth: Auth,
+    devices: &State<SharedDevices>,
+) -> Json<models::DependencyGraphResponse> {
+    let locked = devices.lock().await;
+    Json(interfaces::compute_dependency_graph_with_health(
+        &locked,
+        &HashMap::new(),
+    ))
 }
 
 #[get("/api/report-templates")]
@@ -4793,7 +6087,7 @@ async fn generate_report_template_custom_api(
         today - chrono::Duration::days(6),
     );
     let end = reports_engine::validate_date_or_default(req.end_date.as_deref(), today);
-    let devs = devices.lock().await.clone();
+    let devs = enterprise_auth::filter_devices_for_user(&auth.0, devices.lock().await.clone());
     let recip = if auth.0.permissions.manage_settings {
         req.recipients.as_deref().unwrap_or("")
     } else {
@@ -5272,6 +6566,9 @@ async fn probe_single_device_api(
             .iter()
             .find(|dev| dev.id.as_deref() == Some(id))
             .ok_or(Status::NotFound)?;
+        if !enterprise_auth::user_can_access_device(&_auth.0, dev) {
+            return Err(Status::Forbidden);
+        }
         (dev.clone(), locked.len())
     };
     let probes: Vec<(String, String)> = dev
@@ -5436,6 +6733,7 @@ async fn probe_single_device_api(
 }
 
 type HostTraffic = Arc<tokio::sync::RwLock<traffic::TrafficHistory>>;
+type SharedSchedulerHealth = Arc<tokio::sync::RwLock<models::SchedulerHealth>>;
 
 #[get("/api/host-traffic")]
 async fn get_host_traffic(_auth: Auth, history: &State<HostTraffic>) -> Json<traffic::TrafficHistory> {
@@ -5448,6 +6746,16 @@ fn build_rocket(
     email_service: EmailService,
     sensor_stores: sensor_lab::SensorRuntimeStores,
 ) -> rocket::Rocket<rocket::Build> {
+    build_rocket_with_scheduler(devices, db, email_service, sensor_stores, SharedSchedulerHealth::default())
+}
+
+fn build_rocket_with_scheduler(
+    devices: SharedDevices,
+    db: Database,
+    email_service: EmailService,
+    sensor_stores: sensor_lab::SensorRuntimeStores,
+    scheduler_health: SharedSchedulerHealth,
+) -> rocket::Rocket<rocket::Build> {
     let figment = rocket::Config::figment().merge(("log_level", "off"));
     rocket::custom(figment)
         .attach(Shield::default().disable::<Permission>())
@@ -5456,6 +6764,7 @@ fn build_rocket(
         .manage(email_service)
         .manage(sensor_stores)
         .manage(HostTraffic::default())
+        .manage(scheduler_health)
         .mount(
             "/",
             routes![
@@ -5503,10 +6812,12 @@ fn build_rocket(
                 render_public_status,
                 get_maintenance_windows,
                 create_maintenance_window,
+                delete_maintenance_window_api,
                 get_system_info,
                 get_host_traffic,
                 detect_subnet,
                 scan_network,
+                cancel_network_scan,
                 inspect_deep_discovery_api,
                 provision_discovered_objects_api,
                 get_sensor_catalog,
@@ -5567,6 +6878,63 @@ fn build_rocket(
                 save_device_group_api,
                 delete_device_group_api,
                 probe_single_device_api,
+                get_device_channel_coverage_api,
+                get_scheduler_health_api,
+                get_retention_policy_api,
+                save_retention_policy_api,
+                compact_retention_api,
+                get_all_interfaces_api,
+                get_device_interfaces_api,
+                get_interface_samples_api,
+                poll_device_interfaces_api,
+                get_lldp_links_api,
+                get_dependency_graph_api,
+                get_network_events_api,
+                ingest_flow_datagram_api,
+                acknowledge_ticket_api,
+                escalate_ticket_api,
+                add_ticket_comment_api,
+                get_ticket_timeline_api,
+                run_ticket_escalations_api,
+                get_sla_summary_api,
+                get_service_paths_api,
+                trace_service_path_api,
+                compare_service_paths_api,
+                list_wireless_connectors_api,
+                save_wireless_connector_api,
+                delete_wireless_connector_api,
+                sync_wireless_connector_api,
+                get_wireless_overview_api,
+                get_wireless_clients_api,
+                get_wireless_client_events_api,
+                get_ipam_subnets_api,
+                save_ipam_subnet_api,
+                delete_ipam_subnet_api,
+                get_ipam_leases_api,
+                record_ipam_lease_api,
+                get_switch_ports_api,
+                sync_switch_ports_api,
+                get_config_revisions_api,
+                capture_config_revision_api,
+                diff_device_configs_api,
+                get_endpoints_overview_api,
+                save_endpoint_connector_api,
+                sync_endpoint_connector_api,
+                list_oidc_providers_api,
+                save_oidc_provider_api,
+                delete_oidc_provider_api,
+                start_oidc_login_api,
+                oidc_callback_get_api,
+                oidc_exchange_post_api,
+                update_user_sites_api,
+                list_service_identities_api,
+                create_service_identity_api,
+                toggle_service_identity_api,
+                delete_service_identity_api,
+                export_audit_logs_api,
+                get_system_compatibility_api,
+                create_system_backup_api,
+                run_benchmark_api,
             ],
         )
         .mount(
@@ -5600,10 +6968,190 @@ fn scheduled_health<'a>(readings: impl IntoIterator<Item = Option<&'a str>>) -> 
     health
 }
 
+pub(crate) async fn run_central_poll_cycle(
+    devices_arc: &SharedDevices,
+    db: &Database,
+    email_service: &EmailService,
+    stores: &sensor_lab::SensorRuntimeStores,
+    sched_health: &SharedSchedulerHealth,
+    measured_tick_secs: f64,
+    slow_target_budget_ms: u64,
+) {
+    let started_utc = chrono::Utc::now();
+    let start_inst = std::time::Instant::now();
+    {
+        let mut sh = sched_health.write().await;
+        sh.slow_target_budget_ms = slow_target_budget_ms;
+        sh.last_tick_started_utc = Some(started_utc.to_rfc3339());
+        if !sh.poll_due_utc.is_empty() {
+            if let Ok(due) = chrono::DateTime::parse_from_rfc3339(&sh.poll_due_utc) {
+                sh.scheduler_lag_ms = (started_utc - due.with_timezone(&chrono::Utc)).num_milliseconds().max(0);
+            }
+        }
+    }
+
+    let devices_to_monitor: Vec<ModelDevice> = {
+        let locked = devices_arc.lock().await;
+        locked.clone()
+    };
+
+    // 1. Check HA active leadership (standby stays ready without duplicating checks/alerts/reports)
+    let cluster_state = cluster::evaluate_cluster_state(db, &devices_to_monitor, chrono::Utc::now());
+    if cluster_state.settings.enabled && !cluster_state.is_active_leader {
+        let mut sh = sched_health.write().await;
+        sh.last_tick_finished_utc = Some(chrono::Utc::now().to_rfc3339());
+        sh.poll_due_utc = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
+        return;
+    }
+
+    // 2. Mark remote probes offline if no check-in for 90s
+    let stale_cutoff = (chrono::Utc::now() - chrono::Duration::seconds(90)).to_rfc3339();
+    let _ = db.mark_stale_probes_offline(&stale_cutoff);
+    let all_probes = db.get_remote_probes().unwrap_or_default();
+
+    // 3. Enforce probe_policy & partition pinned-offline vs central-owned devices (P1-6)
+    let mut local_targets: Vec<models::ProbeDeviceConfig> = Vec::new();
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    for dev in &devices_to_monitor {
+        let owner = probe_agent::resolve_device_owner(dev, &all_probes);
+        if owner == "local" {
+            local_targets.push(probe_agent::device_to_probe_config(dev));
+        } else if let Some(site) = probe_agent::owner_probe_offline_site(&owner, &all_probes) {
+            if let Some(ref did) = dev.id {
+                if db.mark_pinned_device_probe_offline(did, &owner, Some(&site), &now_iso).unwrap_or(false) {
+                    let mut locked = devices_arc.lock().await;
+                    if let Some(d_mem) = locked.iter_mut().find(|d| d.id.as_deref() == Some(did.as_str())) {
+                        d_mem.health_status = Some("Unknown".into());
+                        d_mem.last_observing_probe = Some(owner.clone());
+                        d_mem.observing_site = Some(site);
+                    }
+                }
+            }
+        }
+    }
+
+    let total_devices = devices_to_monitor.len();
+    let orig_map: HashMap<String, ModelDevice> = devices_to_monitor
+        .iter()
+        .filter_map(|d| d.id.clone().map(|id| (id, d.clone())))
+        .collect();
+
+    {
+        let mut sh = sched_health.write().await;
+        sh.in_flight_polls = local_targets.len();
+    }
+
+    // 4. Slow-target-isolated concurrent collection: each completed device is ingested IMMEDIATELY
+    //    via FuturesUnordered instead of blocking healthy devices behind the slowest timed-out target.
+    use futures::stream::FuturesUnordered;
+    use futures::StreamExt;
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(48));
+    let mut futs = FuturesUnordered::new();
+    for cfg in local_targets {
+        let sem_c = sem.clone();
+        let st = stores.clone();
+        futs.push(async move {
+            let _permit = sem_c.acquire_owned().await.ok();
+            let dev_id = cfg.id.clone();
+            let dev_name = cfg.name.clone();
+            let dev_ip = cfg.ip.clone();
+            let budget = Duration::from_millis(slow_target_budget_ms.max(200));
+            let res = tokio::time::timeout(
+                budget,
+                probe_agent::execute_probe_device_checks_with_interval(
+                    &cfg,
+                    &st,
+                    total_devices,
+                    Some(measured_tick_secs),
+                ),
+            )
+            .await;
+            (dev_id, dev_name, dev_ip, res)
+        });
+    }
+
+    let mut slow_isolated = 0u64;
+    let mut write_failures = 0u64;
+    let mut last_write_err: Option<String> = None;
+    let mut any_success = false;
+
+    while let Some((did, dname, dip, res)) = futs.next().await {
+        {
+            let mut sh = sched_health.write().await;
+            sh.in_flight_polls = sh.in_flight_polls.saturating_sub(1);
+            sh.queued_ingest_items += 1;
+        }
+        let dev_res = match res {
+            Ok(r) => r,
+            Err(_) => {
+                slow_isolated += 1;
+                let mut r = ProbeDeviceResult {
+                    result_id: Some(uuid::Uuid::new_v4().to_string()),
+                    device_id: did.clone(),
+                    device_name: dname,
+                    device_ip: dip,
+                    health_status: "Warning".into(),
+                    checked_at_utc: chrono::Utc::now().to_rfc3339(),
+                    sample_interval_secs: Some(measured_tick_secs),
+                    ..Default::default()
+                };
+                r.sensor_readings.insert(
+                    "Scheduler".into(),
+                    format!("Timed out after {}ms slow-target budget", slow_target_budget_ms),
+                );
+                r
+            }
+        };
+        let ack = apply_probe_results_pipeline_detailed(
+            vec![dev_res],
+            "local",
+            db,
+            devices_arc,
+            email_service,
+            measured_tick_secs.round().max(1.0) as u64,
+            None,
+            Some(&orig_map),
+        )
+        .await;
+        if ack.failed_ids.is_empty() {
+            any_success = true;
+        } else {
+            write_failures += ack.failed_ids.len() as u64;
+            last_write_err = Some(format!("Ingest failed for {} items", ack.failed_ids.len()));
+        }
+        let mut sh = sched_health.write().await;
+        sh.queued_ingest_items = sh.queued_ingest_items.saturating_sub(1);
+    }
+
+    let finished_utc = chrono::Utc::now();
+    let elapsed_ms = start_inst.elapsed().as_millis() as u64;
+    let mut sh = sched_health.write().await;
+    sh.last_tick_finished_utc = Some(finished_utc.to_rfc3339());
+    sh.poll_due_utc = (finished_utc + chrono::Duration::seconds(5)).to_rfc3339();
+    sh.last_poll_duration_ms = elapsed_ms;
+    sh.in_flight_polls = 0;
+    sh.slow_targets_isolated = sh.slow_targets_isolated.saturating_add(slow_isolated);
+    if write_failures > 0 {
+        sh.writer_failures = sh.writer_failures.saturating_add(write_failures);
+        sh.last_writer_error = last_write_err;
+    }
+    if any_success {
+        sh.last_success_utc = Some(finished_utc.to_rfc3339());
+    }
+}
+
 #[tokio::main]
 async fn main() {
     init_web_logger();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--benchmark") {
+        let metrics = benchmark::run_realistic_benchmark(120, 4);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&metrics).unwrap_or_else(|_| "{}".into())
+        );
+        return;
+    }
     if args.iter().any(|a| a == "--probe") {
         let get_arg = |flag: &str, env_k: &str, def: &str| -> String {
             args.windows(2)
@@ -5627,16 +7175,18 @@ async fn main() {
     let initial_devices = db.get_devices().expect("Failed to load monitored devices");
     let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
     let email_service = EmailService::new();
-    let sensor_stores = sensor_lab::SensorRuntimeStores::new();
+    let sensor_stores = sensor_lab::SensorRuntimeStores::with_db(db.clone());
     sensor_lab::spawn_udp_flow_listeners(sensor_stores.clone());
     let _ = db.ensure_default_templates();
     let _ = db.ensure_default_report_templates();
+    let sched_health = SharedSchedulerHealth::default();
 
-    let rocket_instance = build_rocket(
+    let rocket_instance = build_rocket_with_scheduler(
         devices.clone(),
         db.clone(),
         email_service.clone(),
         sensor_stores.clone(),
+        sched_health.clone(),
     );
 
     let history = rocket_instance.state::<HostTraffic>().expect("managed traffic history").clone();
@@ -5661,95 +7211,80 @@ async fn main() {
         }
     });
 
-    // Spawn Multi-Protocol Monitoring + Alert Rules + Scheduled Reports Loop
+    // Spawn independent Scheduled Reports & Rollup/Retention Loop (decoupled from device polling cadence!)
+    {
+        let rep_devices = devices.clone();
+        let rep_db = db.clone();
+        let rep_email = email_service.clone();
+        let rep_sched = sched_health.clone();
+        tokio::spawn(async move {
+            let mut rep_interval = tokio::time::interval(Duration::from_secs(10));
+            rep_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut expected_next = chrono::Utc::now();
+            let mut tick_idx = 0u64;
+            loop {
+                rep_interval.tick().await;
+                tick_idx = tick_idx.wrapping_add(1);
+                let now = chrono::Utc::now();
+                {
+                    let mut sh = rep_sched.write().await;
+                    sh.last_report_tick_utc = Some(now.to_rfc3339());
+                    sh.report_scheduler_lag_ms = (now - expected_next).num_milliseconds().max(0);
+                }
+                expected_next = now + chrono::Duration::seconds(10);
+
+                let current_devs = rep_devices.lock().await.clone();
+                let st = cluster::evaluate_cluster_state(&rep_db, &current_devs, now);
+                if st.settings.enabled && !st.is_active_leader {
+                    continue;
+                }
+                let site_cfg = rep_db.get_site_settings().unwrap_or_default();
+                reports_engine::run_due_scheduled_reports(
+                    &rep_db,
+                    &current_devs,
+                    &rep_email,
+                    site_cfg.webhook_url.as_deref(),
+                )
+                .await;
+                if tick_idx % 360 == 1 {
+                    let policy = rep_db.get_retention_policy();
+                    let _ = rep_db.compact_and_prune_history(&policy, chrono::Utc::now());
+                }
+            }
+        });
+    }
+
+    // Spawn Multi-Protocol Central Polling Loop with per-device slow-target isolation
     let devices_clone = devices.clone();
     let email_service_clone = email_service.clone();
     let db_clone = db.clone();
     let stores_clone = sensor_stores.clone();
+    let sched_clone = sched_health.clone();
 
     tokio::spawn(async move {
         let mut monitor_interval = tokio::time::interval(Duration::from_secs(5));
         monitor_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut tick_count: u64 = 0;
         let mut last_poll_instant = std::time::Instant::now();
+        {
+            let mut sh = sched_clone.write().await;
+            sh.poll_due_utc = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
+            sh.slow_target_budget_ms = 12_000;
+        }
 
         loop {
             monitor_interval.tick().await;
-            tick_count = tick_count.wrapping_add(1);
             let measured_tick_secs = last_poll_instant.elapsed().as_secs_f64().clamp(1.0, 60.0);
             last_poll_instant = std::time::Instant::now();
-
-            let devices_to_monitor: Vec<ModelDevice> = {
-                let locked = devices_clone.lock().await;
-                locked.clone()
-            };
-
-            // 1. Check HA active leadership (standby stays ready without duplicating checks/alerts/reports)
-            let cluster_state = cluster::evaluate_cluster_state(&db_clone, &devices_to_monitor, chrono::Utc::now());
-            if cluster_state.settings.enabled && !cluster_state.is_active_leader {
-                continue;
-            }
-
-            // 2. Mark remote probes offline if no check-in for 90s
-            let stale_cutoff = (chrono::Utc::now() - chrono::Duration::seconds(90)).to_rfc3339();
-            let _ = db_clone.mark_stale_probes_offline(&stale_cutoff);
-            let all_probes = db_clone.get_remote_probes().unwrap_or_default();
-
-            // 3. Execute unified checks (all 19 core + 364 catalog sensors, SNMPv3, WMI, VMware, AWS, Vendor)
-            //    for devices owned by the central server (or fallen back to "local" when remote probe is offline)
-            let local_targets: Vec<_> = devices_to_monitor
-                .iter()
-                .filter(|d| probe_agent::resolve_device_owner(d, &all_probes) == "local")
-                .map(probe_agent::device_to_probe_config)
-                .collect();
-
-            let total_devices = devices_to_monitor.len();
-            let orig_map: HashMap<String, ModelDevice> = devices_to_monitor
-                .iter()
-                .filter_map(|d| d.id.clone().map(|id| (id, d.clone())))
-                .collect();
-            use futures::StreamExt;
-            let check_results: Vec<ProbeDeviceResult> = futures::stream::iter(local_targets)
-                .map(|cfg| {
-                    let st = &stores_clone;
-                    async move {
-                        probe_agent::execute_probe_device_checks_with_interval(
-                            &cfg,
-                            st,
-                            total_devices,
-                            Some(measured_tick_secs),
-                        )
-                        .await
-                    }
-                })
-                .buffer_unordered(48)
-                .collect()
-                .await;
-
-            let _ = apply_probe_results_pipeline(
-                check_results,
-                "local",
-                &db_clone,
+            run_central_poll_cycle(
                 &devices_clone,
+                &db_clone,
                 &email_service_clone,
-                measured_tick_secs.round().max(1.0) as u64,
-                None,
-                Some(&orig_map),
+                &stores_clone,
+                &sched_clone,
+                measured_tick_secs,
+                12_000,
             )
             .await;
-
-            // 4. Every 30s (6 ticks), evaluate due Scheduled Reports
-            if tick_count % 6 == 0 {
-                let site_cfg = db_clone.get_site_settings().unwrap_or_default();
-                let current_devs = devices_clone.lock().await.clone();
-                reports_engine::run_due_scheduled_reports(
-                    &db_clone,
-                    &current_devs,
-                    &email_service_clone,
-                    site_cfg.webhook_url.as_deref(),
-                )
-                .await;
-            }
         }
     });
 

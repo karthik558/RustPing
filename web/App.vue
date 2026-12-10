@@ -17,14 +17,27 @@ import CustomBoardsView from './CustomBoardsView.vue'
 import AlertRulesView from './AlertRulesView.vue'
 import ScheduledReportsPanel from './ScheduledReportsPanel.vue'
 import ClusterProbesView from './ClusterProbesView.vue'
+import InterfacesLinksView from './InterfacesLinksView.vue'
+import FlowsEventsView from './FlowsEventsView.vue'
+import ServiceAssuranceView from './ServiceAssuranceView.vue'
+import WirelessView from './WirelessView.vue'
+import InventoryExtView from './InventoryExtView.vue'
+import EnterpriseAdminView from './EnterpriseAdminView.vue'
+import { computeLogicalTopologyLayout } from './topology.mjs'
 
-const appRoutes = ['dashboard', 'devices', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
+const appRoutes = ['dashboard', 'devices', 'interfaces', 'flows_events', 'assurance', 'wireless', 'inventory_ext', 'enterprise_admin', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
 const brandIcon = '/static/app/favicon.svg'
 const informationRoutes = ['terms', 'privacy', 'help', '404']
 const pageTitles = {
   dashboard: 'Overview',
   devices: 'Devices',
+  interfaces: 'Interfaces & Links',
+  flows_events: 'Flows & Events',
+  assurance: 'Service Assurance',
+  wireless: 'Wireless (Aruba)',
+  inventory_ext: 'IPAM & Configs',
+  enterprise_admin: 'Enterprise Auth & Ops',
   sensors: 'Sensors',
   boards: 'Custom Boards',
   alerts: 'Alert Rules',
@@ -362,7 +375,7 @@ localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
 const showLoginPassword = ref(false)
-const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
+const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
 const deviceSensorSearch = ref('')
 const deviceSensorCategoryFilter = ref([])
 const deviceSensorPickerView = ref('recommended')
@@ -640,10 +653,16 @@ function openDeviceDeepDiscovery(dev) {
   go('discovery')
 }
 
+const probePolicyOptions = [
+  { label: 'Pinned to Site/Probe (never substitute central)', value: 'pinned' },
+  { label: 'Alternate Online Site Probe Only', value: 'alternate_probe' },
+  { label: 'Allow Central Fallback if Offline', value: 'allow_central_fallback' }
+]
+
 const inlineSettingsForm = reactive({
   name: '', ip: '', category: 'Network', port: null, http_path: '', snmp_community: '',
   snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
-  credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '',
+  credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned',
   parent_device: '', paused: false
 })
 
@@ -892,6 +911,8 @@ function handleNotifOutsideClick(e) {
 // Auto Network Discovery State
 const scanningNetwork = ref(false)
 const scanSubnet = ref('')
+const scanScopeInfo = ref(null)
+const scanError = ref('')
 const discoveredDevices = ref([])
 const hasScannedNetwork = ref(false)
 
@@ -909,27 +930,42 @@ async function detectLocalSubnet() {
   }
 }
 
+async function cancelNetworkScan() {
+  try {
+    await fetch('/scan_network/cancel', { method: 'POST' })
+    flash('Cancelling active network scan...')
+  } catch { /* ignore */ }
+}
+
 async function runNetworkScan() {
   scanningNetwork.value = true
   hasScannedNetwork.value = true
+  scanError.value = ''
+  scanScopeInfo.value = null
   discoveredDevices.value = []
   const target = (scanSubnet.value || '').trim()
-  flash(target ? `Scanning subnet ${target} (1–254)...` : 'Detecting local subnet and scanning (1–254)...')
+  flash(target ? `Scanning exact CIDR scope ${target}...` : 'Detecting local subnet and scanning...')
   try {
     const subnet = encodeURIComponent(target)
     const res = await fetch(`/scan_network?subnet=${subnet}`)
+    const data = await res.json().catch(() => ({}))
     if (res.ok) {
-      const data = await res.json()
-      if (data.subnet && !scanSubnet.value) {
+      if (data.subnet) {
         scanSubnet.value = data.subnet
       }
+      scanScopeInfo.value = data.scope || null
       discoveredDevices.value = (data.hosts || []).map(h => ({...h, added: false}))
-      flash(`Network scan complete. ${discoveredDevices.value.length} active device${discoveredDevices.value.length !== 1 ? 's' : ''} discovered.`)
+      const statusText = data.cancelled
+        ? `Scan cancelled after ${data.probed_count || 0} probes. ${discoveredDevices.value.length} host(s) found.`
+        : `Scan complete (${data.subnet || target}). ${discoveredDevices.value.length} active device${discoveredDevices.value.length !== 1 ? 's' : ''} discovered.`
+      flash(statusText)
     } else {
-      flash('Scan failed. Check subnet format and network access.')
+      scanError.value = data.message || 'Scan failed. Check CIDR syntax and size limit (max 1024 hosts).'
+      flash(scanError.value)
     }
   } catch (e) {
-    flash('Scan error: ' + e.message)
+    scanError.value = 'Scan error: ' + e.message
+    flash(scanError.value)
   } finally {
     scanningNetwork.value = false
   }
@@ -2388,6 +2424,7 @@ watch(selectedDevice, (dev) => {
     cloud_region: dev.cloud_region || 'us-east-1',
     insecure_tls: Boolean(dev.insecure_tls),
     probe_id: dev.probe_id || '',
+    probe_policy: dev.probe_policy || 'pinned',
     parent_device: dev.parent_device || '',
     paused: Boolean(dev.paused)
   })
@@ -2417,6 +2454,7 @@ async function togglePauseDevice(device) {
       cloud_region: device.cloud_region || null,
       insecure_tls: Boolean(device.insecure_tls),
       probe_id: device.probe_id || null,
+      probe_policy: device.probe_policy || null,
       parent_device: device.parent_device || null
     }
     const res = await fetch(`/devices/${encodeURIComponent(device.id)}`, {
@@ -2482,6 +2520,7 @@ async function saveInlineDeviceSettings() {
       cloud_region: inlineSettingsForm.cloud_region.trim() || null,
       insecure_tls: Boolean(inlineSettingsForm.insecure_tls),
       probe_id: inlineSettingsForm.probe_id || null,
+      probe_policy: inlineSettingsForm.probe_policy || 'pinned',
       parent_device: inlineSettingsForm.parent_device.trim() || null
     }
     const res = await fetch(`/devices/${encodeURIComponent(dev.id)}`, {
@@ -2579,202 +2618,9 @@ function topoNodeIcon(cat) {
   return Server
 }
 
-function makeCurvedPath(x1, y1, x2, y2, curveOffset = 0) {
-  const mx = (x1 + x2) / 2
-  const my = (y1 + y2) / 2
-  const dx = x2 - x1
-  const dy = y2 - y1
-  const len = Math.hypot(dx, dy) || 1
-  const nx = -dy / len
-  const ny = dx / len
-  const cx = mx + nx * curveOffset
-  const cy = my + ny * curveOffset
-  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`
-}
-
-const mappedTopologyNodes = computed(() => {
-  const list = devices.value
-  const total = list.length
-  if (!total) return { nodes: [], links: [], center: null }
-
-  const width = 1200
-  const height = 640
-  const cx = width / 2
-  const cy = height / 2
-  const q = topoSearch.value.trim().toLowerCase()
-
-  const decorate = (d, x, y, extra = {}) => ({
-    ...d,
-    x,
-    y,
-    icon: topoNodeIcon(d.category),
-    highlighted: !q || d.name.toLowerCase().includes(q) || d.ip.toLowerCase().includes(q) || (d.category || '').toLowerCase().includes(q),
-    ...extra
-  })
-
-  if (mapView.value === 'ring') {
-    const rx = total > 8 ? 440 : 390
-    const ry = total > 8 ? 235 : 215
-    const nodes = list.map((d, i) => {
-      const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-      return decorate(d, cx + rx * Math.cos(angle), cy + ry * Math.sin(angle))
-    })
-    const links = nodes.map((n, i) => {
-      const next = nodes[(i + 1) % total]
-      const isUp = deviceAggregateState(n) === 'up' && deviceAggregateState(next) === 'up'
-      return {
-        id: `ring-${i}`,
-        fromIp: n.ip,
-        toIp: next.ip,
-        d: makeCurvedPath(n.x, n.y, next.x, next.y, 18),
-        active: isUp,
-        down: deviceAggregateState(n) === 'down' || deviceAggregateState(next) === 'down'
-      }
-    })
-    return {
-      nodes,
-      links,
-      center: { x: cx, y: cy, label: 'CORE BACKBONE RING', sub: `${onlineCount.value}/${total} Operational` }
-    }
-  } else if (mapView.value === 'star') {
-    const rx = total > 8 ? 445 : 405
-    const ry = total > 8 ? 235 : 215
-    const nodes = list.map((d, i) => {
-      const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-      return decorate(d, cx + rx * Math.cos(angle), cy + ry * Math.sin(angle))
-    })
-    const links = nodes.map((n, i) => ({
-      id: `star-${i}`,
-      fromIp: 'HUB',
-      toIp: n.ip,
-      d: makeCurvedPath(cx, cy, n.x, n.y, (i % 2 === 0 ? 1 : -1) * 16),
-      active: deviceAggregateState(n) === 'up',
-      down: deviceAggregateState(n) === 'down'
-    }))
-    return {
-      nodes,
-      links,
-      center: { x: cx, y: cy, label: 'CENTRAL GATEWAY HUB', sub: `${onlineCount.value} Online · ${offlineCount.value} Incidents` }
-    }
-  } else if (mapView.value === 'grid') {
-    const cols = Math.min(total, 4)
-    const rows = Math.ceil(total / cols)
-    const paddingX = 270
-    const paddingY = rows > 2 ? 155 : 195
-    const startX = cx - ((cols - 1) * paddingX) / 2
-    const startY = cy - ((rows - 1) * paddingY) / 2
-
-    const nodes = list.map((d, i) => {
-      const col = i % cols
-      const row = Math.floor(i / cols)
-      return decorate(d, startX + col * paddingX, startY + row * paddingY)
-    })
-    const links = []
-    nodes.forEach((n, i) => {
-      if ((i + 1) % cols !== 0 && i + 1 < total) {
-        const next = nodes[i + 1]
-        links.push({
-          id: `gh-${i}`,
-          fromIp: n.ip,
-          toIp: next.ip,
-          d: makeCurvedPath(n.x, n.y, next.x, next.y, 0),
-          active: deviceAggregateState(n) === 'up' && deviceAggregateState(next) === 'up',
-          down: deviceAggregateState(n) === 'down' || deviceAggregateState(next) === 'down'
-        })
-      }
-      if (i + cols < total) {
-        const below = nodes[i + cols]
-        links.push({
-          id: `gv-${i}`,
-          fromIp: n.ip,
-          toIp: below.ip,
-          d: makeCurvedPath(n.x, n.y, below.x, below.y, 0),
-          active: deviceAggregateState(n) === 'up' && deviceAggregateState(below) === 'up',
-          down: deviceAggregateState(n) === 'down' || deviceAggregateState(below) === 'down'
-        })
-      }
-    })
-    return { nodes, links, center: null }
-  } else {
-    // Hierarchy Tree: Group by explicit parent_device or by Category Tier under Root Hub
-    const nodes = []
-    const links = []
-    const hub = { x: cx, y: 84, label: 'ROOT INFRASTRUCTURE', sub: `${total} Monitored Endpoints` }
-    const categories = Array.from(new Set(list.map(d => d.category || 'Network')))
-
-    // Place devices in balanced rows under category headers or parent devices
-    const hasParents = list.some(d => d.parent_device && list.some(p => p.name === d.parent_device || p.ip === d.parent_device))
-    if (hasParents) {
-      const roots = list.filter(d => !d.parent_device || !list.some(p => p.name === d.parent_device || p.ip === d.parent_device))
-      const children = list.filter(d => !roots.includes(d))
-      const rStep = Math.min(280, (width - 180) / Math.max(roots.length, 1))
-      const rStart = cx - ((roots.length - 1) * rStep) / 2
-      roots.forEach((d, i) => {
-        const rx = rStart + i * rStep
-        const ry = 235
-        nodes.push(decorate(d, rx, ry, { isRoot: true }))
-        links.push({
-          id: `th-${i}`,
-          fromIp: 'HUB',
-          toIp: d.ip,
-          d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 160, ${rx} 150, ${rx} ${ry - 24}`,
-          active: deviceAggregateState(d) === 'up',
-          down: deviceAggregateState(d) === 'down'
-        })
-      })
-      const cStep = Math.min(240, (width - 140) / Math.max(children.length, 1))
-      const cStart = cx - ((children.length - 1) * cStep) / 2
-      children.forEach((child, j) => {
-        const x = cStart + j * cStep
-        const y = 475
-        const parentNode = nodes.find(p => p.name === child.parent_device || p.ip === child.parent_device) || nodes[0]
-        nodes.push(decorate(child, x, y))
-        if (parentNode) {
-          links.push({
-            id: `tc-${j}`,
-            fromIp: parentNode.ip,
-            toIp: child.ip,
-            d: `M ${parentNode.x} ${parentNode.y + 28} C ${parentNode.x} 355, ${x} 355, ${x} ${y - 28}`,
-            active: deviceAggregateState(child) === 'up' && deviceAggregateState(parentNode) === 'up',
-            down: deviceAggregateState(child) === 'down'
-          })
-        }
-      })
-    } else {
-      const catStep = Math.min(310, (width - 160) / Math.max(categories.length, 1))
-      const catStart = cx - ((categories.length - 1) * catStep) / 2
-      categories.forEach((cat, ci) => {
-        const catX = catStart + ci * catStep
-        const catY = 230
-        const groupDevs = list.filter(d => (d.category || 'Network') === cat)
-        // Virtual category gateway pill
-        links.push({
-          id: `tcat-${ci}`,
-          fromIp: 'HUB',
-          toIp: `CAT-${cat}`,
-          d: `M ${hub.x} ${hub.y + 24} C ${hub.x} 155, ${catX} 145, ${catX} ${catY}`,
-          active: groupDevs.some(d => deviceAggregateState(d) === 'up'),
-          down: groupDevs.every(d => deviceAggregateState(d) === 'down')
-        })
-        groupDevs.forEach((dev, di) => {
-          const offsetX = groupDevs.length === 1 ? 0 : (di - (groupDevs.length - 1) / 2) * Math.min(200, catStep / Math.max(groupDevs.length * 0.85, 1))
-          const dx = Math.max(120, Math.min(width - 120, catX + offsetX))
-          const dy = 415 + (di % 2) * 95
-          nodes.push(decorate(dev, dx, dy))
-          links.push({
-            id: `tdev-${ci}-${di}`,
-            fromIp: `CAT-${cat}`,
-            toIp: dev.ip,
-            d: `M ${catX} ${catY + 14} C ${catX} 310, ${dx} 310, ${dx} ${dy - 26}`,
-            active: deviceAggregateState(dev) === 'up',
-            down: deviceAggregateState(dev) === 'down'
-          })
-        })
-      })
-    }
-    return { nodes, links, center: hub }
-  }
-})
+const mappedTopologyNodes = computed(() =>
+  computeLogicalTopologyLayout(devices.value, mapView.value, topoSearch.value, deviceAggregateState, topoNodeIcon)
+)
 
 async function printReport() {
   const oldTheme = theme.value;
@@ -2889,16 +2735,13 @@ async function loadUsers() {
 
 async function login() {
   loginForm.error = ''
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(loginForm.password))
-  const hash = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('')
-
   try {
     const res = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: loginForm.username,
-        password_hash: hash
+        password: loginForm.password
       })
     })
     if (res.ok) {
@@ -3003,8 +2846,11 @@ async function addDevice() {
     cloud_region: deviceForm.cloud_region?.trim() || null,
     insecure_tls: Boolean(deviceForm.insecure_tls),
     probe_id: deviceForm.probe_id || null,
+    probe_policy: deviceForm.probe_policy || 'pinned',
     parent_device: deviceForm.parent_device || null,
-    http_path: deviceForm.http_path || null
+    http_path: deviceForm.http_path?.trim() || null,
+    ws_url: deviceForm.ws_url?.trim() || null,
+    disk_path: deviceForm.disk_path?.trim() || null
   }
   
   try {
@@ -3040,10 +2886,10 @@ async function openAddDeviceModal() {
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
-    name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null,
+    name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', ws_url: '', disk_path: '/', port: null,
     snmp_community: '', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv',
     snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
-    credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', parent_device: ''
+    credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: ''
   })
   showDeviceModal.value = true
   await loadRemoteProbes()
@@ -3064,6 +2910,8 @@ async function editDevice(device) {
     sensors: [...(device.sensors || [])],
     prtg_sensors: [...(device.prtg_sensors || [])],
     http_path: device.http_path || '',
+    ws_url: device.ws_url || '',
+    disk_path: device.disk_path || '/',
     port: device.port || null,
     snmp_community: device.snmp_community || '',
     snmp_version: device.snmp_version || 'v2c',
@@ -3078,6 +2926,7 @@ async function editDevice(device) {
     cloud_region: device.cloud_region || 'us-east-1',
     insecure_tls: Boolean(device.insecure_tls),
     probe_id: device.probe_id || '',
+    probe_policy: device.probe_policy || 'pinned',
     parent_device: device.parent_device || ''
   })
   showDeviceModal.value = true
@@ -3090,7 +2939,7 @@ function closeDeviceModal() {
   deviceSensorPickerView.value = 'recommended'
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
-  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: '', parent_device: '' })
+  Object.assign(deviceForm, { name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', ws_url: '', disk_path: '/', port: null, snmp_community: '', parent_device: '' })
 }
 
 async function deleteDevice(device) {
@@ -3119,8 +2968,6 @@ async function saveUser() {
     flash('Username and password are required.')
     return
   }
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(userForm.password))
-  const hash = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('')
 
   try {
     const res = await fetch('/api/users', {
@@ -3129,7 +2976,7 @@ async function saveUser() {
       body: JSON.stringify({
         username: userForm.username,
         email: `${userForm.username}@rustping.local`,
-        password_hash: hash,
+        password: userForm.password,
         role: userForm.role,
         permissions: { ...userForm.permissions }
       })
@@ -3172,11 +3019,6 @@ async function changeUserPassword() {
     flash('New password and confirmation do not match.')
     return
   }
-  const oldDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(changePasswordForm.old_password))
-  const oldHash = [...new Uint8Array(oldDigest)].map(v => v.toString(16).padStart(2, '0')).join('')
-  
-  const newDigest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(changePasswordForm.new_password))
-  const newHash = [...new Uint8Array(newDigest)].map(v => v.toString(16).padStart(2, '0')).join('')
 
   try {
     const res = await fetch('/api/user/change-password', {
@@ -3184,8 +3026,8 @@ async function changeUserPassword() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: currentUser.value?.username || 'admin',
-        old_password_hash: oldHash,
-        new_password_hash: newHash
+        old_password: changePasswordForm.old_password,
+        new_password: changePasswordForm.new_password
       })
     })
     if (res.ok) {
@@ -3575,6 +3417,12 @@ onBeforeUnmount(() => {
             <div class="nav-primary" role="group" aria-label="Monitoring">
               <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
               <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ devices.length }}</b></button>
+              <button :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
+              <button :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
+              <button :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
+              <button :class="{active: route === 'wireless'}" title="Wireless (Aruba)" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless (Aruba)</span></button>
+              <button :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
+              <button :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><Users :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
               <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
@@ -4227,7 +4075,7 @@ onBeforeUnmount(() => {
                       </div>
 
                       <div class="device-enterprise-strip">
-                        <div class="device-enterprise-cell"><small>EXECUTION PROBE</small><strong class="mono">{{ selectedDevice.probe_id || 'Central Primary' }}</strong></div>
+                        <div class="device-enterprise-cell"><small>EXECUTION PROBE / VANTAGE</small><strong class="mono">{{ selectedDevice.observing_site || selectedDevice.probe_id || 'Central Primary' }} ({{ selectedDevice.probe_policy || 'allow_central_fallback' }})</strong></div>
                         <div class="device-enterprise-cell"><small>SNMP MODE</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }}{{ selectedDevice.snmp_username ? ` (${selectedDevice.snmp_username})` : '' }}</strong></div>
                         <div class="device-enterprise-cell"><small>24H TRANSFERRED VOLUME</small><strong class="mono">{{ selectedDeviceVolumeMb }} MB</strong></div>
                         <div class="device-enterprise-cell"><small>ALERT RULE BREACHES</small><strong :style="selectedDeviceActiveAlerts ? 'color:var(--danger)' : ''">{{ selectedDeviceActiveAlerts ? `${selectedDeviceActiveAlerts} Firing` : 'Nominal' }}</strong></div>
@@ -4374,7 +4222,7 @@ onBeforeUnmount(() => {
                         <div class="prtg-info-card"><small>TARGET PORT</small><strong class="mono">{{ selectedDevice.port || 'Auto / Protocol Default' }}</strong></div>
                         <div class="prtg-info-card"><small>HTTP MONITOR URL</small><strong class="mono">{{ selectedDevice.http_path || 'Not configured' }}</strong></div>
                         <div class="prtg-info-card"><small>SNMP PROTOCOL</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }} {{ selectedDevice.snmp_username ? `(${selectedDevice.snmp_username})` : '' }}</strong></div>
-                        <div class="prtg-info-card"><small>EXECUTION PROBE</small><strong class="mono">{{ selectedDevice.probe_id || 'Central Primary Server' }}</strong></div>
+                        <div class="prtg-info-card"><small>EXECUTION PROBE &amp; POLICY</small><strong class="mono">{{ selectedDevice.observing_site || selectedDevice.probe_id || 'Central Primary Server' }} · {{ selectedDevice.probe_policy || 'allow_central_fallback' }}</strong></div>
                         <div class="prtg-info-card"><small>ENTERPRISE AUTH / REGION</small><strong class="mono">{{ selectedDevice.credential_username || 'None' }} {{ selectedDevice.cloud_region ? `· ${selectedDevice.cloud_region}` : '' }}</strong></div>
                         <div class="prtg-info-card"><small>MONITORING STATE</small><strong>{{ selectedDevice.paused ? 'Paused' : 'Active (30s poll)' }}</strong></div>
                         <div class="prtg-info-card"><small>HISTORICAL CHECKS</small><strong>{{ selectedDeviceLogs.length }} logged events shown</strong></div>
@@ -4493,6 +4341,9 @@ onBeforeUnmount(() => {
                         </label>
                         <label>Execution Remote Probe
                           <CustomSelect v-model="inlineSettingsForm.probe_id" min-width="100%" :options="remoteProbeSelectOptions" />
+                        </label>
+                        <label>Vantage Failover Policy
+                          <CustomSelect v-model="inlineSettingsForm.probe_policy" min-width="100%" :options="probePolicyOptions" />
                         </label>
                         <label>TLS Verification
                           <div class="prtg-toggle-box">
@@ -4630,7 +4481,13 @@ onBeforeUnmount(() => {
                       <span :class="['sensor-badge', { 'prtg-badge-up': item.kind === 'core' || item.spec?.lifecycle === 'live_verified' }]">
                         {{ sensorLifecycleLabels[item.spec?.lifecycle || 'essential'] || item.spec?.lifecycle }}
                       </span>
+                      <span v-if="item.spec?.capability_contract" class="mono" style="font-size:10px;color:var(--muted);margin-left:6px">
+                        {{ item.spec.capability_contract.vantage_point }} · {{ item.spec.capability_contract.evidence_type }}
+                      </span>
                     </div>
+                    <p v-if="item.spec?.capability_contract?.missing_prerequisite" class="sensor-result-count" style="color:var(--warn);font-size:11px;margin-top:4px">
+                      Prerequisite: {{ item.spec.capability_contract.missing_prerequisite }}
+                    </p>
                     <p v-if="sensorDeviceCount(item)" class="sensor-result-count sensor-catalog-usage">Used on {{ sensorDeviceCount(item) }} {{ sensorDeviceCount(item) === 1 ? 'device' : 'devices' }}</p>
                     <div v-if="currentUser?.permissions?.manage_devices" class="sensor-card-actions">
                       <button type="button" class="signal-button compact" :aria-label="`Add ${item.name} to device`" @click="chooseSensorDevice(item)"><Plus :size="14" /> Add to device</button>
@@ -4716,9 +4573,18 @@ onBeforeUnmount(() => {
               </div>
 
               <section class="table-tools">
-                <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.168.1.0/24 — leave blank to auto-detect)" /></label>
-                <div><button class="active" :disabled="scanningNetwork" @click="runNetworkScan">{{ scanningNetwork ? 'Scanning...' : 'Run Scan' }}</button></div>
+                <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.0.2.8/30 — leave blank to auto-detect)" /></label>
+                <div style="display:flex;gap:8px">
+                  <button class="active" :disabled="scanningNetwork" @click="runNetworkScan">{{ scanningNetwork ? 'Scanning...' : 'Run Scan' }}</button>
+                  <button v-if="scanningNetwork" class="outline-button" @click="cancelNetworkScan">Cancel Scan</button>
+                </div>
               </section>
+              <div v-if="scanScopeInfo || scanError" style="margin:6px 0 10px;padding:8px 12px;border:1px solid var(--line);font-size:12px">
+                <span v-if="scanError" style="color:var(--red)">{{ scanError }}</span>
+                <span v-else-if="scanScopeInfo" class="mono">
+                  Normalized Scope: <strong>{{ scanScopeInfo.normalized_cidr }}</strong> · Hosts in scope: {{ scanScopeInfo.total_hosts }} · {{ scanScopeInfo.autodetected ? 'Auto-detected' : 'Explicit CIDR' }}
+                </span>
+              </div>
 
               <section class="data-table">
                 <div class="table-row discovery-row table-head"><span>Discovered Host</span><span>IP Address</span><span>MAC Address</span><span>Detected Probes / Ports</span><span>Latency</span><span style="text-align:right">Action</span></div>
@@ -4840,7 +4706,10 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'map'">
               <div class="page-title">
-                <div><h1>Network Map</h1><p>Interactive live topology, link health, and dependency mapping.</p></div>
+                <div>
+                  <h1>Network Map</h1>
+                  <p>{{ mappedTopologyNodes.logicalViewLabel || 'Logical Inventory Views derived from inventory tags — not physical cabling.' }}</p>
+                </div>
                 <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
                   <div class="topo-search-box">
                     <Search :size="14" />
@@ -4880,6 +4749,7 @@ onBeforeUnmount(() => {
                         <path
                           :d="link.d"
                           fill="none"
+                          :stroke-dasharray="link.edgeKind === 'logical_layout' ? '5 5' : null"
                           :class="[
                             link.down ? 'topo-edge-down' : 'topo-edge-pulse',
                             { 'edge-selected': selectedTopoNode && (link.fromIp === selectedTopoNode.ip || link.toIp === selectedTopoNode.ip) }
@@ -4932,7 +4802,7 @@ onBeforeUnmount(() => {
                           <span :class="['topo-dot', { down: deviceAggregateState(node) === 'down', unreachable: node.ping_status === 'Unreachable' }]"></span>
                         </div>
                         <div class="topo-rich-meta">
-                          <span>{{ node.category }}</span>
+                          <span>{{ node.unresolvedParent ? `Missing parent: ${node.parent_device}` : node.category }}</span>
                           <b>{{ Array.isArray(node.sensors) ? node.sensors.length : 1 }} {{ (Array.isArray(node.sensors) ? node.sensors.length : 1) === 1 ? 'probe' : 'probes' }}</b>
                         </div>
                       </div>
@@ -4966,6 +4836,7 @@ onBeforeUnmount(() => {
                     </div>
                     <div class="topo-inspector-rows">
                       <div><span>IP / Host</span><b class="mono">{{ selectedTopoNode.ip }}</b></div>
+                      <div><span>Observing Vantage</span><b class="mono">{{ selectedTopoNode.observing_site || selectedTopoNode.last_observing_probe || 'Central' }}</b></div>
                       <div><span>Ping Status</span><b :class="{ danger: selectedTopoNode.ping_status === 'Down' }">{{ formatStatus(selectedTopoNode) }}</b></div>
                       <div v-if="selectedTopoNode.http_status"><span>HTTP Probe</span><b>{{ selectedTopoNode.http_status }}</b></div>
                       <div v-if="selectedTopoNode.bandwidth_usage"><span>Bandwidth</span><b>{{ Number(selectedTopoNode.bandwidth_usage).toFixed(1) }} Mbps</b></div>
@@ -5260,6 +5131,58 @@ onBeforeUnmount(() => {
                 :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
                 @flash="flash"
                 @probes-updated="loadRemoteProbes"
+              />
+            </template>
+
+            <template v-else-if="route === 'interfaces'">
+              <InterfacesLinksView
+                :devices="devices"
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'flows_events'">
+              <FlowsEventsView
+                :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'assurance'">
+              <ServiceAssuranceView
+                :devices="devices"
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'wireless'">
+              <WirelessView
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'inventory_ext'">
+              <InventoryExtView
+                :devices="devices"
+                :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
+                :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
+                @flash="flash"
+              />
+            </template>
+
+            <template v-else-if="route === 'enterprise_admin'">
+              <EnterpriseAdminView
+                :can-manage-users="Boolean(currentUser?.permissions?.manage_users)"
+                :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
+                @flash="flash"
               />
             </template>
 
@@ -5722,6 +5645,9 @@ onBeforeUnmount(() => {
               </label>
               <label>Assigned Execution Probe
                 <CustomSelect v-model="deviceForm.probe_id" min-width="100%" :options="remoteProbeSelectOptions" />
+              </label>
+              <label>Vantage Failover Policy
+                <CustomSelect v-model="deviceForm.probe_policy" min-width="100%" :options="probePolicyOptions" />
               </label>
               <template v-if="deviceForm.snmp_version === 'v3'">
                 <label>SNMPv3 Username <input v-model="deviceForm.snmp_username" placeholder="snmpv3-monitor" /></label>

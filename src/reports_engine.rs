@@ -8,7 +8,7 @@ use crate::email::{html_escape, EmailService};
 use crate::models::{Device as ModelDevice, GeneratedReport, ReportSchedule, ReportTemplate};
 use chrono::{
     DateTime, Duration as ChronoDuration, FixedOffset, Local, Months, NaiveDate, NaiveDateTime,
-    NaiveTime, TimeZone, Utc,
+    TimeZone, Utc,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,52 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Supports `"UTC"`, `"Z"`, `"Local"`, `"+HH:MM"` / `"-HH:MM"` / `"UTC+HH:MM"`,
 /// and common IANA names. Unrecognized strings default to UTC.
 pub fn parse_fixed_timezone(tz: &str) -> FixedOffset {
-    let raw = tz.trim();
-    if raw.is_empty() || raw.eq_ignore_ascii_case("utc") || raw.eq_ignore_ascii_case("z") || raw.eq_ignore_ascii_case("gmt") {
-        return FixedOffset::east_opt(0).unwrap();
-    }
-    if raw.eq_ignore_ascii_case("local") {
-        return *Local::now().offset();
-    }
-    let named = match raw {
-        "Asia/Kolkata" | "Asia/Calcutta" => Some(5 * 3600 + 30 * 60),
-        "Asia/Tokyo" => Some(9 * 3600),
-        "Asia/Singapore" => Some(8 * 3600),
-        "Europe/London" => Some(0),
-        "Europe/Berlin" | "Europe/Paris" => Some(3600),
-        "America/New_York" => Some(-5 * 3600),
-        "America/Chicago" => Some(-6 * 3600),
-        "America/Denver" => Some(-7 * 3600),
-        "America/Los_Angeles" => Some(-8 * 3600),
-        "Australia/Sydney" => Some(10 * 3600),
-        _ => None,
-    };
-    if let Some(secs) = named {
-        return FixedOffset::east_opt(secs).unwrap_or_else(|| FixedOffset::east_opt(0).unwrap());
-    }
-    let stripped = raw
-        .strip_prefix("UTC")
-        .or_else(|| raw.strip_prefix("utc"))
-        .or_else(|| raw.strip_prefix("GMT"))
-        .or_else(|| raw.strip_prefix("gmt"))
-        .unwrap_or(raw)
-        .trim();
-    if let Some(sign) = stripped.chars().next().filter(|c| *c == '+' || *c == '-') {
-        let rest = &stripped[1..];
-        let mut parts = rest.split(':');
-        if let (Some(h_s), m_s) = (parts.next(), parts.next()) {
-            if let Ok(hours) = h_s.parse::<i32>() {
-                let mins = m_s.and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
-                if hours <= 14 && mins < 60 {
-                    let total = (hours * 3600 + mins * 60) * if sign == '-' { -1 } else { 1 };
-                    if let Some(off) = FixedOffset::east_opt(total) {
-                        return off;
-                    }
-                }
-            }
-        }
-    }
-    FixedOffset::east_opt(0).unwrap()
+    crate::tz::offset_at_utc(tz, Utc::now())
 }
 
 pub fn normalize_timezone_label(tz: &str) -> String {
@@ -74,14 +29,15 @@ pub fn normalize_timezone_label(tz: &str) -> String {
     }
 }
 
-/// Advances `from` to the next scheduled occurrence in the requested timezone.
-/// `"monthly"` advances one exact calendar month (e.g. Jan 31 -> Feb 28/29).
+/// Advances `from` to the next scheduled occurrence preserving wall-clock time across DST
+/// via `crate::tz` (spring-forward gap shifts forward; fall-back fold picks earliest occurrence).
 pub fn compute_next_run_iso_in_tz(
     frequency: &str,
     timezone: &str,
     from: DateTime<Utc>,
 ) -> String {
-    let offset = parse_fixed_timezone(timezone);
+    let tz_norm = normalize_timezone_label(timezone);
+    let offset = crate::tz::offset_at_utc(&tz_norm, from);
     let local_dt = from.with_timezone(&offset);
     let freq = frequency.trim().to_ascii_lowercase();
     let next_utc = match freq.as_str() {
@@ -89,11 +45,7 @@ pub fn compute_next_run_iso_in_tz(
         "weekly" => {
             let next_date = local_dt.date_naive() + ChronoDuration::days(7);
             let ndt = NaiveDateTime::new(next_date, local_dt.time());
-            offset
-                .from_local_datetime(&ndt)
-                .single()
-                .map(|d| d.with_timezone(&Utc))
-                .unwrap_or(from + ChronoDuration::days(7))
+            crate::tz::resolve_local_datetime(&tz_norm, ndt).0
         }
         "monthly" => {
             let next_date = local_dt
@@ -101,20 +53,12 @@ pub fn compute_next_run_iso_in_tz(
                 .checked_add_months(Months::new(1))
                 .unwrap_or_else(|| local_dt.date_naive() + ChronoDuration::days(30));
             let ndt = NaiveDateTime::new(next_date, local_dt.time());
-            offset
-                .from_local_datetime(&ndt)
-                .single()
-                .map(|d| d.with_timezone(&Utc))
-                .unwrap_or(from + ChronoDuration::days(30))
+            crate::tz::resolve_local_datetime(&tz_norm, ndt).0
         }
         _ => {
             let next_date = local_dt.date_naive() + ChronoDuration::days(1);
             let ndt = NaiveDateTime::new(next_date, local_dt.time());
-            offset
-                .from_local_datetime(&ndt)
-                .single()
-                .map(|d| d.with_timezone(&Utc))
-                .unwrap_or(from + ChronoDuration::days(1))
+            crate::tz::resolve_local_datetime(&tz_norm, ndt).0
         }
     };
     next_utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -163,34 +107,34 @@ pub fn sanitize_delivery_error(raw: &str) -> String {
     cleaned.trim().to_string()
 }
 
-fn parse_naive_or_rfc3339_date(ts: &str, tz: FixedOffset) -> Option<NaiveDate> {
-    let trimmed = ts.trim();
-    if trimmed.is_empty() {
+fn parse_entry_date_in_tz(entry: &serde_json::Value, tz_label: &str) -> Option<NaiveDate> {
+    if let Some(utc_s) = entry["timestamp_utc"].as_str().filter(|s| !s.trim().is_empty()) {
+        if let Ok(dt) = DateTime::parse_from_rfc3339(utc_s.trim()) {
+            return Some(crate::tz::local_date_for_utc(tz_label, dt.with_timezone(&Utc)));
+        }
+    }
+    let ts = entry["timestamp"].as_str()?.trim();
+    if ts.is_empty() {
         return None;
     }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
-        return Some(dt.with_timezone(&tz).date_naive());
+    if let Ok(dt) = DateTime::parse_from_rfc3339(ts) {
+        return Some(crate::tz::local_date_for_utc(tz_label, dt.with_timezone(&Utc)));
     }
-    if trimmed.len() >= 10 {
-        return NaiveDate::parse_from_str(&trimmed[..10], "%Y-%m-%d").ok();
+    // Legacy naive "YYYY-MM-DD HH:MM:SS" assumed in server-local time and converted into target timezone.
+    if let Ok(ndt) = NaiveDateTime::parse_from_str(ts, "%Y-%m-%d %H:%M:%S") {
+        if let Some(loc_dt) = Local.from_local_datetime(&ndt).earliest() {
+            return Some(crate::tz::local_date_for_utc(tz_label, loc_dt.with_timezone(&Utc)));
+        }
+    }
+    if ts.len() >= 10 {
+        return NaiveDate::parse_from_str(&ts[..10], "%Y-%m-%d").ok();
     }
     None
 }
 
-fn period_utc_bounds(start_date: NaiveDate, end_date: NaiveDate, tz: FixedOffset) -> (String, String) {
-    let start_ndt = NaiveDateTime::new(start_date, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
-    let end_next = end_date + ChronoDuration::days(1);
-    let end_ndt = NaiveDateTime::new(end_next, NaiveTime::from_hms_opt(0, 0, 0).unwrap());
-    let start_utc = offset_or_utc(tz, start_ndt);
-    let end_utc = offset_or_utc(tz, end_ndt);
-    (start_utc.to_rfc3339(), end_utc.to_rfc3339())
-}
-
-fn offset_or_utc(tz: FixedOffset, ndt: NaiveDateTime) -> DateTime<Utc> {
-    tz.from_local_datetime(&ndt)
-        .single()
-        .map(|d| d.with_timezone(&Utc))
-        .unwrap_or_else(|| Utc.from_utc_datetime(&ndt))
+fn period_utc_bounds_in_tz(start_date: NaiveDate, end_date: NaiveDate, tz_label: &str) -> (String, String) {
+    let (s, e) = crate::tz::day_bounds_utc(tz_label, start_date, end_date);
+    (s.to_rfc3339(), e.to_rfc3339())
 }
 
 pub fn generate_report_from_template(
@@ -223,8 +167,8 @@ pub fn generate_report_from_template_in_tz(
     schedule_id: Option<&str>,
     recipients: &str,
 ) -> anyhow::Result<GeneratedReport> {
-    let tz = parse_fixed_timezone(timezone);
-    let end_date = Utc::now().with_timezone(&tz).date_naive();
+    let tz_label = normalize_timezone_label(timezone);
+    let end_date = crate::tz::local_date_for_utc(&tz_label, Utc::now());
     let start_date = if calendar_month && (period_days == 30 || period_days == 0) {
         let prev = end_date
             .checked_sub_months(Months::new(1))
@@ -283,9 +227,8 @@ pub fn generate_report_for_dates_with_tz(
     schedule_id: Option<&str>,
     recipients: &str,
 ) -> anyhow::Result<GeneratedReport> {
-    let tz = parse_fixed_timezone(timezone);
     let tz_label = normalize_timezone_label(timezone);
-    let today = Utc::now().with_timezone(&tz).date_naive();
+    let today = crate::tz::local_date_for_utc(&tz_label, Utc::now());
     let start_date =
         NaiveDate::parse_from_str(start_date_str.trim(), "%Y-%m-%d").unwrap_or(today);
     let end_date = NaiveDate::parse_from_str(end_date_str.trim(), "%Y-%m-%d").unwrap_or(today);
@@ -296,7 +239,8 @@ pub fn generate_report_for_dates_with_tz(
     };
     let start_str = start_date.format("%Y-%m-%d").to_string();
     let end_str = end_date.format("%Y-%m-%d").to_string();
-    let (start_utc_iso, end_exclusive_utc_iso) = period_utc_bounds(start_date, end_date, tz);
+    let (start_utc_iso, end_exclusive_utc_iso) =
+        period_utc_bounds_in_tz(start_date, end_date, &tz_label);
 
     let cat_filters: Vec<String> = tpl
         .categories
@@ -383,13 +327,17 @@ pub fn generate_report_for_dates_with_tz(
 
     if !scoped_devices.is_empty() {
         db.visit_sensor_logs_by_date_range(Some(&sql_start), Some(&sql_end), |entry| {
-            let ts = entry["timestamp"].as_str().unwrap_or("");
-            let Some(log_date) = parse_naive_or_rfc3339_date(ts, tz) else {
+            let Some(log_date) = parse_entry_date_in_tz(&entry, &tz_label) else {
                 return;
             };
             if log_date < start_date || log_date > end_date {
                 return;
             }
+            let ts = entry["timestamp_utc"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| entry["timestamp"].as_str())
+                .unwrap_or("");
             let target_idx = if let Some(did) = entry["device_id"].as_str().filter(|s| !s.trim().is_empty()) {
                 by_id.get(did).copied()
             } else {
@@ -421,33 +369,98 @@ pub fn generate_report_for_dates_with_tz(
         .map_err(|e| anyhow::anyhow!(e))?;
     }
 
-    let volume_rows = db
-        .get_traffic_volume_summary_bounded(
-            &start_utc_iso,
-            &end_exclusive_utc_iso,
-            Some(&allowed_ids),
-            Some(&names_by_id),
-            true,
-        )
-        .unwrap_or_default();
-    let tickets_in_period = db
-        .get_tickets_bounded(
-            &start_utc_iso,
-            &end_exclusive_utc_iso,
-            Some(&allowed_ids),
-            Some(&scoped_legacy_pairs),
-            true,
-        )
-        .unwrap_or_default();
-    let baselines = db
-        .get_channel_baselines_bounded(
-            Some(&start_str),
-            Some(&end_str),
-            Some(&allowed_ids),
-            Some(&names_by_id),
-            true,
-        )
-        .unwrap_or_default();
+    let mut section_errors: BTreeMap<String, String> = BTreeMap::new();
+    let mut section_status: BTreeMap<String, String> = BTreeMap::new();
+
+    let volume_rows = match db.get_traffic_volume_summary_bounded(
+        &start_utc_iso,
+        &end_exclusive_utc_iso,
+        Some(&allowed_ids),
+        Some(&names_by_id),
+        true,
+    ) {
+        Ok(rows) => {
+            section_status.insert(
+                "traffic_volume".into(),
+                if rows.is_empty() { "empty" } else { "ok" }.into(),
+            );
+            rows
+        }
+        Err(e) => {
+            section_status.insert("traffic_volume".into(), "error".into());
+            section_errors.insert("traffic_volume".into(), sanitize_delivery_error(&e.to_string()));
+            Vec::new()
+        }
+    };
+    let tickets_in_period = match db.get_tickets_bounded(
+        &start_utc_iso,
+        &end_exclusive_utc_iso,
+        Some(&allowed_ids),
+        Some(&scoped_legacy_pairs),
+        true,
+    ) {
+        Ok(rows) => {
+            section_status.insert(
+                "incidents".into(),
+                if rows.is_empty() { "empty" } else { "ok" }.into(),
+            );
+            rows
+        }
+        Err(e) => {
+            section_status.insert("incidents".into(), "error".into());
+            section_errors.insert("incidents".into(), sanitize_delivery_error(&e.to_string()));
+            Vec::new()
+        }
+    };
+    let baselines = match db.get_channel_baselines_bounded(
+        Some(&start_str),
+        Some(&end_str),
+        Some(&allowed_ids),
+        Some(&names_by_id),
+        true,
+    ) {
+        Ok(rows) => {
+            section_status.insert(
+                "baselines".into(),
+                if rows.is_empty() { "empty" } else { "ok" }.into(),
+            );
+            rows
+        }
+        Err(e) => {
+            section_status.insert("baselines".into(), "error".into());
+            section_errors.insert("baselines".into(), sanitize_delivery_error(&e.to_string()));
+            Vec::new()
+        }
+    };
+    let has_incomplete_sections = !section_errors.is_empty();
+
+    let mut series_coverage: Vec<serde_json::Value> = Vec::new();
+    if let (Some(sdt), Some(edt)) = (
+        crate::tz::parse_observation_utc(&start_utc_iso),
+        crate::tz::parse_observation_utc(&end_exclusive_utc_iso),
+    ) {
+        let span_secs = (edt - sdt).num_seconds().max(1) as u64;
+        let bucket_secs = if span_secs > 48 * 3600 { 3600 } else { 300 };
+        for b in baselines.iter().take(50) {
+            let did = b["device_id"].as_str().unwrap_or("");
+            let cid = b["channel_id"].as_str().or_else(|| b["channel_name"].as_str()).unwrap_or("");
+            if !did.is_empty() && !cid.is_empty() {
+                if let Ok(cov) = db.query_channel_series_with_coverage(did, cid, sdt, edt, 60, bucket_secs) {
+                    series_coverage.push(json!({
+                        "device_id": did,
+                        "device_name": b["device_name"].as_str().unwrap_or(did),
+                        "channel_id": cid,
+                        "channel_name": cov.channel_name,
+                        "expected_buckets": cov.expected_buckets,
+                        "observed_buckets": cov.observed_buckets,
+                        "coverage_pct": cov.coverage_pct,
+                        "raw_samples": cov.raw_samples,
+                        "rollup_buckets": cov.rollup_buckets,
+                    }));
+                }
+            }
+        }
+    }
 
     let mut volume_by_dev_id: HashMap<String, (f64, f64, f64)> = HashMap::new();
     for vr in &volume_rows {
@@ -484,6 +497,19 @@ pub fn generate_report_for_dates_with_tz(
     } else {
         None
     };
+
+    let sla_start_dt = crate::tz::parse_observation_utc(&start_utc_iso).unwrap_or_else(Utc::now);
+    let sla_end_dt = crate::tz::parse_observation_utc(&end_exclusive_utc_iso)
+        .unwrap_or_else(Utc::now)
+        .min(Utc::now());
+    let sla_summary = db
+        .compute_sla_summary(sla_start_dt, sla_end_dt, None, None, 300)
+        .unwrap_or_default();
+    let sla_by_device: HashMap<String, crate::models::DeviceSlaReport> = sla_summary
+        .devices
+        .into_iter()
+        .map(|r| (r.device_id.clone(), r))
+        .collect();
 
     let sla_target = tpl.sla_target_pct;
     let sla_met = check_success_pct.is_some_and(|pct| pct >= sla_target);
@@ -575,6 +601,7 @@ pub fn generate_report_for_dates_with_tz(
         let bw_str = dev_bw.map_or_else(|| "No readings".to_string(), |b| format!("{b:.2} Mbps"));
         let bw_csv = dev_bw.map_or_else(|| "No readings".to_string(), |b| format!("{b:.2}"));
 
+        let dev_sla = dev.id.as_ref().and_then(|id| sla_by_device.get(id));
         device_rows.push(json!({
             "device_id": dev.id,
             "name": dev.name,
@@ -587,6 +614,12 @@ pub fn generate_report_for_dates_with_tz(
             "failed": f,
             "uptime_pct": dev_success_pct,
             "check_success_pct": dev_success_pct,
+            "time_weighted_availability_pct": dev_sla.and_then(|s| s.time_weighted_availability_pct),
+            "sla_coverage_pct": dev_sla.map(|s| s.coverage_pct).unwrap_or(0.0),
+            "up_secs": dev_sla.map(|s| s.up_secs).unwrap_or(0),
+            "down_secs": dev_sla.map(|s| s.down_secs).unwrap_or(0),
+            "maintenance_secs": dev_sla.map(|s| s.maintenance_secs).unwrap_or(0),
+            "unknown_secs": dev_sla.map(|s| s.unknown_secs).unwrap_or(0),
             "insufficient_data": t == 0,
             "availability_basis": if t == 0 { "insufficient_data" } else { "check_success" },
             "avg_bandwidth_mbps": dev_bw,
@@ -696,21 +729,30 @@ pub fn generate_report_for_dates_with_tz(
     }
 
     if has_sec("baselines") {
-        extra_sections.push_str("<h3 style='margin:20px 0 8px;font-size:14px;color:#0f172a'>Channel Anomaly Baselines (Period Bounded)</h3>");
+        extra_sections.push_str("<h3 style='margin:20px 0 8px;font-size:14px;color:#0f172a'>Channel Anomaly Baselines &amp; Series Coverage (Period Bounded)</h3>");
         if baselines.is_empty() {
             extra_sections.push_str("<p style='font-size:12px;color:#64748b;margin:4px 0 12px'>Insufficient channel baseline samples in this reporting period and scope.</p>");
         } else {
-            extra_sections.push_str("<table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Channel</th><th align='left' style='padding:8px 10px'>Mean</th><th align='left' style='padding:8px 10px'>Latest</th><th align='left' style='padding:8px 10px'>State</th></tr>");
+            extra_sections.push_str("<table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Channel</th><th align='left' style='padding:8px 10px'>Mean</th><th align='left' style='padding:8px 10px'>Latest</th><th align='left' style='padding:8px 10px'>Coverage</th><th align='left' style='padding:8px 10px'>State</th></tr>");
             for b in baselines.iter().take(20) {
                 let anom = b["anomaly"].as_bool().unwrap_or(false);
+                let did = b["device_id"].as_str().unwrap_or("");
+                let cid = b["channel_id"].as_str().or_else(|| b["channel_name"].as_str()).unwrap_or("");
+                let cov_pct = series_coverage
+                    .iter()
+                    .find(|c| c["device_id"].as_str() == Some(did) && c["channel_id"].as_str() == Some(cid))
+                    .and_then(|c| c["coverage_pct"].as_f64())
+                    .map(|v| format!("{v:.1}%"))
+                    .unwrap_or_else(|| "N/A".into());
                 extra_sections.push_str(&format!(
-                    "<tr><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-weight:700;color:{}'>{}</td></tr>",
+                    "<tr><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-family:monospace'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-weight:700;color:{}'>{}</td></tr>",
                     html_escape(b["device_name"].as_str().unwrap_or("")),
                     html_escape(b["channel_name"].as_str().unwrap_or("")),
                     b["mean"].as_f64().unwrap_or(0.0),
                     html_escape(b["unit"].as_str().unwrap_or("")),
                     b["latest"].as_f64().unwrap_or(0.0),
                     html_escape(b["unit"].as_str().unwrap_or("")),
+                    html_escape(&cov_pct),
                     if anom { "#dc2626" } else { "#15803d" },
                     if anom { "ANOMALY" } else { "NORMAL" }
                 ));
@@ -718,6 +760,75 @@ pub fn generate_report_for_dates_with_tz(
             extra_sections.push_str("</table>");
         }
     }
+
+    if !series_coverage.is_empty() {
+        let cov_txt = series_coverage
+            .iter()
+            .take(10)
+            .map(|c| {
+                format!(
+                    "{}/{}: {:.1}%",
+                    c["device_name"].as_str().unwrap_or(""),
+                    c["channel_name"].as_str().unwrap_or(""),
+                    c["coverage_pct"].as_f64().unwrap_or(0.0)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        csv_lines.insert(1, format!("# Series-Coverage: {cov_txt}"));
+    }
+
+    if has_incomplete_sections {
+        let errs = section_errors
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        extra_sections.insert_str(
+            0,
+            &format!(
+                "<div style='margin:12px 0;padding:10px 12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px'><strong>Incomplete Report Sections:</strong> Some sections failed to load and are retryable: {}</div>",
+                html_escape(&errs)
+            ),
+        );
+        csv_lines.insert(
+            1,
+            format!(
+                "# Incomplete-Sections: {}",
+                section_errors
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        );
+    }
+
+    let scoped_tw_up: u64 = device_rows.iter().filter_map(|r| r["up_secs"].as_u64()).sum();
+    let scoped_tw_down: u64 = device_rows.iter().filter_map(|r| r["down_secs"].as_u64()).sum();
+    let scoped_tw_maint: u64 = device_rows.iter().filter_map(|r| r["maintenance_secs"].as_u64()).sum();
+    let scoped_tw_unknown: u64 = device_rows.iter().filter_map(|r| r["unknown_secs"].as_u64()).sum();
+    let scoped_tw_obs = scoped_tw_up + scoped_tw_down;
+    let scoped_tw_total = scoped_tw_obs + scoped_tw_maint + scoped_tw_unknown;
+    let scoped_tw_pct = if scoped_tw_obs > 0 {
+        Some(((scoped_tw_up as f64 / scoped_tw_obs as f64) * 10000.0).round() / 100.0)
+    } else {
+        None
+    };
+    let scoped_tw_cov = if scoped_tw_total > 0 {
+        (((scoped_tw_obs + scoped_tw_maint) as f64 / scoped_tw_total as f64) * 10000.0).round() / 100.0
+    } else {
+        0.0
+    };
+    csv_lines.push(format!(
+        "# Time-Weighted SLA: availability={}, coverage={:.2}%, up_secs={}, down_secs={}, maintenance_secs={}, unknown_secs={}",
+        scoped_tw_pct.map_or_else(|| "Insufficient data".to_string(), |v| format!("{v:.2}%")),
+        scoped_tw_cov,
+        scoped_tw_up,
+        scoped_tw_down,
+        scoped_tw_maint,
+        scoped_tw_unknown
+    ));
 
     let (sla_badge_bg, sla_badge_fg, sla_badge_txt) = match sla_status {
         "insufficient_data" => ("#fef3c7", "#92400e", "INSUFFICIENT DATA"),
@@ -757,6 +868,12 @@ pub fn generate_report_for_dates_with_tz(
         "insufficient_data": insufficient_data,
         "uptime_pct": check_success_pct,
         "check_success_pct": check_success_pct,
+        "time_weighted_availability_pct": scoped_tw_pct,
+        "sla_coverage_pct": scoped_tw_cov,
+        "up_secs": scoped_tw_up,
+        "down_secs": scoped_tw_down,
+        "maintenance_secs": scoped_tw_maint,
+        "unknown_secs": scoped_tw_unknown,
         "availability_basis": if insufficient_data { "insufficient_data" } else { "check_success" },
         "availability_note": "Check-success ratio over logged polls in the requested period",
         "sla_target_pct": sla_target,
@@ -767,6 +884,11 @@ pub fn generate_report_for_dates_with_tz(
         "volume_summary": volume_rows,
         "tickets": tickets_in_period,
         "baselines": baselines,
+        "series_coverage": series_coverage,
+        "section_status": section_status,
+        "section_errors": section_errors,
+        "has_incomplete_sections": has_incomplete_sections,
+        "timezone_policy": "dst_aware_gap_shift_fold_earliest",
     });
 
     let rendered_html = format!(

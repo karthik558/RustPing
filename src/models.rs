@@ -107,6 +107,10 @@ pub struct Device {
     pub paused: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ws_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(skip_serializing)]
@@ -135,6 +139,8 @@ pub struct Device {
     pub insecure_tls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_policy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +177,10 @@ pub struct Device {
     pub disk_space: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ws_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_observing_probe: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observing_site: Option<String>,
 }
 
 impl Device {
@@ -260,6 +270,8 @@ impl Device {
             && self.sensor_instances == other.sensor_instances
             && self.sensor_settings == other.sensor_settings
             && self.http_path == other.http_path
+            && self.ws_url == other.ws_url
+            && self.disk_path == other.disk_path
             && self.port == other.port
             && self.snmp_community == other.snmp_community
             && self.snmp_version == other.snmp_version
@@ -274,16 +286,18 @@ impl Device {
             && self.cloud_region == other.cloud_region
             && self.insecure_tls == other.insecure_tls
             && self.probe_id == other.probe_id
+            && self.probe_policy == other.probe_policy
             && self.parent_device == other.parent_device
             && self.paused == other.paused
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum UserRole {
     Owner,
     Admin,
     Operator,
+    #[default]
     Viewer,
 }
 
@@ -326,7 +340,28 @@ impl Default for UserPermissions {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+impl UserPermissions {
+    pub fn for_role(role: &UserRole) -> Self {
+        match role {
+            UserRole::Owner | UserRole::Admin => Self::default(),
+            UserRole::Operator => Self {
+                manage_devices: true,
+                view_logs: true,
+                manage_settings: false,
+                manage_users: false,
+            },
+            UserRole::Viewer => Self {
+                manage_devices: false,
+                view_logs: true,
+                manage_settings: false,
+                manage_users: false,
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct User {
     pub id: String,
     pub org_id: String,
@@ -337,6 +372,9 @@ pub struct User {
     pub password_hash: String,
     pub role: UserRole,
     pub permissions: UserPermissions,
+    pub allowed_sites: Vec<String>,
+    pub sso_provider: Option<String>,
+    pub sso_subject: Option<String>,
     pub created_at: String,
 }
 
@@ -386,10 +424,10 @@ pub struct DeviceTemplate {
     pub created_at: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct IncidentTicket {
     pub id: String,
-    #[serde(default)]
     pub device_id: Option<String>,
     pub device_name: String,
     pub device_ip: String,
@@ -401,6 +439,13 @@ pub struct IncidentTicket {
     pub notes: String,
     pub created_at: String,
     pub updated_at: String,
+    pub acknowledged_by: Option<String>,
+    pub acknowledged_at: Option<String>,
+    pub escalation_level: u32,
+    pub escalated_at: Option<String>,
+    pub escalation_target: Option<String>,
+    pub resolved_at: Option<String>,
+    pub site_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -412,6 +457,8 @@ pub struct RemoteProbe {
     pub status: String,
     pub latency_ms: u64,
     pub queue_depth: u64,
+    pub discarded_count: u64,
+    pub oldest_queued_age_secs: u64,
     pub last_seen_utc: String,
     pub version: String,
     pub capabilities: Vec<String>,
@@ -459,7 +506,8 @@ pub struct StatusPage {
     pub created_at: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct MaintenanceWindow {
     pub id: String,
     pub workspace_id: String,
@@ -467,6 +515,10 @@ pub struct MaintenanceWindow {
     pub start_time: String,
     pub end_time: String,
     pub suppress_alerts: bool,
+    pub scope_type: String, // "global" | "device" | "category" | "site" | "probe"
+    pub scope_value: Option<String>,
+    pub recurrence_rule: Option<String>, // None | "daily" | "weekly" | "weekly:mon,wed" | "monthly"
+    pub timezone: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -806,6 +858,8 @@ pub struct ProbeDeviceConfig {
     pub sensor_settings: HashMap<String, SensorSettings>,
     pub paused: bool,
     pub http_path: Option<String>,
+    pub ws_url: Option<String>,
+    pub disk_path: Option<String>,
     pub port: Option<u16>,
     pub snmp_community: Option<String>,
     pub snmp_version: Option<String>,
@@ -819,6 +873,7 @@ pub struct ProbeDeviceConfig {
     pub credential_password: Option<String>,
     pub cloud_region: Option<String>,
     pub insecure_tls: bool,
+    pub probe_policy: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -831,6 +886,45 @@ pub struct ProbeConfigSync {
     pub alerts_suppressed: bool,
     pub server_time_utc: String,
     pub devices: Vec<ProbeDeviceConfig>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ChannelReadingReport {
+    pub attachment_id: String,
+    pub channel_id: String,
+    pub channel_name: String,
+    pub numeric_value: Option<f64>,
+    pub raw_counter: Option<u64>,
+    pub unit: String,
+    pub status: String,
+    pub quality: String,
+    pub observed_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct NotificationOutboxItem {
+    pub id: String,
+    pub device_id: String,
+    pub title: String,
+    pub message: String,
+    pub severity: String,
+    pub payload_json: String,
+    pub status: String,
+    pub attempts: u32,
+    pub created_at_utc: String,
+    pub sent_at_utc: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProbeBatchAck {
+    pub status: String,
+    pub applied: usize,
+    pub accepted_ids: Vec<String>,
+    pub duplicate_ids: Vec<String>,
+    pub failed_ids: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -860,6 +954,7 @@ pub struct ProbeDeviceResult {
     pub ws_status: Option<String>,
     pub sensor_readings: HashMap<String, String>,
     pub channel_values: Vec<(String, f64, String)>,
+    pub channel_readings: Vec<ChannelReadingReport>,
     pub result_id: Option<String>,
     pub sample_interval_secs: Option<f64>,
     pub traffic_samples: Vec<TrafficSampleReport>,
@@ -869,10 +964,638 @@ pub struct ProbeDeviceResult {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct ProbeResultsBatch {
+    pub batch_id: Option<String>,
+    pub sequence: u64,
     pub probe_id: String,
     pub latency_ms: u64,
     pub queue_depth: u64,
+    pub discarded_count: u64,
+    pub oldest_queued_age_secs: u64,
     pub version: String,
     pub reported_at_utc: String,
     pub results: Vec<ProbeDeviceResult>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SchedulerHealth {
+    pub poll_due_utc: String,
+    pub last_tick_started_utc: Option<String>,
+    pub last_tick_finished_utc: Option<String>,
+    pub last_poll_duration_ms: u64,
+    pub scheduler_lag_ms: i64,
+    pub in_flight_polls: usize,
+    pub queued_ingest_items: usize,
+    pub writer_failures: u64,
+    pub last_writer_error: Option<String>,
+    pub last_success_utc: Option<String>,
+    pub slow_targets_isolated: u64,
+    pub slow_target_budget_ms: u64,
+    pub last_report_tick_utc: Option<String>,
+    pub report_scheduler_lag_ms: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct RetentionPolicy {
+    pub raw_channel_days: u64,
+    pub raw_logs_days: u64,
+    pub raw_traffic_days: u64,
+    pub rollup_days: u64,
+    pub probe_dedupe_days: u64,
+    pub batch_delete_size: usize,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            raw_channel_days: 7,
+            raw_logs_days: 14,
+            raw_traffic_days: 30,
+            rollup_days: 365,
+            probe_dedupe_days: 7,
+            batch_delete_size: 2000,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RetentionSummary {
+    pub channel_rollups_5m_written: usize,
+    pub channel_rollups_1h_written: usize,
+    pub traffic_rollups_written: usize,
+    pub raw_channels_pruned: usize,
+    pub raw_logs_pruned: usize,
+    pub raw_traffic_pruned: usize,
+    pub dedupe_receipts_pruned: usize,
+    pub rollups_pruned: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ChannelRollupPoint {
+    pub timestamp_utc: String,
+    pub source: String, // "raw" | "rollup_5m" | "rollup_1h"
+    pub bucket_secs: u64,
+    pub avg_val: f64,
+    pub min_val: f64,
+    pub max_val: f64,
+    pub sum_val: f64,
+    pub sample_count: u64,
+    pub status: String,
+    pub unit: String,
+    pub probe_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SeriesCoverageReport {
+    pub device_id: String,
+    pub channel_name: String,
+    pub unit: String,
+    pub start_utc: String,
+    pub end_utc: String,
+    pub expected_buckets: u64,
+    pub observed_buckets: u64,
+    pub coverage_pct: f64,
+    pub raw_samples: u64,
+    pub rollup_buckets: u64,
+    pub min_val: Option<f64>,
+    pub max_val: Option<f64>,
+    pub sum_val: Option<f64>,
+    pub points: Vec<ChannelRollupPoint>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct NetworkInterface {
+    pub interface_id: String,
+    pub device_id: String,
+    pub stable_key: String,
+    pub if_index: u32,
+    pub if_name: String,
+    pub if_descr: String,
+    pub if_alias: String,
+    pub mac_address: String,
+    pub admin_status: String,
+    pub oper_status: String,
+    pub speed_mbps: Option<f64>,
+    pub last_in_octets: Option<u64>,
+    pub last_out_octets: Option<u64>,
+    pub last_in_errors: u64,
+    pub last_out_errors: u64,
+    pub last_in_discards: u64,
+    pub last_out_discards: u64,
+    pub in_bps: Option<f64>,
+    pub out_bps: Option<f64>,
+    pub in_util_pct: Option<f64>,
+    pub out_util_pct: Option<f64>,
+    pub discontinuity_ts: Option<String>,
+    pub discontinuity_detected: bool,
+    pub flap_count: u64,
+    pub sys_uptime_ticks: Option<u64>,
+    pub last_polled_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct InterfaceSample {
+    pub id: String,
+    pub interface_id: String,
+    pub device_id: String,
+    pub timestamp_utc: String,
+    pub if_index: u32,
+    pub admin_status: String,
+    pub oper_status: String,
+    pub speed_mbps: Option<f64>,
+    pub in_bps: Option<f64>,
+    pub out_bps: Option<f64>,
+    pub in_util_pct: Option<f64>,
+    pub out_util_pct: Option<f64>,
+    pub in_errors_delta: u64,
+    pub out_errors_delta: u64,
+    pub in_discards_delta: u64,
+    pub out_discards_delta: u64,
+    pub discontinuity: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct LldpLink {
+    pub link_id: String,
+    pub local_device_id: String,
+    pub local_device_name: String,
+    pub local_interface_id: Option<String>,
+    pub local_port_name: String,
+    pub remote_device_id: Option<String>,
+    pub remote_sys_name: String,
+    pub remote_chassis_id: String,
+    pub remote_port_id: String,
+    pub remote_port_desc: String,
+    pub evidence_source: String,
+    pub link_state: String,
+    pub confidence: String,
+    pub last_observed_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct DependencyEdgeView {
+    pub child_id: String,
+    pub child_name: String,
+    pub parent_ref: String,
+    pub resolved_parent_id: Option<String>,
+    pub resolved_parent_name: Option<String>,
+    pub site_key: String,
+    pub suppressed: bool,
+    pub suppressed_by: Option<String>,
+    pub dependency_chain: Vec<String>,
+    pub cycle_detected: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct DependencyGraphResponse {
+    pub edges: Vec<DependencyEdgeView>,
+    pub suppressed_device_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct StoredNetworkEvent {
+    pub id: String,
+    pub source_kind: String, // "syslog" | "snmp_trap"
+    pub exporter_ip: String,
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+    pub facility: Option<u8>,
+    pub severity_num: u8,
+    pub severity_label: String,
+    pub hostname: String,
+    pub app_name: String,
+    pub trap_oid: Option<String>,
+    pub raw_length: usize,
+    pub message: String,
+    pub observed_at_utc: String,
+    pub matched_rule_id: Option<String>,
+    pub matched_rule_name: Option<String>,
+    pub linked_ticket_id: Option<String>,
+    pub linked_outbox_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct DeviceSlaReport {
+    pub device_id: String,
+    pub device_name: String,
+    pub device_ip: String,
+    pub up_secs: u64,
+    pub down_secs: u64,
+    pub maintenance_secs: u64,
+    pub unknown_secs: u64,
+    pub observed_secs: u64,
+    pub total_window_secs: u64,
+    pub time_weighted_availability_pct: Option<f64>,
+    pub strict_availability_pct: Option<f64>,
+    pub coverage_pct: f64,
+    pub insufficient_data: bool,
+    pub sample_count: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SlaSummaryResponse {
+    pub window_start_utc: String,
+    pub window_end_utc: String,
+    pub policy: String,
+    pub max_stale_secs: i64,
+    pub total_up_secs: u64,
+    pub total_down_secs: u64,
+    pub total_maintenance_secs: u64,
+    pub total_unknown_secs: u64,
+    pub overall_availability_pct: Option<f64>,
+    pub overall_coverage_pct: f64,
+    pub insufficient_data: bool,
+    pub devices: Vec<DeviceSlaReport>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct IncidentTimelineEvent {
+    pub id: String,
+    pub ticket_id: String,
+    pub event_type: String,
+    pub actor: String,
+    pub detail: String,
+    pub created_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServicePathHop {
+    pub hop_ttl: u8,
+    pub hop_ip: Option<String>,
+    pub hostname: Option<String>,
+    pub rtt_ms: Option<f64>,
+    pub status: String, // "ok" | "timeout" | "dest"
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServicePathTrace {
+    pub id: String,
+    pub device_id: Option<String>,
+    pub target_host: String,
+    pub source_probe_id: String,
+    pub protocol: String,
+    pub target_port: Option<u16>,
+    pub observed_at_utc: String,
+    pub total_hops: u8,
+    pub reached_destination: bool,
+    pub total_rtt_ms: Option<f64>,
+    pub packet_loss_pct: f64,
+    pub path_changed_from_prev: bool,
+    pub hops: Vec<ServicePathHop>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServicePathHopDiff {
+    pub hop_ttl: u8,
+    pub left_ip: Option<String>,
+    pub right_ip: Option<String>,
+    pub left_rtt_ms: Option<f64>,
+    pub right_rtt_ms: Option<f64>,
+    pub delta_rtt_ms: Option<f64>,
+    pub changed: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServicePathCompareResponse {
+    pub left: ServicePathTrace,
+    pub right: ServicePathTrace,
+    pub hops_changed: usize,
+    pub hop_diffs: Vec<ServicePathHopDiff>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArubaConnector {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_version: String,
+    pub client_id: String,
+    pub oauth_token_url: String,
+    pub enabled: bool,
+    pub client_secret_configured: bool,
+    pub refresh_token_configured: bool,
+    pub access_token_configured: bool,
+    pub token_expires_at: Option<String>,
+    pub last_sync_utc: Option<String>,
+    pub last_status: String, // "idle" | "ok" | "auth_expired" | "rate_limited" | "telemetry_unavailable" | "error"
+    pub last_error: Option<String>,
+    pub last_rate_limit_retry_after_secs: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ArubaConnectorSecrets {
+    pub connector: ArubaConnector,
+    pub client_secret: String,
+    pub refresh_token: String,
+    pub access_token: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessSite {
+    pub site_id: String,
+    pub connector_id: String,
+    pub site_name: String,
+    pub total_aps: u64,
+    pub down_aps: u64,
+    pub connected_clients: u64,
+    pub failed_clients: u64,
+    pub status: String, // "healthy" | "degraded" | "down" | "telemetry_unavailable"
+    pub updated_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessAp {
+    pub serial: String,
+    pub connector_id: String,
+    pub site_name: String,
+    pub ap_name: String,
+    pub mac_address: String,
+    pub ip_address: String,
+    pub model: String,
+    pub status: String, // "Up" | "Down" | "telemetry_unavailable"
+    pub cpu_pct: Option<f64>,
+    pub mem_free_pct: Option<f64>,
+    pub client_count: u64,
+    pub updated_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessRadio {
+    pub radio_id: String,
+    pub ap_serial: String,
+    pub connector_id: String,
+    pub site_name: String,
+    pub band: String, // "2.4GHz" | "5GHz" | "6GHz"
+    pub channel: Option<u32>,
+    pub tx_power_dbm: Option<i32>,
+    pub utilization_pct: Option<f64>,
+    pub noise_floor_dbm: Option<i32>,
+    pub client_count: u64,
+    pub status: String, // "Up" | "Down" | "telemetry_unavailable"
+    pub updated_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessClient {
+    pub client_key: String, // "{connector_id}|{mac_address}|{site_name}|{ssid}"
+    pub connector_id: String,
+    pub site_name: String,
+    pub mac_address: String,
+    pub username: String,
+    pub ip_address: String,
+    pub ap_serial: String,
+    pub ap_name: String,
+    pub ssid: String,
+    pub band: String,
+    pub rssi_dbm: Option<i32>,
+    pub snr_db: Option<i32>,
+    pub auth_state: String,
+    pub association_state: String,
+    pub dhcp_state: String,
+    pub dns_state: String,
+    pub failure_stage: Option<String>, // None | "association" | "auth" | "dhcp" | "dns"
+    pub telemetry_state: String,       // "ok" | "stage_failure" | "telemetry_unavailable" | "expired_auth"
+    pub last_seen_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessClientEvent {
+    pub id: String,
+    pub connector_id: String,
+    pub client_key: String,
+    pub mac_address: String,
+    pub site_name: String,
+    pub ap_serial: String,
+    pub ap_name: String,
+    pub event_type: String, // "joined" | "roamed" | "stage_failure" | "recovered"
+    pub stage: Option<String>,
+    pub detail: String,
+    pub occurred_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessOverviewResponse {
+    pub connectors: Vec<ArubaConnector>,
+    pub sites: Vec<WirelessSite>,
+    pub aps: Vec<WirelessAp>,
+    pub radios: Vec<WirelessRadio>,
+    pub total_clients: usize,
+    pub stage_failure_clients: usize,
+    pub telemetry_unavailable_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct WirelessClientSearchResponse {
+    pub clients: Vec<WirelessClient>,
+    pub ambiguous: bool,
+    pub ambiguous_reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct IpamSubnet {
+    pub id: String,
+    pub cidr: String,
+    pub name: String,
+    pub site_name: String,
+    pub vlan_id: Option<u32>,
+    pub gateway_ip: Option<String>,
+    pub description: String,
+    pub total_usable_hosts: u64,
+    pub assigned_count: u64,
+    pub churn_count: u64,
+    pub utilization_pct: f64,
+    pub created_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct IpamLease {
+    pub id: String,
+    pub subnet_id: String,
+    pub ip_address: String,
+    pub mac_address: String,
+    pub hostname: String,
+    pub device_id: Option<String>,
+    pub state: String, // "assigned" | "reserved" | "dhcp_active" | "dhcp_churn" | "expired"
+    pub evidence_source: String,
+    pub confidence: String, // "high" | "medium" | "low"
+    pub dhcp_churn_count: u64,
+    pub mac_history: Vec<String>,
+    pub lease_expires_at: Option<String>,
+    pub first_seen_utc: String,
+    pub last_seen_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SwitchPortMapping {
+    pub id: String,
+    pub switch_device_id: String,
+    pub switch_device_name: String,
+    pub if_index: u32,
+    pub port_name: String,
+    pub vlan_id: Option<u32>,
+    pub mac_address: String,
+    pub resolved_ip: Option<String>,
+    pub resolved_hostname: Option<String>,
+    pub resolved_device_id: Option<String>,
+    pub evidence_source: String,
+    pub confidence: String, // "exact_mac" | "arp_correlated" | "uplink_multi_mac" | "mac_only"
+    pub is_uplink: bool,
+    pub observed_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct DeviceConfigRevision {
+    pub id: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub retrieved_via: String, // "ssh" | "manual" | "api_snapshot"
+    pub status: String,        // "ok" | "empty_config" | "backup_unavailable"
+    pub content_redacted: String,
+    pub content_sha256: String,
+    pub line_count: usize,
+    pub secret_redactions_count: usize,
+    pub retrieved_by: String,
+    pub error_detail: Option<String>,
+    pub retrieved_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ConfigDiffLine {
+    pub kind: String, // "ctx" | "add" | "del"
+    pub left_line: Option<usize>,
+    pub right_line: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ConfigDiffResponse {
+    pub left_id: String,
+    pub right_id: String,
+    pub left_status: String,
+    pub right_status: String,
+    pub added_lines: usize,
+    pub removed_lines: usize,
+    pub unchanged_lines: usize,
+    pub lines: Vec<ConfigDiffLine>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct EndpointConnectorConfig {
+    pub id: String,
+    pub provider: String, // "intune" | "mecm"
+    pub name: String,
+    pub base_url: String,
+    pub consent_confirmed: bool,
+    pub enabled: bool,
+    pub client_id: String,
+    pub token_configured: bool,
+    pub last_sync_utc: Option<String>,
+    pub sync_age_secs: Option<i64>,
+    pub last_status: String,
+    pub last_error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct EndpointLink {
+    pub id: String,
+    pub connector_id: String,
+    pub provider: String,
+    pub external_device_id: String,
+    pub device_name: String,
+    pub serial_number: String,
+    pub mac_address: String,
+    pub os_version: String,
+    pub compliance_state: String,
+    pub user_principal: String,
+    pub linked_device_id: Option<String>,
+    pub match_confidence: String, // "exact_serial" | "mac" | "ambiguous" | "unmatched"
+    pub last_sync_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct OidcProviderConfig {
+    pub id: String,
+    pub name: String,
+    pub issuer_url: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub userinfo_endpoint: String,
+    pub client_id: String,
+    pub client_secret_configured: bool,
+    pub scopes: String,
+    pub group_claim: String,
+    pub group_role_map: HashMap<String, String>,
+    pub allowed_sites_map: HashMap<String, Vec<String>>,
+    pub enabled: bool,
+    pub created_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServiceIdentity {
+    pub id: String,
+    pub name: String,
+    pub role: UserRole,
+    pub permissions: UserPermissions,
+    pub allowed_sites: Vec<String>,
+    pub token_prefix: String,
+    pub enabled: bool,
+    pub expires_at_utc: Option<String>,
+    pub last_used_utc: Option<String>,
+    pub created_by: String,
+    pub created_at_utc: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ServiceIdentityCreatedResponse {
+    pub identity: ServiceIdentity,
+    pub token: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct BenchmarkMetrics {
+    pub device_count: usize,
+    pub cycles: usize,
+    pub total_observations: usize,
+    pub p50_ingest_lag_ms: f64,
+    pub p95_ingest_lag_ms: f64,
+    pub p99_ingest_lag_ms: f64,
+    pub missed_deadlines: usize,
+    pub max_oldest_queued_age_secs: u64,
+    pub report_generation_ms: f64,
+    pub sqlite_db_bytes: u64,
+    pub sqlite_wal_bytes: u64,
+    pub total_disk_bytes: u64,
+    pub rss_bytes: u64,
 }
