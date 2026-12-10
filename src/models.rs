@@ -388,6 +388,8 @@ pub struct SiteSettings {
     pub nav_layout: String,
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
+    #[serde(default = "default_bg_style")]
+    pub bg_style: String,
     pub site_name: String,
     pub alert_emails_enabled: bool,
     #[serde(default)]
@@ -404,6 +406,10 @@ fn default_accent_color() -> String {
     "emerald".to_string()
 }
 
+fn default_bg_style() -> String {
+    "midnight".to_string()
+}
+
 impl Default for SiteSettings {
     fn default() -> Self {
         Self {
@@ -413,6 +419,7 @@ impl Default for SiteSettings {
             time_format: "24h".to_string(),
             nav_layout: default_nav_layout(),
             accent_color: default_accent_color(),
+            bg_style: default_bg_style(),
             site_name: "RustPing Console".to_string(),
             alert_emails_enabled: true,
             webhook_url: None,

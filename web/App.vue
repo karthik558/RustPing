@@ -34,11 +34,45 @@ const ACCENT_PRESETS = [
   { id: 'violet', label: 'Vivid Violet', solid: '#6d28d9', hover: '#5b21b6', chartLight: '#7c3aed', softLight: '#f5f3ff', borderLight: '#ddd6fe', tintLight: '#ede9fe', darkBright: '#a78bfa', chartDark: '#8b5cf6', softDark: 'rgba(139, 92, 246, 0.14)', borderDark: 'rgba(139, 92, 246, 0.36)', tintDark: '#ede9fe', ring: 'rgba(109, 40, 217, 0.16)' },
   { id: 'crimson', label: 'Crimson Signal', solid: '#b91c1c', hover: '#991b1b', chartLight: '#dc2626', softLight: '#fef2f2', borderLight: '#fecaca', tintLight: '#fee2e2', darkBright: '#f87171', chartDark: '#ef4444', softDark: 'rgba(239, 68, 68, 0.14)', borderDark: 'rgba(239, 68, 68, 0.36)', tintDark: '#fee2e2', ring: 'rgba(185, 28, 28, 0.16)' },
   { id: 'amber', label: 'Solar Gold', solid: '#b45309', hover: '#92400e', chartLight: '#d97706', softLight: '#fffbeb', borderLight: '#fde68a', tintLight: '#fef3c7', darkBright: '#fbbf24', chartDark: '#f59e0b', softDark: 'rgba(245, 158, 11, 0.14)', borderDark: 'rgba(245, 158, 11, 0.36)', tintDark: '#fef3c7', ring: 'rgba(180, 83, 9, 0.16)' },
-  { id: 'teal', label: 'Ocean Teal', solid: '#0f766e', hover: '#115e59', chartLight: '#0d9488', softLight: '#f0fdfa', borderLight: '#99f6e4', tintLight: '#ccfbf1', darkBright: '#2dd4bf', chartDark: '#14b8a6', softDark: 'rgba(20, 184, 166, 0.14)', borderDark: 'rgba(20, 184, 166, 0.36)', tintDark: '#ccfbf1', ring: 'rgba(15, 118, 110, 0.16)' }
+  { id: 'teal', label: 'Ocean Teal', solid: '#0f766e', hover: '#115e59', chartLight: '#0d9488', softLight: '#f0fdfa', borderLight: '#99f6e4', tintLight: '#ccfbf1', darkBright: '#2dd4bf', chartDark: '#14b8a6', softDark: 'rgba(20, 184, 166, 0.14)', borderDark: 'rgba(20, 184, 166, 0.36)', tintDark: '#ccfbf1', ring: 'rgba(15, 118, 110, 0.16)' },
+  { id: 'mono', label: 'Black & White', solid: '#18181b', solidDark: '#f4f4f5', hover: '#09090b', hoverDark: '#ffffff', fgLight: '#ffffff', fgDark: '#09090b', iconStrokeDark: '#09090b', chartLight: '#18181b', softLight: 'rgba(24, 24, 27, 0.08)', borderLight: 'rgba(24, 24, 27, 0.25)', tintLight: '#f4f4f5', navBadgeBgLight: '#f4f4f5', navBadgeFgLight: '#09090b', darkBright: '#f4f4f5', chartDark: '#e4e4e7', softDark: 'rgba(244, 244, 245, 0.14)', borderDark: 'rgba(244, 244, 245, 0.32)', tintDark: '#27272a', navBadgeBgDark: '#18181b', navBadgeFgDark: '#fafafa', ring: 'rgba(113, 113, 122, 0.25)' }
 ]
-function buildAccentFaviconDataUri(fillHex) {
+const SURFACE_PRESETS = [
+  {
+    id: 'midnight',
+    label: 'Carbon Dark',
+    dark: { ink: '#111215', surface: '#1b1d22', nav: '#15171b', elevated: '#23262d', hover: '#292d36', input: '#101114', topbar: 'rgba(21, 23, 27, 0.94)', track: '#272b33', line: '#2e333c', strong: '#424957' },
+    light: { ink: '#f1f5f9', surface: '#ffffff', nav: '#f8fafc', elevated: '#e2e8f0', hover: '#f1f5f9', input: '#ffffff', topbar: 'rgba(248, 250, 252, 0.94)', track: '#cbd5e1', line: '#cbd5e1', strong: '#94a3b8' }
+  },
+  {
+    id: 'slate',
+    label: 'Slate Blue',
+    dark: { ink: '#171922', surface: '#232633', nav: '#1d202b', elevated: '#283042', hover: '#2d374d', input: '#141720', topbar: 'rgba(29, 32, 43, 0.94)', track: '#2b3446', line: '#363b4d', strong: '#475569' },
+    light: { ink: '#f5f7fa', surface: '#ffffff', nav: '#ffffff', elevated: '#f1f5f9', hover: '#f8fafc', input: '#ffffff', topbar: 'rgba(255, 255, 255, 0.94)', track: '#e2e8f0', line: '#e2e8f0', strong: '#94a3b8' }
+  },
+  {
+    id: 'obsidian',
+    label: 'True Black',
+    dark: { ink: '#050507', surface: '#0e1014', nav: '#090a0d', elevated: '#171a20', hover: '#1d2129', input: '#07080a', topbar: 'rgba(9, 10, 13, 0.95)', track: '#1b1f27', line: '#232730', strong: '#323846' },
+    light: { ink: '#ffffff', surface: '#ffffff', nav: '#fafafa', elevated: '#f4f4f5', hover: '#f4f4f5', input: '#ffffff', topbar: 'rgba(255, 255, 255, 0.96)', track: '#e4e4e7', line: '#e4e4e7', strong: '#a1a1aa' }
+  },
+  {
+    id: 'steel',
+    label: 'Lighter Charcoal',
+    dark: { ink: '#222630', surface: '#2d323f', nav: '#272b36', elevated: '#363d4d', hover: '#3d4557', input: '#1e222b', topbar: 'rgba(39, 43, 54, 0.94)', track: '#3a4152', line: '#434b5c', strong: '#5a647a' },
+    light: { ink: '#e9edf3', surface: '#f8fafc', nav: '#f1f5f9', elevated: '#e2e8f0', hover: '#eef2f6', input: '#ffffff', topbar: 'rgba(241, 245, 249, 0.94)', track: '#cbd5e1', line: '#cbd5e1', strong: '#94a3b8' }
+  },
+  {
+    id: 'warm',
+    label: 'Warm Stone',
+    dark: { ink: '#161513', surface: '#22201d', nav: '#1b1a17', elevated: '#2b2925', hover: '#33302b', input: '#141311', topbar: 'rgba(27, 26, 23, 0.94)', track: '#302d28', line: '#36332d', strong: '#4b473f' },
+    light: { ink: '#f7f5f0', surface: '#fffefb', nav: '#fcfaf5', elevated: '#efece4', hover: '#f5f2ea', input: '#ffffff', topbar: 'rgba(252, 250, 245, 0.94)', track: '#e6e2d8', line: '#e4dfd5', strong: '#a8a29e' }
+  }
+]
+function buildAccentFaviconDataUri(fillHex, strokeHex = '#ffffff') {
   const safeHex = /^#[0-9a-fA-F]{6}$/.test(fillHex) ? fillHex : '#15803d'
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><polygon fill="${safeHex}" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9"/><circle fill="#fff" cx="16" cy="16" r="2.3"/><path d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`
+  const safeStroke = /^#[0-9a-fA-F]{6}$/.test(strokeHex) ? strokeHex : '#ffffff'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><polygon fill="${safeHex}" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9"/><circle fill="${safeStroke}" cx="16" cy="16" r="2.3"/><path d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke="${safeStroke}" stroke-width="2" stroke-linecap="round"/></svg>`
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 const openTopMenu = ref(null)
@@ -1733,7 +1767,8 @@ const defaultSettings = {
   refreshRate: 5000,
   timeFormat: '24h',
   navLayout: 'Sidebar',
-  accentColor: 'emerald'
+  accentColor: 'emerald',
+  bgStyle: 'midnight'
 }
 const savedSettings = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
 const userSettings = reactive({ ...defaultSettings, ...savedSettings })
@@ -1744,31 +1779,82 @@ const draftSettings = reactive({
   refreshRate: Number(userSettings.refreshRate || 5000),
   timeFormat: userSettings.timeFormat || '24h',
   navLayout: userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar',
-  accentColor: ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
+  accentColor: ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald',
+  bgStyle: SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
 })
 
-const activeAccentPreset = computed(() =>
-  ACCENT_PRESETS.find(p => p.id === (userSettings.accentColor || 'emerald')) || ACCENT_PRESETS[0]
-)
-const brandIcon = computed(() => buildAccentFaviconDataUri(activeAccentPreset.value.solid))
+const previewingInterface = computed(() => route.value === 'settings')
+const displayTheme = computed(() => (
+  previewingInterface.value
+    ? (draftSettings.theme === 'Light' ? 'light' : 'dark')
+    : theme.value
+))
+const displayDensity = computed(() => (
+  previewingInterface.value ? (draftSettings.density || 'Comfortable') : (userSettings.density || 'Comfortable')
+))
+const displayNavLayout = computed(() => (
+  previewingInterface.value ? draftSettings.navLayout : userSettings.navLayout
+))
+
+const activeAccentPreset = computed(() => {
+  const accentId = previewingInterface.value ? draftSettings.accentColor : userSettings.accentColor
+  return ACCENT_PRESETS.find(p => p.id === (accentId || 'emerald')) || ACCENT_PRESETS[0]
+})
+const activeSurfacePreset = computed(() => {
+  const surfaceId = previewingInterface.value ? draftSettings.bgStyle : userSettings.bgStyle
+  return SURFACE_PRESETS.find(s => s.id === (surfaceId || 'midnight')) || SURFACE_PRESETS[0]
+})
+const brandIcon = computed(() => {
+  const p = activeAccentPreset.value
+  const isLight = displayTheme.value === 'light'
+  const fill = isLight ? p.solid : (p.solidDark || p.solid)
+  const stroke = isLight ? (p.iconStrokeLight || '#ffffff') : (p.iconStrokeDark || '#ffffff')
+  return buildAccentFaviconDataUri(fill, stroke)
+})
 const siteAccentVars = computed(() => {
   const p = activeAccentPreset.value
-  const isLight = theme.value === 'light'
+  const s = activeSurfacePreset.value
+  const isLight = displayTheme.value === 'light'
+  const surf = isLight ? s.light : s.dark
+  const brand = isLight ? p.solid : (p.solidDark || p.solid)
+  const brandHover = isLight ? p.hover : (p.hoverDark || p.hover)
+  const brandFg = isLight ? (p.fgLight || '#ffffff') : (p.fgDark || '#ffffff')
+  const green = isLight ? p.chartLight : p.chartDark
+  const greenText = isLight ? p.solid : p.darkBright
   return {
-    '--brand-green': p.solid,
-    '--brand-green-hover': p.hover,
-    '--lime': isLight ? p.solid : p.darkBright,
-    '--accent': isLight ? p.chartLight : p.chartDark,
+    '--ink': surf.ink,
+    '--surface': surf.surface,
+    '--surface-nav': surf.nav,
+    '--surface-elevated': surf.elevated,
+    '--surface-hover': surf.hover,
+    '--surface-input': surf.input,
+    '--topbar-bg': surf.topbar,
+    '--donut-track': surf.track,
+    '--line': surf.line,
+    '--border': surf.line,
+    '--line-strong': surf.strong,
+    '--sb-track': surf.nav,
+    '--brand-green': brand,
+    '--brand-green-hover': brandHover,
+    '--brand-fg': brandFg,
+    '--lime': greenText,
+    '--accent': green,
+    '--green': green,
+    '--green-text': greenText,
+    '--ok': greenText,
     '--accent-soft': isLight ? p.softLight : p.softDark,
     '--accent-border': isLight ? p.borderLight : p.borderDark,
     '--accent-tint': isLight ? p.tintLight : p.tintDark,
+    '--nav-count-active-bg': isLight ? (p.navBadgeBgLight || p.tintLight) : (p.navBadgeBgDark || p.tintDark),
+    '--nav-count-active-fg': isLight ? (p.navBadgeFgLight || brandHover) : (p.navBadgeFgDark || brandHover),
     '--accent-ring': p.ring
   }
 })
 if (typeof document !== 'undefined') {
-  watch([siteAccentVars, brandIcon], ([vars, iconUrl]) => {
+  watch([siteAccentVars, brandIcon, displayTheme], ([vars, iconUrl, curTheme]) => {
     const rootStyle = document.documentElement.style
     for (const [k, v] of Object.entries(vars)) rootStyle.setProperty(k, v)
+    document.documentElement.classList.toggle('theme-light', curTheme === 'light')
     let link = document.querySelector('link[rel="icon"]')
     if (!link) {
       link = document.createElement('link')
@@ -1787,7 +1873,8 @@ const hasUnsavedSettings = computed(() => (
   Number(draftSettings.refreshRate) !== Number(userSettings.refreshRate) ||
   draftSettings.timeFormat !== userSettings.timeFormat ||
   draftSettings.navLayout !== userSettings.navLayout ||
-  draftSettings.accentColor !== userSettings.accentColor
+  draftSettings.accentColor !== userSettings.accentColor ||
+  draftSettings.bgStyle !== (userSettings.bgStyle || 'midnight')
 ))
 
 function syncDraftFromActive() {
@@ -1798,6 +1885,7 @@ function syncDraftFromActive() {
   draftSettings.timeFormat = userSettings.timeFormat
   draftSettings.navLayout = userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar'
   draftSettings.accentColor = ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
+  draftSettings.bgStyle = SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
 }
 
 async function saveInterfaceSettings() {
@@ -1810,7 +1898,8 @@ async function saveInterfaceSettings() {
         refresh_rate: next.refreshRate,
         time_format: next.timeFormat,
         nav_layout: next.navLayout,
-        accent_color: next.accentColor
+        accent_color: next.accentColor,
+        bg_style: next.bgStyle
       })
     } catch {
       flash('Could not save display and monitoring preferences.')
@@ -1844,6 +1933,8 @@ async function loadSiteSettings() {
     if (data.time_format) userSettings.timeFormat = data.time_format
     if (data.nav_layout === 'Topbar' || data.nav_layout === 'Sidebar') userSettings.navLayout = data.nav_layout
     if (data.accent_color && ACCENT_PRESETS.some(p => p.id === data.accent_color)) userSettings.accentColor = data.accent_color
+    if (data.bg_style && SURFACE_PRESETS.some(s => s.id === data.bg_style)) userSettings.bgStyle = data.bg_style
+    localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
     syncDraftFromActive()
   } catch { /* ignore */ }
 }
@@ -2744,7 +2835,7 @@ function go(next) {
 }
 
 function toggleTheme() {
-  theme.value = theme.value === 'dark' ? 'light' : 'dark'
+  theme.value = displayTheme.value === 'dark' ? 'light' : 'dark'
   userSettings.theme = theme.value === 'dark' ? 'Dark' : 'Light'
   draftSettings.theme = userSettings.theme
   localStorage.setItem('rustping-theme', theme.value)
@@ -3345,7 +3436,10 @@ async function loadRouteData(next) {
   if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
 }
 
-watch(route, async next => {
+watch(route, async (next, prev) => {
+  if (prev === 'settings' && next !== 'settings') {
+    syncDraftFromActive()
+  }
   if (!appRoutes.includes(next)) return
   await loadDevices()
   await loadNotifications()
@@ -3394,7 +3488,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[`theme-${theme.toLowerCase()}`, `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]" :style="siteAccentVars">
+  <div class="site" :class="[`theme-${displayTheme}`, `density-${displayDensity.toLowerCase()}`]" :style="siteAccentVars">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>
@@ -3446,9 +3540,9 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else>
-      <div :class="['app-shell', userSettings.navLayout === 'Topbar' ? 'layout-topbar' : '', {collapsed: userSettings.navLayout !== 'Topbar' && sidebarCollapsed}]">
+      <div :class="['app-shell', displayNavLayout === 'Topbar' ? 'layout-topbar' : '', {collapsed: displayNavLayout !== 'Topbar' && sidebarCollapsed}]">
         <div v-if="mobileMenu" class="sidebar-backdrop" @click="mobileMenu = false"></div>
-        <aside id="console-sidebar" :class="['app-sidebar', {open: mobileMenu, collapsed: userSettings.navLayout !== 'Topbar' && sidebarCollapsed}]">
+        <aside id="console-sidebar" :class="['app-sidebar', {open: mobileMenu, collapsed: displayNavLayout !== 'Topbar' && sidebarCollapsed}]">
           <div class="side-brand-wrap">
             <button ref="sidebarLogo" type="button" class="side-brand brand-lockup" :aria-label="sidebarCollapsed ? 'Expand RustPing sidebar' : 'RustPing overview'" :title="sidebarCollapsed ? 'Expand sidebar' : 'Overview'" @click="openSidebarFromLogo">
               <img class="brand-mark" :src="brandIcon" alt="" />
@@ -3494,16 +3588,16 @@ onBeforeUnmount(() => {
               <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
             </div>
           </nav>
-          <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
+          <div class="side-bottom"><button :title="displayTheme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="displayTheme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ displayTheme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
         </aside>
         <div class="app-body">
           <svg width="0" height="0" style="position:absolute">
             <defs>
               <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.8"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/></linearGradient>
-              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" :stop-color="theme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.6"/><stop offset="100%" :stop-color="theme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.0"/></linearGradient>
+              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" :stop-color="displayTheme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.6"/><stop offset="100%" :stop-color="displayTheme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.0"/></linearGradient>
             </defs>
           </svg>
-          <header v-if="userSettings.navLayout === 'Topbar'" class="topbar-nav-header">
+          <header v-if="displayNavLayout === 'Topbar'" class="topbar-nav-header">
             <button type="button" class="mobile-toggle" aria-label="Toggle navigation" :aria-expanded="mobileMenu" aria-controls="console-sidebar" @click="toggleMobileMenu"><Menu :size="20" /></button>
             <button type="button" class="brand-lockup" aria-label="RustPing overview" @click="go('dashboard')">
               <img class="brand-mark" :src="brandIcon" alt="" />
@@ -3552,8 +3646,8 @@ onBeforeUnmount(() => {
               <button type="button" aria-label="Notifications" title="Notifications" :aria-expanded="showNotificationWindow" aria-controls="notification-popover" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
                 <Bell :size="16" /><i v-if="notifications.length > 0"></i>
               </button>
-              <button type="button" :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
-                <Sun v-if="theme === 'dark'" :size="16" /><Moon v-else :size="16" />
+              <button type="button" :aria-label="displayTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :title="displayTheme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
+                <Sun v-if="displayTheme === 'dark'" :size="16" /><Moon v-else :size="16" />
               </button>
               <button v-if="currentUser?.permissions?.manage_settings" type="button" aria-label="Settings" title="Settings" @click="settingsSection = 'all'; go('settings')">
                 <Settings :size="16" />
@@ -3604,7 +3698,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </header>
-          <div v-if="userSettings.navLayout === 'Topbar'" class="topbar-subbar">
+          <div v-if="displayNavLayout === 'Topbar'" class="topbar-subbar">
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ pageTitles[route] || route }}</b></div>
             <span v-if="deviceReadError" class="status-pill offline" role="status">
               {{ lastDeviceRead ? `Stale device readings · ${lastDeviceRead.toLocaleTimeString()}` : 'Device readings unavailable' }}
@@ -5558,12 +5652,38 @@ onBeforeUnmount(() => {
                           :key="preset.id"
                           type="button"
                           :class="['accent-swatch', { active: draftSettings.accentColor === preset.id }]"
-                          :style="{ '--swatch-color': preset.solid, '--swatch-dot': theme === 'light' ? preset.solid : preset.darkBright }"
+                          :style="{
+                            '--swatch-color': displayTheme === 'light' ? preset.solid : (preset.solidDark || preset.solid),
+                            '--swatch-fg': displayTheme === 'light' ? (preset.fgLight || '#ffffff') : (preset.fgDark || '#ffffff'),
+                            '--swatch-dot': displayTheme === 'light' ? preset.solid : preset.darkBright
+                          }"
                           :aria-pressed="draftSettings.accentColor === preset.id"
                           @click="draftSettings.accentColor = preset.id"
                         >
                           <i class="accent-swatch-dot" aria-hidden="true"></i>
                           <span>{{ preset.label }}</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="setting-item" style="flex:1 1 100%;">
+                      <label>Background Tone</label>
+                      <div class="accent-picker-bar" role="group" aria-label="Background tone">
+                        <button
+                          v-for="bg in SURFACE_PRESETS"
+                          :key="bg.id"
+                          type="button"
+                          :class="['accent-swatch', { active: draftSettings.bgStyle === bg.id }]"
+                          :style="{
+                            '--swatch-color': 'var(--brand-green)',
+                            '--swatch-fg': 'var(--brand-fg, #ffffff)',
+                            '--bg-swatch-ink': (draftSettings.theme === 'Light') ? bg.light.ink : bg.dark.ink,
+                            '--bg-swatch-surface': (draftSettings.theme === 'Light') ? bg.light.surface : bg.dark.surface
+                          }"
+                          :aria-pressed="draftSettings.bgStyle === bg.id"
+                          @click="draftSettings.bgStyle = bg.id"
+                        >
+                          <i class="accent-swatch-split" aria-hidden="true"></i>
+                          <span>{{ bg.label }}</span>
                         </button>
                       </div>
                     </div>

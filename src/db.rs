@@ -1102,6 +1102,18 @@ impl Database {
             );
             let _ = conn.execute(
                 "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["nav_layout", defaults.nav_layout],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["accent_color", defaults.accent_color],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["bg_style", defaults.bg_style],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
                 params!["site_name", defaults.site_name],
             );
             let _ = conn.execute(
@@ -1689,6 +1701,18 @@ impl Database {
         ) {
             if !accent_color.trim().is_empty() {
                 settings.accent_color = accent_color;
+            }
+        }
+        if let Ok(bg_style) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='bg_style'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if matches!(
+                bg_style.as_str(),
+                "slate" | "obsidian" | "midnight" | "steel" | "warm"
+            ) {
+                settings.bg_style = bg_style;
             }
         }
         if let Ok(site_name) = conn.query_row(

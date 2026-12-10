@@ -1547,6 +1547,7 @@ fn get_settings(db: &State<Database>) -> Result<Json<serde_json::Value>, Status>
         "time_format": settings.time_format,
         "nav_layout": settings.nav_layout,
         "accent_color": settings.accent_color,
+        "bg_style": settings.bg_style,
         "site_name": settings.site_name
     })))
 }
@@ -1574,6 +1575,7 @@ struct SiteSettingsUpdate {
     time_format: Option<String>,
     nav_layout: Option<String>,
     accent_color: Option<String>,
+    bg_style: Option<String>,
     site_name: Option<String>,
     alert_emails_enabled: Option<bool>,
     escalation_minutes: Option<u32>,
@@ -1604,11 +1606,18 @@ fn save_settings(
     let valid_accent = settings.accent_color.as_deref().is_none_or(|v| {
         matches!(
             v,
-            "emerald" | "cobalt" | "indigo" | "violet" | "crimson" | "amber" | "teal"
+            "emerald" | "cobalt" | "indigo" | "violet" | "crimson" | "amber" | "teal" | "mono"
+        )
+    });
+    let valid_bg = settings.bg_style.as_deref().is_none_or(|v| {
+        matches!(
+            v,
+            "slate" | "obsidian" | "midnight" | "steel" | "warm"
         )
     });
     if !valid_nav
         || !valid_accent
+        || !valid_bg
         || webhook.as_ref().is_some_and(|value| {
             !value.is_empty()
                 && !reqwest::Url::parse(value)
@@ -1625,6 +1634,7 @@ fn save_settings(
         ("time_format", settings.time_format),
         ("nav_layout", settings.nav_layout),
         ("accent_color", settings.accent_color),
+        ("bg_style", settings.bg_style),
         ("site_name", settings.site_name),
         (
             "alert_emails_enabled",
@@ -8709,7 +8719,16 @@ mod audit_tests {
         assert_eq!(fetched_on["smtp_server"], "smtp.relay.example");
         assert_eq!(fetched_on["password_configured"], true);
 
-        // 4. Appearance settings (nav_layout + accent_color) persist and reject invalid values
+        // 4. Appearance settings (nav_layout + accent_color + bg_style) persist, default to midnight, and reject invalid values
+        let got_def: serde_json::Value = client
+            .get("/api/settings")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(got_def["bg_style"], "midnight");
+
         let bad_nav = client
             .post("/api/settings")
             .json(&json!({ "nav_layout": "InvalidLayout", "accent_color": "cobalt" }))
@@ -8722,6 +8741,12 @@ mod audit_tests {
             .dispatch()
             .await;
         assert_eq!(bad_acc.status(), Status::BadRequest);
+        let bad_bg = client
+            .post("/api/settings")
+            .json(&json!({ "bg_style": "ultraviolet" }))
+            .dispatch()
+            .await;
+        assert_eq!(bad_bg.status(), Status::BadRequest);
 
         let save_app = client
             .post("/api/settings")
@@ -8731,7 +8756,8 @@ mod audit_tests {
                 "refresh_rate": 10000,
                 "time_format": "12h",
                 "nav_layout": "Topbar",
-                "accent_color": "indigo"
+                "accent_color": "indigo",
+                "bg_style": "obsidian"
             }))
             .dispatch()
             .await;
@@ -8745,7 +8771,24 @@ mod audit_tests {
             .unwrap();
         assert_eq!(got_app["nav_layout"], "Topbar");
         assert_eq!(got_app["accent_color"], "indigo");
+        assert_eq!(got_app["bg_style"], "obsidian");
         assert_eq!(got_app["graph_style"], "Line");
+
+        let save_mono = client
+            .post("/api/settings")
+            .json(&json!({ "accent_color": "mono", "bg_style": "steel" }))
+            .dispatch()
+            .await;
+        assert_eq!(save_mono.status(), Status::Ok);
+        let got_mono: serde_json::Value = client
+            .get("/api/settings")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(got_mono["accent_color"], "mono");
+        assert_eq!(got_mono["bg_style"], "steel");
 
         // 5. Scanning an individual device via POST /devices/<id>/probe persists health_status & sensor_readings immediately
         let add_dev = client
