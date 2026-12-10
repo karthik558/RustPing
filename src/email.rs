@@ -105,6 +105,7 @@ struct EncryptedEmailConfigEnvelope {
 #[derive(Clone)]
 pub struct EmailService {
     config_path: Option<PathBuf>,
+    db: Option<crate::db::Database>,
     config: Arc<RwLock<EmailConfig>>,
     mailer: Arc<RwLock<Option<AsyncSmtpTransport<Tokio1Executor>>>>,
     pending_notifications: Arc<RwLock<Vec<DeviceStatus>>>,
@@ -612,6 +613,7 @@ impl EmailService {
     pub fn new_in_memory() -> Self {
         Self {
             config_path: None,
+            db: None,
             config: Arc::new(RwLock::new(EmailConfig::default())),
             mailer: Arc::new(RwLock::new(None)),
             pending_notifications: Arc::new(RwLock::new(Vec::new())),
@@ -624,6 +626,26 @@ impl EmailService {
         let path = default_config_path();
         let _ = Self::ensure_and_load_config_at(&path)?;
         Ok(path)
+    }
+
+    pub fn new_with_db(db: crate::db::Database) -> Self {
+        if cfg!(test) {
+            let initial_config = db
+                .get_smtp_config()
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            return Self {
+                config_path: None,
+                db: Some(db),
+                config: Arc::new(RwLock::new(initial_config)),
+                mailer: Arc::new(RwLock::new(None)),
+                pending_notifications: Arc::new(RwLock::new(Vec::new())),
+                last_notification: Arc::new(RwLock::new(Utc::now())),
+                device_status_history: Arc::new(RwLock::new(HashMap::new())),
+            };
+        }
+        Self::new_with_path_and_db(default_config_path(), db)
     }
 
     pub fn new_with_path(config_path: PathBuf) -> Self {
@@ -641,6 +663,49 @@ impl EmailService {
 
         Self {
             config_path: Some(config_path),
+            db: None,
+            config: Arc::new(RwLock::new(initial_config)),
+            mailer: Arc::new(RwLock::new(None)),
+            pending_notifications: Arc::new(RwLock::new(Vec::new())),
+            last_notification: Arc::new(RwLock::new(Utc::now())),
+            device_status_history: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    pub fn new_with_path_and_db(config_path: PathBuf, db: crate::db::Database) -> Self {
+        let initial_config = match db.get_smtp_config() {
+            Ok(Some(db_cfg)) => {
+                if let Err(err) = Self::write_encrypted_config_at(&config_path, &db_cfg) {
+                    warn!(
+                        "Unable to sync encrypted email config mirror at {}: {}",
+                        config_path.display(),
+                        err
+                    );
+                }
+                db_cfg
+            }
+            _ => {
+                let file_cfg = match Self::ensure_and_load_config_at(&config_path) {
+                    Ok(cfg) => cfg,
+                    Err(err) => {
+                        warn!(
+                            "Unable to load or initialize encrypted email config at {}: {}; using defaults",
+                            config_path.display(),
+                            err
+                        );
+                        EmailConfig::default()
+                    }
+                };
+                if let Err(err) = db.save_smtp_config(&file_cfg) {
+                    warn!("Unable to seed SQLite smtp_config row: {}", err);
+                }
+                file_cfg
+            }
+        };
+
+        Self {
+            config_path: Some(config_path),
+            db: Some(db),
             config: Arc::new(RwLock::new(initial_config)),
             mailer: Arc::new(RwLock::new(None)),
             pending_notifications: Arc::new(RwLock::new(Vec::new())),
@@ -722,12 +787,22 @@ impl EmailService {
         // Use the same lock order as transport creation.
         let mut mailer = self.mailer.write().await;
         let mut config = self.config.write().await;
+        if let Some(ref db) = self.db {
+            db.save_smtp_config(&new_config)?;
+        }
         if let Some(ref path) = self.config_path {
             Self::save_config_to_file_at(path, &new_config)?;
         }
         *config = new_config;
         *mailer = None;
         Ok(())
+    }
+
+    pub async fn sync_from_db(&self, db_cfg: EmailConfig) {
+        let mut mailer = self.mailer.write().await;
+        let mut config = self.config.write().await;
+        *config = db_cfg;
+        *mailer = None;
     }
 
     pub async fn get_config(&self) -> EmailConfig {
@@ -743,6 +818,9 @@ impl EmailService {
         let mut config = self.config.write().await;
         let mut updated = config.clone();
         updated.enabled = enabled;
+        if let Some(ref db) = self.db {
+            db.save_smtp_config(&updated)?;
+        }
         if let Some(ref path) = self.config_path {
             Self::write_encrypted_config_at(path, &updated)?;
         }
@@ -1460,6 +1538,54 @@ mod tests {
         // Turn back on
         assert!(reloaded.set_enabled(true).await.unwrap());
         assert!(reloaded.get_config().await.enabled);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn db_and_file_stay_in_sync_and_upgrade_existing_file() {
+        let dir = temp_test_dir("rp_email_db_sync");
+        let cfg_path = dir.join("email_config.json");
+        let db_path = dir.join("test.db");
+
+        // Pre-seed encrypted email_config.json as if upgrading from a file-only deployment
+        let legacy_svc = EmailService::new_with_path(cfg_path.clone());
+        let seeded = EmailConfig {
+            enabled: true,
+            smtp_server: "smtp.imported.test".into(),
+            smtp_port: 465,
+            smtp_username: "mailer@imported.test".into(),
+            sender_email: "mailer@imported.test".into(),
+            sender_password: "imported-secret-pw".into(),
+            recipients: vec!["ops@imported.test".into()],
+            email_subject: "Custom Alert: {device_name}".into(),
+            email_body: "Check {device_name} ({ping_status})".into(),
+        };
+        legacy_svc.update_config(seeded.clone()).await.unwrap();
+
+        // Opening EmailService with a fresh DB imports file config into SQLite automatically
+        let db = crate::db::Database::new(db_path.to_str().unwrap()).unwrap();
+        let svc = EmailService::new_with_path_and_db(cfg_path.clone(), db.clone());
+        let in_db = db.get_smtp_config().unwrap().expect("imported into SQLite");
+        assert_eq!(in_db.smtp_server, seeded.smtp_server);
+        assert_eq!(in_db.sender_password, seeded.sender_password);
+        assert_eq!(in_db.email_subject, seeded.email_subject);
+
+        // Updating config updates both DB and file; booting with DB restores into missing file mirror
+        let mut updated = seeded.clone();
+        updated.smtp_port = 587;
+        updated.enabled = false;
+        updated.sender_password = "rotated-secret-pw".into();
+        svc.update_config(updated.clone()).await.unwrap();
+        assert_eq!(db.get_smtp_config().unwrap().unwrap().smtp_port, 587);
+        assert_eq!(db.get_smtp_config().unwrap().unwrap().enabled, false);
+
+        let mirror_path = dir.join("fresh_dir").join("email_config.json");
+        let svc2 = EmailService::new_with_path_and_db(mirror_path.clone(), db);
+        let restored = svc2.get_config().await;
+        assert_eq!(restored.smtp_port, 587);
+        assert_eq!(restored.sender_password, "rotated-secret-pw");
+        assert!(mirror_path.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

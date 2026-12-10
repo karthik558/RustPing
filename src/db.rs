@@ -105,6 +105,20 @@ impl Database {
                 value TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS smtp_config (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                enabled INTEGER NOT NULL DEFAULT 1,
+                smtp_server TEXT NOT NULL,
+                smtp_port INTEGER NOT NULL,
+                smtp_username TEXT NOT NULL,
+                sender_email TEXT NOT NULL,
+                sender_password_enc TEXT NOT NULL,
+                recipients TEXT NOT NULL,
+                email_subject TEXT NOT NULL,
+                email_body TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY,
                 workspace_id TEXT NOT NULL,
@@ -1086,6 +1100,10 @@ impl Database {
             let defaults = SiteSettings::default();
             let _ = conn.execute(
                 "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
+                params!["theme", defaults.theme],
+            );
+            let _ = conn.execute(
+                "INSERT INTO site_settings (key, value) VALUES (?1, ?2)",
                 params!["graph_style", defaults.graph_style],
             );
             let _ = conn.execute(
@@ -1528,6 +1546,56 @@ impl Database {
         Ok(updated > 0)
     }
 
+    pub fn update_user_details(
+        &self,
+        username: &str,
+        email: &str,
+        role: UserRole,
+        permissions: &UserPermissions,
+        allowed_sites: Option<&[String]>,
+    ) -> Result<Option<User>> {
+        let conn = self.conn.lock().unwrap();
+        let perms_json = serde_json::to_string(permissions).unwrap_or_default();
+        let updated = if let Some(sites) = allowed_sites {
+            let sites_json = serde_json::to_string(sites).unwrap_or_else(|_| "[]".into());
+            conn.execute(
+                "UPDATE users SET email=?1, role=?2, permissions=?3, allowed_sites=?4 WHERE username=?5",
+                params![email, role.as_str(), perms_json, sites_json, username],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE users SET email=?1, role=?2, permissions=?3 WHERE username=?4",
+                params![email, role.as_str(), perms_json, username],
+            )?
+        };
+        if updated == 0 {
+            return Ok(None);
+        }
+        conn.query_row(
+            "SELECT id, org_id, username, email, password_hash, role, permissions, created_at, COALESCE(allowed_sites, '[]'), sso_provider, sso_subject FROM users WHERE username=?1",
+            params![username],
+            Self::read_user,
+        )
+        .optional()
+    }
+
+    pub fn count_user_managers(&self) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT permissions FROM users")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut count = 0usize;
+        for row in rows {
+            if let Ok(perms_str) = row {
+                if let Ok(perms) = serde_json::from_str::<UserPermissions>(&perms_str) {
+                    if perms.manage_users {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        Ok(count)
+    }
+
     /// Server-side Argon2id verification with bounded transparent upgrade from wrapped legacy SHA-256 hashes.
     /// Rejects reusable stored verifier strings submitted directly as credentials.
     pub fn authenticate_user(&self, username: &str, candidate_password: &str) -> Result<Option<User>> {
@@ -1655,6 +1723,16 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let mut settings = SiteSettings::default();
 
+        if let Ok(theme) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='theme'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if matches!(theme.as_str(), "light" | "dark") {
+                settings.theme = theme;
+            }
+        }
+
         if let Ok(graph_style) = conn.query_row(
             "SELECT value FROM site_settings WHERE key='graph_style'",
             [],
@@ -1757,6 +1835,82 @@ impl Database {
             }
         }
         tx.commit()
+    }
+
+    pub fn get_smtp_config(&self) -> Result<Option<crate::email::EmailConfig>> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT enabled, smtp_server, smtp_port, smtp_username, sender_email, sender_password_enc, recipients, email_subject, email_body FROM smtp_config WHERE id=1",
+                [],
+                |r| {
+                    let enabled: i64 = r.get(0)?;
+                    let smtp_server: String = r.get(1)?;
+                    let smtp_port: u16 = r.get::<_, i64>(2)?.clamp(1, u16::MAX as i64) as u16;
+                    let smtp_username: String = r.get(3)?;
+                    let sender_email: String = r.get(4)?;
+                    let password_enc: String = r.get(5)?;
+                    let recipients_raw: String = r.get(6)?;
+                    let email_subject: String = r.get(7)?;
+                    let email_body: String = r.get(8)?;
+                    let sender_password = crate::auth_crypto::unseal_connector_secret(
+                        &password_enc,
+                        "smtp-config-password",
+                    )
+                    .unwrap_or_default();
+                    let recipients: Vec<String> =
+                        serde_json::from_str(&recipients_raw).unwrap_or_default();
+                    Ok(crate::email::EmailConfig {
+                        enabled: enabled != 0,
+                        smtp_server,
+                        smtp_port,
+                        smtp_username,
+                        sender_email,
+                        sender_password,
+                        recipients,
+                        email_subject,
+                        email_body,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn save_smtp_config(&self, cfg: &crate::email::EmailConfig) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let password_enc =
+            crate::auth_crypto::seal_connector_secret(&cfg.sender_password, "smtp-config-password");
+        let recipients_json = serde_json::to_string(&cfg.recipients).unwrap_or_else(|_| "[]".into());
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO smtp_config (id, enabled, smtp_server, smtp_port, smtp_username, sender_email, sender_password_enc, recipients, email_subject, email_body, updated_at)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+               enabled=excluded.enabled,
+               smtp_server=excluded.smtp_server,
+               smtp_port=excluded.smtp_port,
+               smtp_username=excluded.smtp_username,
+               sender_email=excluded.sender_email,
+               sender_password_enc=excluded.sender_password_enc,
+               recipients=excluded.recipients,
+               email_subject=excluded.email_subject,
+               email_body=excluded.email_body,
+               updated_at=excluded.updated_at",
+            params![
+                if cfg.enabled { 1i64 } else { 0i64 },
+                cfg.smtp_server,
+                cfg.smtp_port as i64,
+                cfg.smtp_username,
+                cfg.sender_email,
+                password_enc,
+                recipients_json,
+                cfg.email_subject,
+                cfg.email_body,
+                now
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn alerts_suppressed(&self, at: &str) -> Result<bool> {

@@ -380,6 +380,8 @@ pub struct User {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SiteSettings {
+    #[serde(default = "default_theme")]
+    pub theme: String,
     pub graph_style: String,
     pub density: String,
     pub refresh_rate: u32,
@@ -398,6 +400,10 @@ pub struct SiteSettings {
     pub escalation_minutes: u32,
 }
 
+fn default_theme() -> String {
+    "light".to_string()
+}
+
 fn default_nav_layout() -> String {
     "Sidebar".to_string()
 }
@@ -413,6 +419,7 @@ fn default_bg_style() -> String {
 impl Default for SiteSettings {
     fn default() -> Self {
         Self {
+            theme: default_theme(),
             graph_style: "Bar".to_string(),
             density: "Comfortable".to_string(),
             refresh_rate: 5000,

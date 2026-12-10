@@ -384,7 +384,7 @@ function scrollToSection(id) {
           <div class="guide-step-card">
             <h3>Users, Enterprise Auth &amp; Host System</h3>
             <ul>
-              <li><strong>Users (#/users):</strong> Open the <strong>Access</strong> tab to manage <em>Owner, Admin, Operator</em>, and read-only <em>Viewer</em> permissions, or open the <strong>Security</strong> tab to update your account password.</li>
+              <li><strong>Users (#/users):</strong> Open the <strong>Access</strong> tab to create <em>Admin, Operator</em>, or read-only <em>Viewer</em> accounts, edit user details/permissions, or reset any user's password in the database, or open the <strong>Security</strong> tab to update your own password.</li>
               <li><strong>Enterprise Auth (#/enterprise_admin):</strong> Configure OIDC PKCE single sign-on, site-scoped device boundaries, hashed Service Tokens, and downloadable SQLite backups.</li>
               <li><strong>Status Pages (#/settings) &amp; Host System (#/system_health):</strong> Publish public <code>/status/&lt;slug&gt;</code> pages or inspect host CPU/RAM/disk/temperature telemetry.</li>
             </ul>

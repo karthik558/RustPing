@@ -449,6 +449,9 @@ function executeCmdItem(item) {
 
 const showDeviceModal = ref(false)
 const showUserModal = ref(false)
+const editingUsername = ref(null)
+const showResetPasswordModal = ref(false)
+const resetPasswordForm = reactive({ username: '', new_password: '', confirm_password: '', busy: false })
 const appUsers = ref([])
 localStorage.removeItem('users')
 
@@ -955,7 +958,7 @@ function onCategorySelectChange(e) {
     deviceForm.category = ''
   }
 }
-const userForm = reactive({ username: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
+const userForm = reactive({ username: '', email: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
 const showNotificationWindow = ref(false)
 const notifications = ref([])
 const notifArea = ref(null)
@@ -1762,7 +1765,9 @@ const changePasswordForm = reactive({ old_password: '', new_password: '', confir
 const emailForm = reactive({
   enabled: true,
   smtp_server: '', smtp_port: '587', smtp_username: '', smtp_password: '',
-  from_email: '', to_email: '', test_email: '', password_configured: false
+  from_email: '', to_email: '', test_email: '',
+  email_subject: '', email_body: '',
+  password_configured: false
 })
 const emailToggleBusy = ref(false)
 const defaultSettings = {
@@ -1773,7 +1778,8 @@ const defaultSettings = {
   timeFormat: '24h',
   navLayout: 'Sidebar',
   accentColor: 'emerald',
-  bgStyle: 'midnight'
+  bgStyle: 'midnight',
+  siteName: 'RustPing Console'
 }
 const savedSettings = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
 const userSettings = reactive({ ...defaultSettings, ...savedSettings })
@@ -1785,7 +1791,8 @@ const draftSettings = reactive({
   timeFormat: userSettings.timeFormat || '24h',
   navLayout: userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar',
   accentColor: ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald',
-  bgStyle: SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
+  bgStyle: SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight',
+  siteName: userSettings.siteName || 'RustPing Console'
 })
 
 const previewingInterface = computed(() => route.value === 'settings')
@@ -1879,7 +1886,8 @@ const hasUnsavedSettings = computed(() => (
   draftSettings.timeFormat !== userSettings.timeFormat ||
   draftSettings.navLayout !== userSettings.navLayout ||
   draftSettings.accentColor !== userSettings.accentColor ||
-  draftSettings.bgStyle !== (userSettings.bgStyle || 'midnight')
+  draftSettings.bgStyle !== (userSettings.bgStyle || 'midnight') ||
+  (draftSettings.siteName || 'RustPing Console') !== (userSettings.siteName || 'RustPing Console')
 ))
 
 function syncDraftFromActive() {
@@ -1891,31 +1899,40 @@ function syncDraftFromActive() {
   draftSettings.navLayout = userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar'
   draftSettings.accentColor = ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
   draftSettings.bgStyle = SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
+  draftSettings.siteName = userSettings.siteName || 'RustPing Console'
 }
 
 async function saveInterfaceSettings() {
-  const next = { ...draftSettings, refreshRate: Number(draftSettings.refreshRate) }
+  const next = {
+    ...draftSettings,
+    refreshRate: Number(draftSettings.refreshRate),
+    siteName: (draftSettings.siteName || 'RustPing Console').trim() || 'RustPing Console'
+  }
+  const nextTheme = next.theme === 'Dark' ? 'dark' : 'light'
   if (currentUser.value?.permissions?.manage_settings) {
     try {
       await saveSettingsUpdate({
+        theme: nextTheme,
         graph_style: next.graphStyle,
         density: next.density,
         refresh_rate: next.refreshRate,
         time_format: next.timeFormat,
         nav_layout: next.navLayout,
         accent_color: next.accentColor,
-        bg_style: next.bgStyle
+        bg_style: next.bgStyle,
+        site_name: next.siteName
       })
     } catch {
       flash('Could not save display and monitoring preferences.')
       return
     }
   }
-  theme.value = next.theme === 'Dark' ? 'dark' : 'light'
+  theme.value = nextTheme
   Object.assign(userSettings, next)
+  draftSettings.siteName = next.siteName
   localStorage.setItem('rustping-theme', theme.value)
   localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
-  flash('Display and monitoring preferences saved.')
+  flash('Display and monitoring preferences saved in database.')
 }
 
 async function saveSettingsUpdate(fields) {
@@ -1932,6 +1949,11 @@ async function loadSiteSettings() {
     const response = await fetch('/api/settings', { cache: 'no-store' })
     if (!response.ok) return
     const data = await response.json()
+    if (data.theme === 'dark' || data.theme === 'light') {
+      theme.value = data.theme
+      userSettings.theme = data.theme === 'dark' ? 'Dark' : 'Light'
+      localStorage.setItem('rustping-theme', data.theme)
+    }
     if (data.graph_style) userSettings.graphStyle = data.graph_style
     if (data.density) userSettings.density = data.density
     if (Number(data.refresh_rate) >= 1000) userSettings.refreshRate = Number(data.refresh_rate)
@@ -1939,6 +1961,7 @@ async function loadSiteSettings() {
     if (data.nav_layout === 'Topbar' || data.nav_layout === 'Sidebar') userSettings.navLayout = data.nav_layout
     if (data.accent_color && ACCENT_PRESETS.some(p => p.id === data.accent_color)) userSettings.accentColor = data.accent_color
     if (data.bg_style && SURFACE_PRESETS.some(s => s.id === data.bg_style)) userSettings.bgStyle = data.bg_style
+    if (data.site_name) userSettings.siteName = data.site_name
     localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
     syncDraftFromActive()
   } catch { /* ignore */ }
@@ -2845,6 +2868,9 @@ function toggleTheme() {
   draftSettings.theme = userSettings.theme
   localStorage.setItem('rustping-theme', theme.value)
   localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
+  if (isAuthenticated.value && currentUser.value?.permissions?.manage_settings) {
+    saveSettingsUpdate({ theme: theme.value }).catch(() => {})
+  }
 }
 
 function flash(message) {
@@ -2998,7 +3024,7 @@ async function logout() {
   systemLogs.value = []
   Object.assign(emailForm, {
     enabled: true, smtp_server: '', smtp_port: '587', smtp_username: '', smtp_password: '',
-    from_email: '', to_email: '', test_email: '', password_configured: false
+    from_email: '', to_email: '', test_email: '', email_subject: '', email_body: '', password_configured: false
   })
   go('home')
 }
@@ -3175,8 +3201,121 @@ function applyUserTemplate() {
   }
 }
 
+function openCreateUserModal() {
+  editingUsername.value = null
+  Object.assign(userForm, {
+    username: '',
+    email: '',
+    password: '',
+    role: 'Operator',
+    permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false }
+  })
+  showUserModal.value = true
+}
+
+function openEditUserModal(user) {
+  editingUsername.value = user.username
+  Object.assign(userForm, {
+    username: user.username,
+    email: user.email || '',
+    password: '',
+    role: user.role || 'Operator',
+    permissions: {
+      manage_devices: Boolean(user.permissions?.manage_devices),
+      view_logs: Boolean(user.permissions?.view_logs),
+      manage_settings: Boolean(user.permissions?.manage_settings),
+      manage_users: Boolean(user.permissions?.manage_users)
+    }
+  })
+  showUserModal.value = true
+}
+
+function openResetPasswordModal(user) {
+  resetPasswordForm.username = user.username
+  resetPasswordForm.new_password = ''
+  resetPasswordForm.confirm_password = ''
+  resetPasswordForm.busy = false
+  showResetPasswordModal.value = true
+}
+
+async function submitResetPassword() {
+  const target = resetPasswordForm.username
+  if (!target) return
+  if (!resetPasswordForm.new_password.trim()) {
+    flash('Please enter a new password.')
+    return
+  }
+  if (resetPasswordForm.new_password !== resetPasswordForm.confirm_password) {
+    flash('New password and confirmation do not match.')
+    return
+  }
+  resetPasswordForm.busy = true
+  try {
+    const res = await fetch(`/api/users/${encodeURIComponent(target)}/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ new_password: resetPasswordForm.new_password })
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      flash(res.status === 404 ? `User ${target} was not found.` : 'Could not reset user password.')
+      return
+    }
+    showResetPasswordModal.value = false
+    resetPasswordForm.new_password = ''
+    resetPasswordForm.confirm_password = ''
+    if (data.self_reset) {
+      await logout()
+      flash(`Password updated for ${target}. Sign in with your new password.`)
+    } else {
+      flash(`Password reset for ${target} in database.`)
+    }
+  } catch {
+    flash('Could not reach backend to reset password.')
+  } finally {
+    resetPasswordForm.busy = false
+  }
+}
+
 async function saveUser() {
-  if (!userForm.username || !userForm.password) {
+  if (editingUsername.value) {
+    const target = editingUsername.value
+    const email = userForm.email.trim() || `${target}@rustping.local`
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(target)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          role: userForm.role,
+          permissions: { ...userForm.permissions }
+        })
+      })
+      if (!res.ok) {
+        flash(res.status === 409 ? 'Cannot revoke user management from primary admin or self.' : 'Could not update user details.')
+        return
+      }
+      const updated = await res.json()
+      const idx = appUsers.value.findIndex(u => u.username === target)
+      if (idx !== -1) appUsers.value[idx] = updated
+      if (currentUser.value?.username === target) {
+        currentUser.value = {
+          ...currentUser.value,
+          role: updated.role,
+          permissions: updated.permissions
+        }
+      }
+      editingUsername.value = null
+      showUserModal.value = false
+      flash(`User ${target} updated in database.`)
+    } catch {
+      flash('Could not update user details.')
+    }
+    return
+  }
+
+  const username = userForm.username.trim()
+  if (!username || !userForm.password) {
     flash('Username and password are required.')
     return
   }
@@ -3186,20 +3325,23 @@ async function saveUser() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        username: userForm.username,
-        email: `${userForm.username}@rustping.local`,
+        username,
+        email: userForm.email.trim() || `${username}@rustping.local`,
         password: userForm.password,
         role: userForm.role,
         permissions: { ...userForm.permissions }
       })
     })
-    if (!res.ok) throw new Error()
+    if (!res.ok) {
+      flash(res.status === 409 ? 'A user with that username already exists.' : 'Could not create user.')
+      return
+    }
     appUsers.value.push(await res.json())
   } catch {
     flash('Could not create user.')
     return
   }
-  Object.assign(userForm, { username: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
+  Object.assign(userForm, { username: '', email: '', password: '', role: 'Operator', permissions: { manage_devices: false, view_logs: true, manage_settings: false, manage_users: false } })
   showUserModal.value = false
   flash('User created successfully in database.')
 }
@@ -3269,6 +3411,8 @@ async function loadEmailConfig() {
     emailForm.smtp_password = ''
     emailForm.from_email = data.from_email || ''
     emailForm.to_email = data.to_email || ''
+    emailForm.email_subject = data.email_subject || ''
+    emailForm.email_body = data.email_body || ''
     emailForm.password_configured = Boolean(data.password_configured)
   } catch { /* disconnected state */ }
 }
@@ -3307,7 +3451,9 @@ async function saveEmailConfig(test = false) {
         smtp_username: emailForm.smtp_username,
         smtp_password: emailForm.smtp_password,
         from_email: emailForm.from_email,
-        to_email: emailForm.to_email
+        to_email: emailForm.to_email,
+        ...(emailForm.email_subject.trim() ? { email_subject: emailForm.email_subject.trim() } : {}),
+        ...(emailForm.email_body.trim() ? { email_body: emailForm.email_body.trim() } : {})
       }
   try {
     const response = await fetch(endpoint, {
@@ -3321,7 +3467,7 @@ async function saveEmailConfig(test = false) {
       return
     }
     if (!test) await loadEmailConfig()
-    flash(test ? (data.message || 'Test alert email sent.') : 'SMTP alert configuration saved.')
+    flash(test ? (data.message || 'Test alert email sent.') : 'SMTP alert configuration saved in database.')
   } catch {
     flash('Start the Rust service to update alert settings.')
   }
@@ -3439,6 +3585,7 @@ async function loadRouteData(next) {
   if (next === 'boards' || next === 'alerts') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages(), loadSiteSettings()]); syncDraftFromActive() }
+  if (next === 'users') await loadUsers()
   if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
 }
 
@@ -5590,6 +5737,8 @@ onBeforeUnmount(() => {
                   <div class="field-grid one">
                     <label>From address<input v-model="emailForm.from_email" type="email" placeholder="alerts@gmail.com" /></label>
                     <label>Alert recipient(s)<input v-model="emailForm.to_email" type="email" placeholder="you@example.com, team@example.com" /></label>
+                    <label>Subject template<input v-model="emailForm.email_subject" placeholder="RustPing Alert | Host Unreachable: {device_name}" /></label>
+                    <label>Body template<input v-model="emailForm.email_body" placeholder="Device {device_name} is unreachable at {date} {time}. Ping: {ping_status}, HTTP: {http_status}." /></label>
                     <label>Test recipient<input v-model="emailForm.test_email" type="email" placeholder="you@example.com" /></label>
                     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                       <button class="outline-button compact" @click="saveEmailConfig(true)">Send test alert email</button>
@@ -5650,6 +5799,10 @@ onBeforeUnmount(() => {
                         <button type="button" :class="{active: draftSettings.navLayout === 'Topbar'}" @click="draftSettings.navLayout = 'Topbar'">Top Bar</button>
                       </div>
                     </div>
+                    <div class="setting-item">
+                      <label for="setting-site-name">Instance Name</label>
+                      <input id="setting-site-name" v-model="draftSettings.siteName" placeholder="RustPing Console" style="width:100%" />
+                    </div>
                     <div class="setting-item" style="flex:1 1 100%;">
                       <label>Accent Color</label>
                       <div class="accent-picker-bar" role="group" aria-label="Accent color">
@@ -5709,16 +5862,16 @@ onBeforeUnmount(() => {
                   <h1>Users</h1>
                   <p>Manage user access rights and account password security.</p>
                 </div>
-                <button v-if="usersSection === 'access' && currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true">Add user</button>
+                <button v-if="usersSection === 'access' && currentUser?.permissions?.manage_users" class="signal-button compact" @click="openCreateUserModal">Add user</button>
               </div>
               <div class="view-switch-bar" style="margin-bottom: 18px;">
                 <button :class="{active: usersSection === 'access'}" @click="usersSection = 'access'">Access</button>
                 <button :class="{active: usersSection === 'security'}" @click="usersSection = 'security'">Security</button>
               </div>
               <section v-if="usersSection === 'access' && currentUser?.permissions?.manage_users" class="data-table">
-                <div class="table-row table-head" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px"><span>User</span><span>Role</span><span>Access</span><span style="text-align:right">Actions</span></div>
-                <div v-for="(user, index) in appUsers" :key="user.username" class="table-row" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px">
-                  <span class="device-cell"><i></i><b>{{ user.username }}</b></span>
+                <div class="table-row table-head" style="grid-template-columns:1.3fr 0.7fr 1.4fr 275px"><span>User</span><span>Role</span><span>Access</span><span style="text-align:right">Actions</span></div>
+                <div v-for="(user, index) in appUsers" :key="user.username" class="table-row" style="grid-template-columns:1.3fr 0.7fr 1.4fr 275px">
+                  <span class="device-cell"><i></i><div><b>{{ user.username }}</b><small style="display:block;color:var(--muted);font-size:11px;font-weight:400">{{ user.email }}</small></div></span>
                   <span>{{ user.role }}</span>
                   <span class="sensor-list">
                     <b v-if="user.permissions?.manage_devices">Manage Devices</b>
@@ -5727,7 +5880,11 @@ onBeforeUnmount(() => {
                     <b v-if="user.permissions?.manage_users">Manage Users</b>
                     <b v-if="!user.permissions?.manage_devices && !user.permissions?.view_logs && !user.permissions?.manage_settings && !user.permissions?.manage_users">Dashboard Only</b>
                   </span>
-                  <span class="row-action-btns"><button v-if="user.username !== 'admin'" class="outline-button compact danger-button" @click="deleteUser(index)">Remove</button></span>
+                  <span class="row-action-btns">
+                    <button type="button" class="outline-button compact" @click="openEditUserModal(user)">Edit</button>
+                    <button type="button" class="outline-button compact" @click="openResetPasswordModal(user)">Reset Password</button>
+                    <button v-if="user.username !== 'admin' && user.username !== currentUser?.username" type="button" class="outline-button compact danger-button" @click="deleteUser(index)">Remove</button>
+                  </span>
                 </div>
               </section>
               <section v-else-if="usersSection === 'access'" class="settings-grid">
@@ -5981,12 +6138,13 @@ onBeforeUnmount(() => {
       <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false">
         <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
           <div class="modal-head">
-            <div><small>USER ACCESS</small><h2 id="user-modal-title">Create user</h2></div>
+            <div><small>USER ACCESS</small><h2 id="user-modal-title">{{ editingUsername ? `Edit user · ${editingUsername}` : 'Create user' }}</h2></div>
             <button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button>
           </div>
           <div class="field-grid">
-            <label>Username<input v-model="userForm.username" placeholder="Username" autocomplete="new-password" /></label>
-            <label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label>
+            <label>Username<input v-model="userForm.username" :disabled="Boolean(editingUsername)" placeholder="Username" autocomplete="new-password" /></label>
+            <label v-if="!editingUsername">Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label>
+            <label :style="editingUsername ? '' : 'grid-column:span 2'">Email<input v-model="userForm.email" type="email" placeholder="user@rustping.local" /></label>
             <label style="grid-column:span 2">Role Template
               <CustomSelect v-model="userForm.role" style="margin-top:6px" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" />
             </label>
@@ -5997,10 +6155,31 @@ onBeforeUnmount(() => {
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_devices" /><span>Manage network devices</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.view_logs" /><span>View and export live event stream</span></label>
               <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_settings" /><span>Modify interface and alert settings</span></label>
-              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" /><span>Manage users and access</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" :disabled="editingUsername === 'admin' || editingUsername === currentUser?.username" /><span>Manage users and access</span></label>
             </div>
           </div>
-          <button class="signal-button modal-action" @click="saveUser">Create user</button>
+          <button class="signal-button modal-action" @click="saveUser">{{ editingUsername ? 'Save user changes' : 'Create user' }}</button>
+        </section>
+      </div>
+
+      <div v-if="showResetPasswordModal" class="modal-backdrop" @click.self="!resetPasswordForm.busy && (showResetPasswordModal = false)">
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="reset-password-modal-title">
+          <div class="modal-head">
+            <div><small>ADMIN PASSWORD RESET</small><h2 id="reset-password-modal-title">Reset password · {{ resetPasswordForm.username }}</h2></div>
+            <button type="button" aria-label="Close" :disabled="resetPasswordForm.busy" @click="showResetPasswordModal = false"><X :size="19" /></button>
+          </div>
+          <form @submit.prevent="submitResetPassword">
+            <p style="margin:0 0 14px;font-size:12px;color:var(--muted);">
+              Updates the Argon2id password hash directly in the database and signs out active sessions for <strong>{{ resetPasswordForm.username }}</strong>.
+            </p>
+            <div class="field-grid">
+              <label style="grid-column:span 2">New Password<input v-model="resetPasswordForm.new_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+              <label style="grid-column:span 2">Confirm New Password<input v-model="resetPasswordForm.confirm_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+            </div>
+            <button type="submit" class="signal-button modal-action" :disabled="resetPasswordForm.busy">
+              {{ resetPasswordForm.busy ? 'Updating password...' : 'Reset password' }}
+            </button>
+          </form>
         </section>
       </div>
 

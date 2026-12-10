@@ -1510,8 +1510,103 @@ async fn create_user(
             );
             Ok(Json(user))
         }
+        Err(rusqlite::Error::SqliteFailure(err, _))
+            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            Err(Status::Conflict)
+        }
         Err(e) => {
             error!("Failed to create user: {}", e);
+            Err(Status::InternalServerError)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateUserReq {
+    email: String,
+    role: String,
+    permissions: UserPermissions,
+    #[serde(default)]
+    allowed_sites: Option<Vec<String>>,
+}
+
+#[put("/api/users/<username>", data = "<user_req>")]
+async fn update_user_api(
+    auth: ManageUsers,
+    username: &str,
+    user_req: Json<UpdateUserReq>,
+    db: &State<Database>,
+) -> Result<Json<User>, Status> {
+    let req = user_req.into_inner();
+    let email = if req.email.trim().is_empty() {
+        format!("{username}@rustping.local")
+    } else {
+        req.email.trim().to_string()
+    };
+    if !req.permissions.manage_users
+        && (username == "admin"
+            || username == auth.0.username
+            || db.count_user_managers().unwrap_or(0) <= 1)
+    {
+        return Err(Status::Conflict);
+    }
+    let role = UserRole::from_str(&req.role);
+    match db.update_user_details(
+        username,
+        &email,
+        role,
+        &req.permissions,
+        req.allowed_sites.as_deref(),
+    ) {
+        Ok(Some(user)) => {
+            let _ = db.log_audit(
+                &auth.0.email,
+                "UPDATE_USER",
+                &format!("Updated user {} ({})", user.username, user.role.as_str()),
+            );
+            Ok(Json(user))
+        }
+        Ok(None) => Err(Status::NotFound),
+        Err(e) => {
+            error!("Failed to update user {}: {}", username, e);
+            Err(Status::InternalServerError)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct AdminResetPasswordReq {
+    #[serde(alias = "password")]
+    new_password: String,
+}
+
+#[post("/api/users/<username>/password", data = "<req>")]
+async fn admin_reset_user_password(
+    auth: ManageUsers,
+    username: &str,
+    req: Json<AdminResetPasswordReq>,
+    db: &State<Database>,
+) -> Result<Json<serde_json::Value>, Status> {
+    if req.new_password.trim().is_empty() {
+        return Err(Status::BadRequest);
+    }
+    match db.update_user_password(username, &req.new_password) {
+        Ok(true) => {
+            let _ = db.log_audit(
+                &auth.0.email,
+                "RESET_USER_PASSWORD",
+                &format!("Administrator {} reset password for user {}", auth.0.username, username),
+            );
+            Ok(Json(json!({
+                "ok": true,
+                "username": username,
+                "self_reset": username == auth.0.username
+            })))
+        }
+        Ok(false) => Err(Status::NotFound),
+        Err(e) => {
+            error!("Failed to reset password for user {}: {}", username, e);
             Err(Status::InternalServerError)
         }
     }
@@ -1541,6 +1636,7 @@ fn get_settings(db: &State<Database>) -> Result<Json<serde_json::Value>, Status>
         .get_site_settings()
         .map_err(|_| Status::InternalServerError)?;
     Ok(Json(json!({
+        "theme": settings.theme,
         "graph_style": settings.graph_style,
         "density": settings.density,
         "refresh_rate": settings.refresh_rate,
@@ -1569,6 +1665,7 @@ fn get_integration_settings(
 
 #[derive(Deserialize)]
 struct SiteSettingsUpdate {
+    theme: Option<String>,
     graph_style: Option<String>,
     density: Option<String>,
     refresh_rate: Option<u32>,
@@ -1599,6 +1696,10 @@ fn save_settings(
     let webhook = settings
         .webhook_url
         .map(|value| value.unwrap_or_default().trim().to_owned());
+    let valid_theme = settings
+        .theme
+        .as_deref()
+        .is_none_or(|v| matches!(v, "light" | "dark"));
     let valid_nav = settings
         .nav_layout
         .as_deref()
@@ -1615,7 +1716,8 @@ fn save_settings(
             "slate" | "obsidian" | "midnight" | "steel" | "warm"
         )
     });
-    if !valid_nav
+    if !valid_theme
+        || !valid_nav
         || !valid_accent
         || !valid_bg
         || webhook.as_ref().is_some_and(|value| {
@@ -1628,6 +1730,7 @@ fn save_settings(
         return Status::BadRequest;
     }
     let updates = [
+        ("theme", settings.theme),
         ("graph_style", settings.graph_style),
         ("density", settings.density),
         ("refresh_rate", settings.refresh_rate.map(|v| v.to_string())),
@@ -2000,9 +2103,16 @@ fn parse_email_input(input: EmailConfigInput, existing: &email::EmailConfig) -> 
 #[get("/api/email/config")]
 async fn get_email_config(
     _auth: ManageSettings,
+    db: &State<Database>,
     email_service: &State<EmailService>,
 ) -> Json<serde_json::Value> {
-    let config = email_service.get_config().await;
+    let config = match db.get_smtp_config() {
+        Ok(Some(db_cfg)) => {
+            email_service.sync_from_db(db_cfg.clone()).await;
+            db_cfg
+        }
+        _ => email_service.get_config().await,
+    };
     let username = if config.smtp_username.is_empty() {
         config.sender_email.clone()
     } else {
@@ -2023,71 +2133,104 @@ async fn get_email_config(
     }))
 }
 
+async fn save_email_config_impl(
+    auth: &ManageSettings,
+    config: EmailConfigInput,
+    db: &Database,
+    email_service: &EmailService,
+) -> (Status, Json<serde_json::Value>) {
+    let existing = match db.get_smtp_config() {
+        Ok(Some(db_cfg)) => db_cfg,
+        _ => email_service.get_config().await,
+    };
+    let parsed = parse_email_input(config, &existing);
+    if let Err(e) = email_service.update_config(parsed.clone()).await {
+        error!("Failed to update email config: {}", e);
+        return (
+            Status::BadRequest,
+            Json(json!({ "ok": false, "error": e.to_string() })),
+        );
+    }
+    if let Err(e) = db.save_smtp_config(&parsed) {
+        error!("Failed to persist SMTP config in database: {}", e);
+        return (
+            Status::InternalServerError,
+            Json(json!({ "ok": false, "error": "Failed to save SMTP configuration in database" })),
+        );
+    }
+    let _ = db.log_audit(
+        &auth.0.email,
+        "UPDATE_EMAIL_CONFIG",
+        &format!("Updated SMTP gateway {}:{}", parsed.smtp_server, parsed.smtp_port),
+    );
+    (
+        Status::Ok,
+        Json(json!({ "ok": true, "message": "Email configuration saved in database" })),
+    )
+}
+
 #[post("/api/email/config", data = "<config>")]
 async fn update_email_config_post(
-    _auth: ManageSettings,
+    auth: ManageSettings,
     config: Json<EmailConfigInput>,
+    db: &State<Database>,
     email_service: &State<EmailService>,
 ) -> (Status, Json<serde_json::Value>) {
-    let existing = email_service.get_config().await;
-    let parsed = parse_email_input(config.into_inner(), &existing);
-    match email_service.update_config(parsed).await {
-        Ok(_) => (
-            Status::Ok,
-            Json(json!({ "ok": true, "message": "Email configuration saved" })),
-        ),
-        Err(e) => {
-            error!("Failed to update email config: {}", e);
-            (
-                Status::BadRequest,
-                Json(json!({ "ok": false, "error": e.to_string() })),
-            )
-        }
-    }
+    save_email_config_impl(&auth, config.into_inner(), db.inner(), email_service.inner()).await
 }
 
 #[put("/api/email/config", data = "<config>")]
 async fn update_email_config_put(
-    _auth: ManageSettings,
+    auth: ManageSettings,
     config: Json<EmailConfigInput>,
+    db: &State<Database>,
     email_service: &State<EmailService>,
 ) -> (Status, Json<serde_json::Value>) {
-    let existing = email_service.get_config().await;
-    let parsed = parse_email_input(config.into_inner(), &existing);
-    match email_service.update_config(parsed).await {
-        Ok(_) => (
-            Status::Ok,
-            Json(json!({ "ok": true, "message": "Email configuration saved" })),
-        ),
-        Err(e) => {
-            error!("Failed to update email config: {}", e);
-            (
-                Status::BadRequest,
-                Json(json!({ "ok": false, "error": e.to_string() })),
-            )
-        }
-    }
+    save_email_config_impl(&auth, config.into_inner(), db.inner(), email_service.inner()).await
 }
 
 #[post("/api/email/config/toggle", data = "<req>")]
 async fn toggle_email_config(
-    _auth: ManageSettings,
+    auth: ManageSettings,
     req: Json<EmailToggleInput>,
+    db: &State<Database>,
     email_service: &State<EmailService>,
 ) -> (Status, Json<serde_json::Value>) {
+    if let Ok(Some(db_cfg)) = db.get_smtp_config() {
+        email_service.sync_from_db(db_cfg).await;
+    }
     match email_service.set_enabled(req.enabled).await {
-        Ok(enabled) => (
-            Status::Ok,
-            Json(json!({
-                "ok": true,
-                "enabled": enabled,
-                "message": if enabled {
-                    "SMTP mail delivery enabled"
+        Ok(enabled) => {
+            let current = email_service.get_config().await;
+            if let Err(e) = db.save_smtp_config(&current) {
+                error!("Failed to update SMTP toggle in database: {}", e);
+                return (
+                    Status::InternalServerError,
+                    Json(json!({ "ok": false, "error": "Failed to persist SMTP toggle in database" })),
+                );
+            }
+            let _ = db.log_audit(
+                &auth.0.email,
+                "TOGGLE_EMAIL_CONFIG",
+                if enabled {
+                    "Enabled SMTP email delivery"
                 } else {
-                    "SMTP mail delivery paused; saved configuration preserved"
-                }
-            })),
-        ),
+                    "Paused SMTP email delivery"
+                },
+            );
+            (
+                Status::Ok,
+                Json(json!({
+                    "ok": true,
+                    "enabled": enabled,
+                    "message": if enabled {
+                        "SMTP mail delivery enabled"
+                    } else {
+                        "SMTP mail delivery paused; saved configuration preserved"
+                    }
+                })),
+            )
+        }
         Err(e) => {
             error!("Failed to toggle SMTP config: {}", e);
             (
@@ -2102,8 +2245,12 @@ async fn toggle_email_config(
 async fn send_test_email(
     _auth: ManageSettings,
     req: Option<Json<TestEmailInput>>,
+    db: &State<Database>,
     email_service: &State<EmailService>,
 ) -> (Status, Json<serde_json::Value>) {
+    if let Ok(Some(db_cfg)) = db.get_smtp_config() {
+        email_service.sync_from_db(db_cfg).await;
+    }
     let cfg = email_service.get_config().await;
     let requested = req
         .and_then(|r| r.into_inner().test_email)
@@ -7071,6 +7218,8 @@ fn build_rocket_with_scheduler(
                 send_test_email,
                 get_users,
                 create_user,
+                update_user_api,
+                admin_reset_user_password,
                 delete_user,
                 login_user,
                 current_session,
@@ -7473,7 +7622,7 @@ async fn main() {
     let db = Database::new("rustping_enterprise.db").expect("Failed to initialize database engine");
     let initial_devices = db.get_devices().expect("Failed to load monitored devices");
     let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
-    let email_service = EmailService::new();
+    let email_service = EmailService::new_with_db(db.clone());
     let sensor_stores = sensor_lab::SensorRuntimeStores::with_db(db.clone());
     sensor_lab::spawn_udp_flow_listeners(sensor_stores.clone());
     let _ = db.ensure_default_templates();
@@ -8267,6 +8416,8 @@ mod audit_tests {
             (Method::Put, "/devices/0"),
             (Method::Delete, "/devices/0"),
             (Method::Post, "/api/users"),
+            (Method::Put, "/api/users/missing"),
+            (Method::Post, "/api/users/missing/password"),
             (Method::Delete, "/api/users/missing"),
             (Method::Post, "/api/settings"),
             (Method::Get, "/api/settings/integrations"),
@@ -8375,8 +8526,140 @@ mod audit_tests {
             );
         }
         assert_eq!(
+            client
+                .post("/api/users/admin/password")
+                .json(&json!({"new_password":"blocked"}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Forbidden
+        );
+        assert_eq!(
+            client
+                .put("/api/users/reader")
+                .json(&json!({"email":"x@y.z","role":"Admin","permissions":{"manage_users":true}}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Forbidden
+        );
+        assert_eq!(
             client.get("/api/report").dispatch().await.status(),
             Status::Ok
+        );
+    }
+
+    #[rocket::async_test]
+    async fn admin_can_reset_any_users_password_and_update_details_in_db() {
+        let client = client().await;
+        client
+            .post("/api/login")
+            .json(&json!({"username":"admin","password_hash":db::TEST_LOGIN}))
+            .dispatch()
+            .await;
+
+        for (uname, role) in [("op1", "Operator"), ("admin2", "Admin")] {
+            let create = client
+                .post("/api/users")
+                .json(&json!({
+                    "username": uname,
+                    "email": format!("{uname}@corp.local"),
+                    "password": "InitPassword1!",
+                    "role": role,
+                    "permissions": {
+                        "manage_devices": role == "Admin",
+                        "view_logs": true,
+                        "manage_settings": role == "Admin",
+                        "manage_users": role == "Admin"
+                    }
+                }))
+                .dispatch()
+                .await;
+            assert_eq!(create.status(), Status::Ok);
+        }
+
+        // Log op1 in via a second DB session so we can confirm password reset revokes active sessions
+        let db = client.rocket().state::<Database>().unwrap();
+        let op1 = db.authenticate_user("op1", "InitPassword1!").unwrap().unwrap();
+        let op1_tok = db.start_session(&op1.id).unwrap();
+        assert!(db.session_user(&op1_tok).unwrap().is_some());
+
+        // Reset both non-admin op1 and peer admin2 without old password
+        for (uname, next_pw) in [("op1", "ResetOp99!"), ("admin2", "ResetAdmin99!")] {
+            let res = client
+                .post(format!("/api/users/{uname}/password"))
+                .json(&json!({ "new_password": next_pw }))
+                .dispatch()
+                .await;
+            assert_eq!(res.status(), Status::Ok);
+            let body: serde_json::Value = res.into_json().await.unwrap();
+            assert_eq!(body["ok"], true);
+            assert_eq!(body["self_reset"], false);
+        }
+
+        // Old password fails, new password works, and stale session for op1 is invalidated
+        assert!(db.authenticate_user("op1", "InitPassword1!").unwrap().is_none());
+        assert!(db.authenticate_user("op1", "ResetOp99!").unwrap().is_some());
+        assert!(db.authenticate_user("admin2", "InitPassword1!").unwrap().is_none());
+        assert!(db.authenticate_user("admin2", "ResetAdmin99!").unwrap().is_some());
+        assert!(db.session_user(&op1_tok).unwrap().is_none());
+
+        // Update user details in SQLite DB
+        let upd = client
+            .put("/api/users/op1")
+            .json(&json!({
+                "email": "op1.updated@corp.local",
+                "role": "Admin",
+                "permissions": {
+                    "manage_devices": true,
+                    "view_logs": true,
+                    "manage_settings": true,
+                    "manage_users": false
+                }
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(upd.status(), Status::Ok);
+        let upd_body: serde_json::Value = upd.into_json().await.unwrap();
+        assert_eq!(upd_body["email"], "op1.updated@corp.local");
+        assert_eq!(upd_body["role"], "Admin");
+        assert_eq!(upd_body["permissions"]["manage_devices"], true);
+
+        // Guard against stripping manage_users from primary admin
+        let strip_admin = client
+            .put("/api/users/admin")
+            .json(&json!({
+                "email": "admin@corp.local",
+                "role": "Operator",
+                "permissions": {
+                    "manage_devices": true,
+                    "view_logs": true,
+                    "manage_settings": true,
+                    "manage_users": false
+                }
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(strip_admin.status(), Status::Conflict);
+
+        // Missing user password reset returns 404, blank password returns 400
+        assert_eq!(
+            client
+                .post("/api/users/nobody/password")
+                .json(&json!({ "new_password": "ValidPassword1!" }))
+                .dispatch()
+                .await
+                .status(),
+            Status::NotFound
+        );
+        assert_eq!(
+            client
+                .post("/api/users/op1/password")
+                .json(&json!({ "new_password": "   " }))
+                .dispatch()
+                .await
+                .status(),
+            Status::BadRequest
         );
     }
 
@@ -8616,6 +8899,18 @@ mod audit_tests {
         assert_eq!(fetched["to_email"], "second@relay.example, third@relay.example");
         assert_eq!(fetched["password_configured"], true);
 
+        let db = client.rocket().state::<Database>().unwrap();
+        let db_smtp = db.get_smtp_config().unwrap().expect("smtp_config saved in SQLite DB");
+        assert_eq!(db_smtp.enabled, false);
+        assert_eq!(db_smtp.smtp_server, "smtp.relay.example");
+        assert_eq!(db_smtp.smtp_port, 587);
+        assert_eq!(db_smtp.sender_email, "alerts@relay.example");
+        assert_eq!(db_smtp.sender_password, "app-secret-password");
+        assert_eq!(
+            db_smtp.recipients,
+            vec!["second@relay.example".to_string(), "third@relay.example".to_string()]
+        );
+
         // Test email endpoint refuses cleanly when SMTP is turned off
         let test_blocked = client
             .post("/api/email/config/test")
@@ -8627,7 +8922,6 @@ mod audit_tests {
         assert!(test_err["error"].as_str().unwrap_or("").contains("turned off"));
 
         // Scheduled report email delivery marks disabled when SMTP is toggled off
-        let db = client.rocket().state::<Database>().unwrap();
         let email_svc = client.rocket().state::<EmailService>().unwrap();
         let mut rep = GeneratedReport {
             id: "rep-disabled-test".into(),
@@ -8751,17 +9045,25 @@ mod audit_tests {
             .dispatch()
             .await;
         assert_eq!(bad_bg.status(), Status::BadRequest);
+        let bad_theme = client
+            .post("/api/settings")
+            .json(&json!({ "theme": "neon" }))
+            .dispatch()
+            .await;
+        assert_eq!(bad_theme.status(), Status::BadRequest);
 
         let save_app = client
             .post("/api/settings")
             .json(&json!({
+                "theme": "dark",
                 "graph_style": "Line",
                 "density": "Compact",
                 "refresh_rate": 10000,
                 "time_format": "12h",
                 "nav_layout": "Topbar",
                 "accent_color": "indigo",
-                "bg_style": "obsidian"
+                "bg_style": "obsidian",
+                "site_name": "NOC Core"
             }))
             .dispatch()
             .await;
@@ -8773,10 +9075,12 @@ mod audit_tests {
             .into_json()
             .await
             .unwrap();
+        assert_eq!(got_app["theme"], "dark");
         assert_eq!(got_app["nav_layout"], "Topbar");
         assert_eq!(got_app["accent_color"], "indigo");
         assert_eq!(got_app["bg_style"], "obsidian");
         assert_eq!(got_app["graph_style"], "Line");
+        assert_eq!(got_app["site_name"], "NOC Core");
 
         let save_mono = client
             .post("/api/settings")
