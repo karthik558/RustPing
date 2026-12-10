@@ -384,12 +384,24 @@ pub struct SiteSettings {
     pub density: String,
     pub refresh_rate: u32,
     pub time_format: String,
+    #[serde(default = "default_nav_layout")]
+    pub nav_layout: String,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     pub site_name: String,
     pub alert_emails_enabled: bool,
     #[serde(default)]
     pub webhook_url: Option<String>,
     #[serde(default)]
     pub escalation_minutes: u32,
+}
+
+fn default_nav_layout() -> String {
+    "Sidebar".to_string()
+}
+
+fn default_accent_color() -> String {
+    "emerald".to_string()
 }
 
 impl Default for SiteSettings {
@@ -399,6 +411,8 @@ impl Default for SiteSettings {
             density: "Comfortable".to_string(),
             refresh_rate: 5000,
             time_format: "24h".to_string(),
+            nav_layout: default_nav_layout(),
+            accent_color: default_accent_color(),
             site_name: "RustPing Console".to_string(),
             alert_emails_enabled: true,
             webhook_url: None,

@@ -1545,6 +1545,8 @@ fn get_settings(db: &State<Database>) -> Result<Json<serde_json::Value>, Status>
         "density": settings.density,
         "refresh_rate": settings.refresh_rate,
         "time_format": settings.time_format,
+        "nav_layout": settings.nav_layout,
+        "accent_color": settings.accent_color,
         "site_name": settings.site_name
     })))
 }
@@ -1570,6 +1572,8 @@ struct SiteSettingsUpdate {
     density: Option<String>,
     refresh_rate: Option<u32>,
     time_format: Option<String>,
+    nav_layout: Option<String>,
+    accent_color: Option<String>,
     site_name: Option<String>,
     alert_emails_enabled: Option<bool>,
     escalation_minutes: Option<u32>,
@@ -1593,11 +1597,24 @@ fn save_settings(
     let webhook = settings
         .webhook_url
         .map(|value| value.unwrap_or_default().trim().to_owned());
-    if webhook.as_ref().is_some_and(|value| {
-        !value.is_empty()
-            && !reqwest::Url::parse(value)
-                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
-    }) || settings.refresh_rate == Some(0)
+    let valid_nav = settings
+        .nav_layout
+        .as_deref()
+        .is_none_or(|v| matches!(v, "Sidebar" | "Topbar"));
+    let valid_accent = settings.accent_color.as_deref().is_none_or(|v| {
+        matches!(
+            v,
+            "emerald" | "cobalt" | "indigo" | "violet" | "crimson" | "amber" | "teal"
+        )
+    });
+    if !valid_nav
+        || !valid_accent
+        || webhook.as_ref().is_some_and(|value| {
+            !value.is_empty()
+                && !reqwest::Url::parse(value)
+                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+        })
+        || settings.refresh_rate == Some(0)
     {
         return Status::BadRequest;
     }
@@ -1606,6 +1623,8 @@ fn save_settings(
         ("density", settings.density),
         ("refresh_rate", settings.refresh_rate.map(|v| v.to_string())),
         ("time_format", settings.time_format),
+        ("nav_layout", settings.nav_layout),
+        ("accent_color", settings.accent_color),
         ("site_name", settings.site_name),
         (
             "alert_emails_enabled",
@@ -8566,6 +8585,44 @@ mod audit_tests {
         assert_eq!(fetched_on["enabled"], true);
         assert_eq!(fetched_on["smtp_server"], "smtp.relay.example");
         assert_eq!(fetched_on["password_configured"], true);
+
+        // 4. Appearance settings (nav_layout + accent_color) persist and reject invalid values
+        let bad_nav = client
+            .post("/api/settings")
+            .json(&json!({ "nav_layout": "InvalidLayout", "accent_color": "cobalt" }))
+            .dispatch()
+            .await;
+        assert_eq!(bad_nav.status(), Status::BadRequest);
+        let bad_acc = client
+            .post("/api/settings")
+            .json(&json!({ "nav_layout": "Topbar", "accent_color": "neon-bogus" }))
+            .dispatch()
+            .await;
+        assert_eq!(bad_acc.status(), Status::BadRequest);
+
+        let save_app = client
+            .post("/api/settings")
+            .json(&json!({
+                "graph_style": "Line",
+                "density": "Compact",
+                "refresh_rate": 10000,
+                "time_format": "12h",
+                "nav_layout": "Topbar",
+                "accent_color": "indigo"
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(save_app.status(), Status::Ok);
+        let got_app: serde_json::Value = client
+            .get("/api/settings")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(got_app["nav_layout"], "Topbar");
+        assert_eq!(got_app["accent_color"], "indigo");
+        assert_eq!(got_app["graph_style"], "Line");
     }
 
     #[rocket::async_test]

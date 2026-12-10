@@ -27,7 +27,22 @@ import { computeLogicalTopologyLayout } from './topology.mjs'
 
 const appRoutes = ['dashboard', 'devices', 'interfaces', 'flows_events', 'assurance', 'wireless', 'inventory_ext', 'enterprise_admin', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health']
 const brandLogo = '/static/app/rustping-logo.png'
-const brandIcon = '/static/app/favicon.svg'
+const ACCENT_PRESETS = [
+  { id: 'emerald', label: 'Emerald', solid: '#15803d', hover: '#166534', chartLight: '#16a34a', softLight: '#ecfdf5', borderLight: '#bbf7d0', tintLight: '#dcfce7', darkBright: '#4ade80', chartDark: '#22c55e', softDark: 'rgba(34, 197, 94, 0.12)', borderDark: 'rgba(34, 197, 94, 0.34)', tintDark: '#dcfce7', ring: 'rgba(21, 128, 61, 0.16)' },
+  { id: 'cobalt', label: 'Cobalt Blue', solid: '#1d4ed8', hover: '#1e40af', chartLight: '#2563eb', softLight: '#eff6ff', borderLight: '#bfdbfe', tintLight: '#dbeafe', darkBright: '#60a5fa', chartDark: '#3b82f6', softDark: 'rgba(59, 130, 246, 0.14)', borderDark: 'rgba(59, 130, 246, 0.36)', tintDark: '#dbeafe', ring: 'rgba(29, 78, 216, 0.16)' },
+  { id: 'indigo', label: 'Royal Indigo', solid: '#4338ca', hover: '#3730a3', chartLight: '#4f46e5', softLight: '#eef2ff', borderLight: '#c7d2fe', tintLight: '#e0e7ff', darkBright: '#818cf8', chartDark: '#6366f1', softDark: 'rgba(99, 102, 241, 0.14)', borderDark: 'rgba(99, 102, 241, 0.36)', tintDark: '#e0e7ff', ring: 'rgba(67, 56, 202, 0.16)' },
+  { id: 'violet', label: 'Vivid Violet', solid: '#6d28d9', hover: '#5b21b6', chartLight: '#7c3aed', softLight: '#f5f3ff', borderLight: '#ddd6fe', tintLight: '#ede9fe', darkBright: '#a78bfa', chartDark: '#8b5cf6', softDark: 'rgba(139, 92, 246, 0.14)', borderDark: 'rgba(139, 92, 246, 0.36)', tintDark: '#ede9fe', ring: 'rgba(109, 40, 217, 0.16)' },
+  { id: 'crimson', label: 'Crimson Signal', solid: '#b91c1c', hover: '#991b1b', chartLight: '#dc2626', softLight: '#fef2f2', borderLight: '#fecaca', tintLight: '#fee2e2', darkBright: '#f87171', chartDark: '#ef4444', softDark: 'rgba(239, 68, 68, 0.14)', borderDark: 'rgba(239, 68, 68, 0.36)', tintDark: '#fee2e2', ring: 'rgba(185, 28, 28, 0.16)' },
+  { id: 'amber', label: 'Solar Gold', solid: '#b45309', hover: '#92400e', chartLight: '#d97706', softLight: '#fffbeb', borderLight: '#fde68a', tintLight: '#fef3c7', darkBright: '#fbbf24', chartDark: '#f59e0b', softDark: 'rgba(245, 158, 11, 0.14)', borderDark: 'rgba(245, 158, 11, 0.36)', tintDark: '#fef3c7', ring: 'rgba(180, 83, 9, 0.16)' },
+  { id: 'teal', label: 'Ocean Teal', solid: '#0f766e', hover: '#115e59', chartLight: '#0d9488', softLight: '#f0fdfa', borderLight: '#99f6e4', tintLight: '#ccfbf1', darkBright: '#2dd4bf', chartDark: '#14b8a6', softDark: 'rgba(20, 184, 166, 0.14)', borderDark: 'rgba(20, 184, 166, 0.36)', tintDark: '#ccfbf1', ring: 'rgba(15, 118, 110, 0.16)' }
+]
+function buildAccentFaviconDataUri(fillHex) {
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(fillHex) ? fillHex : '#15803d'
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><polygon fill="${safeHex}" points="9,2 23,2 30,9 30,23 23,30 9,30 2,23 2,9"/><circle fill="#fff" cx="16" cy="16" r="2.3"/><path d="M11.8 11.8a6 6 0 0 0 0 8.4M20.2 11.8a6 6 0 0 1 0 8.4M8.6 8.6a10.5 10.5 0 0 0 0 14.8M23.4 8.6a10.5 10.5 0 0 1 0 14.8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>`
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`
+}
+const openTopMenu = ref(null)
+const topNavRef = ref(null)
 const informationRoutes = ['terms', 'privacy', 'help', '404']
 const pageTitles = {
   dashboard: 'Overview',
@@ -351,6 +366,8 @@ function handleGlobalKeydown(e) {
       cancelDialog()
     } else if (showCmdPalette.value) {
       showCmdPalette.value = false
+    } else if (openTopMenu.value) {
+      openTopMenu.value = null
     }
   }
 }
@@ -935,6 +952,9 @@ async function clearAllNotifications() {
 function handleNotifOutsideClick(e) {
   if (showNotificationWindow.value && notifArea.value && !notifArea.value.contains(e.target)) {
     showNotificationWindow.value = false
+  }
+  if (openTopMenu.value && topNavRef.value && !topNavRef.value.contains(e.target)) {
+    openTopMenu.value = null
   }
 }
 
@@ -1707,7 +1727,9 @@ const defaultSettings = {
   graphStyle: 'Area',
   density: 'Comfortable',
   refreshRate: 5000,
-  timeFormat: '24h'
+  timeFormat: '24h',
+  navLayout: 'Sidebar',
+  accentColor: 'emerald'
 }
 const savedSettings = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
 const userSettings = reactive({ ...defaultSettings, ...savedSettings })
@@ -1716,15 +1738,52 @@ const draftSettings = reactive({
   graphStyle: userSettings.graphStyle || 'Area',
   density: userSettings.density || 'Comfortable',
   refreshRate: Number(userSettings.refreshRate || 5000),
-  timeFormat: userSettings.timeFormat || '24h'
+  timeFormat: userSettings.timeFormat || '24h',
+  navLayout: userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar',
+  accentColor: ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
 })
+
+const activeAccentPreset = computed(() =>
+  ACCENT_PRESETS.find(p => p.id === (userSettings.accentColor || 'emerald')) || ACCENT_PRESETS[0]
+)
+const brandIcon = computed(() => buildAccentFaviconDataUri(activeAccentPreset.value.solid))
+const siteAccentVars = computed(() => {
+  const p = activeAccentPreset.value
+  const isLight = theme.value === 'light'
+  return {
+    '--brand-green': p.solid,
+    '--brand-green-hover': p.hover,
+    '--lime': isLight ? p.solid : p.darkBright,
+    '--accent': isLight ? p.chartLight : p.chartDark,
+    '--accent-soft': isLight ? p.softLight : p.softDark,
+    '--accent-border': isLight ? p.borderLight : p.borderDark,
+    '--accent-tint': isLight ? p.tintLight : p.tintDark,
+    '--accent-ring': p.ring
+  }
+})
+if (typeof document !== 'undefined') {
+  watch([siteAccentVars, brandIcon], ([vars, iconUrl]) => {
+    const rootStyle = document.documentElement.style
+    for (const [k, v] of Object.entries(vars)) rootStyle.setProperty(k, v)
+    let link = document.querySelector('link[rel="icon"]')
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      link.type = 'image/svg+xml'
+      document.head.appendChild(link)
+    }
+    link.href = iconUrl
+  }, { immediate: true })
+}
 
 const hasUnsavedSettings = computed(() => (
   draftSettings.theme !== (theme.value === 'dark' ? 'Dark' : 'Light') ||
   draftSettings.graphStyle !== userSettings.graphStyle ||
   draftSettings.density !== userSettings.density ||
   Number(draftSettings.refreshRate) !== Number(userSettings.refreshRate) ||
-  draftSettings.timeFormat !== userSettings.timeFormat
+  draftSettings.timeFormat !== userSettings.timeFormat ||
+  draftSettings.navLayout !== userSettings.navLayout ||
+  draftSettings.accentColor !== userSettings.accentColor
 ))
 
 function syncDraftFromActive() {
@@ -1733,20 +1792,26 @@ function syncDraftFromActive() {
   draftSettings.density = userSettings.density
   draftSettings.refreshRate = Number(userSettings.refreshRate)
   draftSettings.timeFormat = userSettings.timeFormat
+  draftSettings.navLayout = userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar'
+  draftSettings.accentColor = ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
 }
 
 async function saveInterfaceSettings() {
   const next = { ...draftSettings, refreshRate: Number(draftSettings.refreshRate) }
-  try {
-    await saveSettingsUpdate({
-      graph_style: next.graphStyle,
-      density: next.density,
-      refresh_rate: next.refreshRate,
-      time_format: next.timeFormat
-    })
-  } catch {
-    flash('Could not save display and monitoring preferences.')
-    return
+  if (currentUser.value?.permissions?.manage_settings) {
+    try {
+      await saveSettingsUpdate({
+        graph_style: next.graphStyle,
+        density: next.density,
+        refresh_rate: next.refreshRate,
+        time_format: next.timeFormat,
+        nav_layout: next.navLayout,
+        accent_color: next.accentColor
+      })
+    } catch {
+      flash('Could not save display and monitoring preferences.')
+      return
+    }
   }
   theme.value = next.theme === 'Dark' ? 'dark' : 'light'
   Object.assign(userSettings, next)
@@ -1773,6 +1838,8 @@ async function loadSiteSettings() {
     if (data.density) userSettings.density = data.density
     if (Number(data.refresh_rate) >= 1000) userSettings.refreshRate = Number(data.refresh_rate)
     if (data.time_format) userSettings.timeFormat = data.time_format
+    if (data.nav_layout === 'Topbar' || data.nav_layout === 'Sidebar') userSettings.navLayout = data.nav_layout
+    if (data.accent_color && ACCENT_PRESETS.some(p => p.id === data.accent_color)) userSettings.accentColor = data.accent_color
     syncDraftFromActive()
   } catch { /* ignore */ }
 }
@@ -2659,6 +2726,7 @@ function go(next) {
   window.location.hash = `/${next}`
   route.value = next
   mobileMenu.value = false
+  openTopMenu.value = null
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -3270,6 +3338,7 @@ watch(userSettings, (val) => {
 }, { deep: true })
 
 onMounted(async () => {
+  loadSiteSettings()
   try {
     const session = await fetch('/api/session')
     if (session.ok) { currentUser.value = await session.json(); await loadUsers() }
@@ -3287,7 +3356,6 @@ onMounted(async () => {
     loadNotifications()
     loadSystemInfo()
     loadDashboardExtras()
-    loadSiteSettings()
     loadRouteData(route.value)
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
@@ -3303,7 +3371,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[`theme-${theme.toLowerCase()}`, `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
+  <div class="site" :class="[`theme-${theme.toLowerCase()}`, `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]" :style="siteAccentVars">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>
@@ -3355,9 +3423,9 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else>
-      <div :class="['app-shell', {collapsed: sidebarCollapsed}]">
+      <div :class="['app-shell', userSettings.navLayout === 'Topbar' ? 'layout-topbar' : '', {collapsed: userSettings.navLayout !== 'Topbar' && sidebarCollapsed}]">
         <div v-if="mobileMenu" class="sidebar-backdrop" @click="mobileMenu = false"></div>
-        <aside id="console-sidebar" :class="['app-sidebar', {open: mobileMenu, collapsed: sidebarCollapsed}]">
+        <aside id="console-sidebar" :class="['app-sidebar', {open: mobileMenu, collapsed: userSettings.navLayout !== 'Topbar' && sidebarCollapsed}]">
           <div class="side-brand-wrap">
             <button ref="sidebarLogo" type="button" class="side-brand brand-lockup" :aria-label="sidebarCollapsed ? 'Expand RustPing sidebar' : 'RustPing overview'" :title="sidebarCollapsed ? 'Expand sidebar' : 'Overview'" @click="openSidebarFromLogo">
               <img class="brand-mark" :src="brandIcon" alt="" />
@@ -3409,10 +3477,117 @@ onBeforeUnmount(() => {
           <svg width="0" height="0" style="position:absolute">
             <defs>
               <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.8"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/></linearGradient>
-              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#16a34a" stop-opacity="0.6"/><stop offset="100%" stop-color="#16a34a" stop-opacity="0.0"/></linearGradient>
+              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" :stop-color="theme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.6"/><stop offset="100%" :stop-color="theme === 'light' ? activeAccentPreset.chartLight : activeAccentPreset.chartDark" stop-opacity="0.0"/></linearGradient>
             </defs>
           </svg>
-          <header class="app-topbar">
+          <header v-if="userSettings.navLayout === 'Topbar'" class="topbar-nav-header">
+            <button type="button" class="mobile-toggle" aria-label="Toggle navigation" :aria-expanded="mobileMenu" aria-controls="console-sidebar" @click="toggleMobileMenu"><Menu :size="20" /></button>
+            <button type="button" class="brand-lockup" aria-label="RustPing overview" @click="go('dashboard')">
+              <img class="brand-mark" :src="brandIcon" alt="" />
+              <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
+            </button>
+            <nav ref="topNavRef" class="topbar-links" aria-label="Primary navigation">
+              <button type="button" :class="['topbar-link', {active: route === 'dashboard'}]" @click="go('dashboard')"><LayoutDashboard :size="15" /><span>Overview</span></button>
+              <button type="button" :class="['topbar-link', {active: route === 'devices'}]" @click="go('devices')"><Server :size="15" /><span>Devices</span><b v-if="devices.length > 0" class="topbar-badge">{{ devices.length }}</b></button>
+              <button type="button" :class="['topbar-link', {active: route === 'sensors'}]" @click="go('sensors')"><CircleGauge :size="15" /><span>Sensors</span><b v-if="monitoredSensorCounts.all > 0" class="topbar-badge">{{ monitoredSensorCounts.all }}</b></button>
+              <button type="button" :class="['topbar-link', {active: route === 'map'}]" @click="go('map')"><MapIcon :size="15" /><span>Map</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" type="button" :class="['topbar-link', {active: route === 'logs'}]" @click="go('logs')"><TerminalSquare :size="15" /><span>Events</span></button>
+              <button type="button" :class="['topbar-link', {active: route === 'alerts'}]" @click="go('alerts')"><Bell :size="15" /><span>Alerts</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" type="button" :class="['topbar-link', {active: route === 'reports'}]" @click="go('reports')"><BarChart2 :size="15" /><span>Reports</span></button>
+              <div class="topbar-group">
+                <button type="button" :class="['topbar-link', {active: ['boards','discovery','interfaces','flows_events','assurance','wireless','inventory_ext'].includes(route)}]" :aria-expanded="openTopMenu === 'infra'" @click.stop="openTopMenu = openTopMenu === 'infra' ? null : 'infra'">
+                  <Network :size="15" /><span>Infrastructure</span><ChevronDown :size="13" />
+                </button>
+                <div v-if="openTopMenu === 'infra'" class="topbar-dropdown" role="menu">
+                  <button type="button" :class="{active: route === 'boards'}" @click="go('boards')"><LayoutGrid :size="15" /><span>Custom Boards</span></button>
+                  <button type="button" :class="{active: route === 'discovery'}" @click="go('discovery')"><Search :size="15" /><span>Auto Discovery</span></button>
+                  <div class="topbar-dropdown-divider"></div>
+                  <button type="button" :class="{active: route === 'interfaces'}" @click="go('interfaces')"><Network :size="15" /><span>Interfaces &amp; Links</span></button>
+                  <button type="button" :class="{active: route === 'flows_events'}" @click="go('flows_events')"><Activity :size="15" /><span>Flows &amp; Events</span></button>
+                  <button type="button" :class="{active: route === 'assurance'}" @click="go('assurance')"><ShieldCheck :size="15" /><span>Service Assurance</span></button>
+                  <button type="button" :class="{active: route === 'wireless'}" @click="go('wireless')"><Wifi :size="15" /><span>Wireless</span></button>
+                  <button type="button" :class="{active: route === 'inventory_ext'}" @click="go('inventory_ext')"><Database :size="15" /><span>IPAM &amp; Configs</span></button>
+                </div>
+              </div>
+              <div class="topbar-group">
+                <button type="button" :class="['topbar-link', {active: ['users','integrations','ha_cluster','system_health','enterprise_admin','settings'].includes(route)}]" :aria-expanded="openTopMenu === 'system'" @click.stop="openTopMenu = openTopMenu === 'system' ? null : 'system'">
+                  <Settings :size="15" /><span>System</span><ChevronDown :size="13" />
+                </button>
+                <div v-if="openTopMenu === 'system'" class="topbar-dropdown" role="menu">
+                  <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'settings'}" @click="settingsSection = 'all'; go('settings')"><Settings :size="15" /><span>Settings</span></button>
+                  <button v-if="currentUser?.permissions?.manage_users" type="button" :class="{active: route === 'users'}" @click="go('users')"><Users :size="15" /><span>Operators</span></button>
+                  <button v-if="currentUser?.permissions?.manage_settings" type="button" :class="{active: route === 'integrations'}" @click="go('integrations')"><Webhook :size="15" /><span>Integrations</span></button>
+                  <div class="topbar-dropdown-divider"></div>
+                  <button type="button" :class="{active: route === 'ha_cluster'}" @click="go('ha_cluster')"><ShieldCheck :size="15" /><span>HA &amp; Probes</span></button>
+                  <button type="button" :class="{active: route === 'system_health'}" @click="go('system_health')"><Cpu :size="15" /><span>Host System</span></button>
+                  <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" type="button" :class="{active: route === 'enterprise_admin'}" @click="go('enterprise_admin')"><ShieldCheck :size="15" /><span>Enterprise Auth</span></button>
+                </div>
+              </div>
+            </nav>
+            <div ref="notifArea" class="top-actions">
+              <button aria-label="Refresh data" title="Refresh" @click="refreshData"><RefreshCw :class="{spin: loading}" :size="16" /></button>
+              <button type="button" aria-label="Notifications" title="Notifications" :aria-expanded="showNotificationWindow" aria-controls="notification-popover" @click="showNotificationWindow = !showNotificationWindow; if (showNotificationWindow) loadNotifications()">
+                <Bell :size="16" /><i v-if="notifications.length > 0"></i>
+              </button>
+              <button type="button" :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme">
+                <Sun v-if="theme === 'dark'" :size="16" /><Moon v-else :size="16" />
+              </button>
+              <button v-if="currentUser?.permissions?.manage_settings" type="button" aria-label="Settings" title="Settings" @click="settingsSection = 'all'; go('settings')">
+                <Settings :size="16" />
+              </button>
+              <div class="topbar-operator-pill" :title="currentUser?.username"><i>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</i><span>{{ currentUser?.username }}</span></div>
+              <button type="button" aria-label="Sign out" title="Sign out" @click="logout"><LogOut :size="16" /></button>
+
+              <div v-if="showNotificationWindow" id="notification-popover" class="notification-popover">
+                <div class="notification-card">
+                  <div class="notification-head">
+                    <div>
+                      <small>SYSTEM ALERTS · {{ notifications.length }}</small>
+                      <h2>Notifications</h2>
+                    </div>
+                    <div class="notification-head-actions">
+                      <button v-if="notifications.length > 0" type="button" class="notif-clear-btn" @click="clearAllNotifications">
+                        <Eraser :size="13" /> Clear all
+                      </button>
+                      <button type="button" class="notif-dismiss-btn" aria-label="Close notifications" title="Close" @click="showNotificationWindow = false">
+                        <X :size="14" />
+                      </button>
+                    </div>
+                  </div>
+                  <div class="notification-body">
+                    <div v-if="notifications.length > 0" class="notification-list">
+                      <div v-for="n in notifications" :key="n.id" class="notification-item" @click="showNotificationWindow = false; go('logs'); logSelectedDevice = n.device_name">
+                        <span class="alert-icon"><Bell :size="14" /></span>
+                        <div class="notif-content">
+                          <strong>{{ n.title }}</strong>
+                          <p>{{ n.message }}</p>
+                          <span class="notif-time">{{ n.created_at }}</span>
+                        </div>
+                        <button type="button" class="notif-dismiss-btn" title="Dismiss" @click.stop="dismissNotification(n.id)">
+                          <X :size="13" />
+                        </button>
+                      </div>
+                    </div>
+                    <div v-else class="notification-empty">
+                      <Check :size="24" style="color:var(--lime)" />
+                      <p>No unread alerts. All notifications cleared.</p>
+                    </div>
+                  </div>
+                  <div class="notification-footer">
+                    <button class="signal-button compact" @click="showNotificationWindow = false; go('logs')"><Activity :size="13" /> Event Logs</button>
+                    <button class="outline-button compact" @click="showNotificationWindow = false; go('devices'); statusFilter = 'offline'"><Server :size="13" /> Offline Devices</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </header>
+          <div v-if="userSettings.navLayout === 'Topbar'" class="topbar-subbar">
+            <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ pageTitles[route] || route }}</b></div>
+            <span v-if="deviceReadError" class="status-pill offline" role="status">
+              {{ lastDeviceRead ? `Stale device readings · ${lastDeviceRead.toLocaleTimeString()}` : 'Device readings unavailable' }}
+            </span>
+          </div>
+          <header v-else class="app-topbar">
             <button type="button" class="mobile-toggle" aria-label="Toggle navigation" :aria-expanded="mobileMenu" aria-controls="console-sidebar" @click="toggleMobileMenu"><Menu :size="20" /></button>
             <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ pageTitles[route] || route }}</b></div>
             <span v-if="deviceReadError" class="status-pill offline" role="status">
@@ -5334,6 +5509,30 @@ onBeforeUnmount(() => {
                       <div class="view-switch-bar">
                         <button :class="{active: draftSettings.timeFormat === '24h'}" @click="draftSettings.timeFormat = '24h'">24-Hour Clock</button>
                         <button :class="{active: draftSettings.timeFormat === '12h'}" @click="draftSettings.timeFormat = '12h'">12-Hour (AM/PM)</button>
+                      </div>
+                    </div>
+                    <div class="setting-item">
+                      <label>Navigation Layout</label>
+                      <div class="view-switch-bar" role="group" aria-label="Navigation layout">
+                        <button type="button" :class="{active: draftSettings.navLayout === 'Sidebar'}" @click="draftSettings.navLayout = 'Sidebar'">Sidebar</button>
+                        <button type="button" :class="{active: draftSettings.navLayout === 'Topbar'}" @click="draftSettings.navLayout = 'Topbar'">Top Bar</button>
+                      </div>
+                    </div>
+                    <div class="setting-item" style="flex:1 1 100%;">
+                      <label>Accent Color</label>
+                      <div class="accent-picker-bar" role="group" aria-label="Accent color">
+                        <button
+                          v-for="preset in ACCENT_PRESETS"
+                          :key="preset.id"
+                          type="button"
+                          :class="['accent-swatch', { active: draftSettings.accentColor === preset.id }]"
+                          :style="{ '--swatch-color': preset.solid, '--swatch-dot': theme === 'light' ? preset.solid : preset.darkBright }"
+                          :aria-pressed="draftSettings.accentColor === preset.id"
+                          @click="draftSettings.accentColor = preset.id"
+                        >
+                          <i class="accent-swatch-dot" aria-hidden="true"></i>
+                          <span>{{ preset.label }}</span>
+                        </button>
                       </div>
                     </div>
                   </div>

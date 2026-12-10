@@ -1673,6 +1673,24 @@ impl Database {
         ) {
             settings.time_format = time_format;
         }
+        if let Ok(nav_layout) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='nav_layout'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if matches!(nav_layout.as_str(), "Sidebar" | "Topbar") {
+                settings.nav_layout = nav_layout;
+            }
+        }
+        if let Ok(accent_color) = conn.query_row(
+            "SELECT value FROM site_settings WHERE key='accent_color'",
+            [],
+            |r| r.get::<_, String>(0),
+        ) {
+            if !accent_color.trim().is_empty() {
+                settings.accent_color = accent_color;
+            }
+        }
         if let Ok(site_name) = conn.query_row(
             "SELECT value FROM site_settings WHERE key='site_name'",
             [],
