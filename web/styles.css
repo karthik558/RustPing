@@ -3508,12 +3508,126 @@ input[type="checkbox"],input[type="radio"]{accent-color:var(--brand-green);curso
   margin: 0 auto;
   padding: clamp(24px, 6vw, 72px) clamp(16px, 4vw, 32px);
 }
+.info-page.info-page-guide {
+  width: min(1140px, 100%);
+}
 .info-content { margin-bottom: 16px; }
 .info-content h2 { font-size: 16px; font-weight: 600; margin: 0 0 5px; }
 .info-content p { font-size: 13px; line-height: 1.65; color: var(--muted-2); margin: 0 0 18px; }
 .info-content p:last-child { margin-bottom: 0; }
 .info-content pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted-2); }
 .info-actions > .footer-links { font-size: 12px; color: var(--muted-2); }
+.guide-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.guide-toc-btn {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.guide-toc-btn:hover {
+  border-color: var(--lime);
+  color: var(--lime);
+  background: var(--accent-soft);
+}
+.guide-section {
+  margin-bottom: 18px;
+}
+.guide-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.guide-section-head small {
+  display: block;
+  color: var(--lime);
+  font: 9px "DM Mono", monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+.guide-section-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.guide-step-card {
+  border: 1px solid var(--line);
+  background: var(--surface-hover);
+  padding: 14px;
+}
+.guide-step-card h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+.guide-step-card p,
+.guide-step-card li {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted-2);
+  margin: 0;
+}
+.guide-step-card ul,
+.guide-step-card ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.guide-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+.guide-shot-card {
+  border: 1px solid var(--line);
+  background: var(--surface-nav);
+  padding: 10px;
+  margin: 0;
+}
+.guide-shot-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: var(--ink);
+}
+.guide-shot-card figcaption {
+  margin-top: 8px;
+  font: 11px "DM Mono", monospace;
+  color: var(--muted);
+}
+.guide-code {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-input);
+  font: 11px/1.55 "DM Mono", monospace;
+  overflow-x: auto;
+  color: var(--muted-2);
+}
 
 /* Enterprise Sub-Views Shared Form & Split Grids */
 .enterprise-filter-grid {

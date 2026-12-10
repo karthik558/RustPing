@@ -176,7 +176,7 @@ async fn login_page() -> Option<NamedFile> {
 #[get("/<page>", rank = 99)]
 async fn information_page(page: &str) -> Option<NamedFile> {
     match page {
-        "terms" | "privacy" | "help" => index().await,
+        "terms" | "privacy" | "help" | "guide" | "how-to-use" => index().await,
         _ => None,
     }
 }
@@ -7219,6 +7219,10 @@ fn build_rocket_with_scheduler(
         .mount(
             "/static/app",
             FileServer::new(relative!("static/app"), rocket::fs::Options::Missing),
+        )
+        .mount(
+            "/screenshots",
+            FileServer::new(relative!("screenshots"), rocket::fs::Options::Missing),
         )
         .register("/", catchers![unauthorized, not_found])
 }

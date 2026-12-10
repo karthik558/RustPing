@@ -21,69 +21,80 @@
   </a>
 </p>
 
-**RustPing** is a self-hosted enterprise network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 core device sensor types (including **SNMPv3** auth/priv, **Windows WMI/WinRM**, **VMware**, **Hyper-V**, **AWS CloudWatch**, and vendor **Redfish/Proxmox** probes) with a **364-entry reference registry and Sensor Lab**, deep multi-protocol **Auto Discovery**, a publishable **Custom Dashboard & Map Builder**, sustained/volume **Alert Rules**, **High Availability** cluster failover, **Distributed Remote Probes** (`--probe`), customizable **Scheduled Reports**, interactive network topology mapping, branded HTML SMTP alerts, SQLite-synced notifications, RBAC, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
+**RustPing** is a self-hosted enterprise network device monitoring and operations console built with **Rust (Rocket)** and **Vue 3**. It combines continuous infrastructure polling across 19 core device sensor types (including **SNMPv3** auth/priv, **Windows WMI/WinRM**, **VMware**, **Hyper-V**, **AWS CloudWatch**, and vendor **Redfish/Proxmox** probes) with a **364-entry reference registry and Sensor Lab**, deep multi-protocol **Auto Discovery**, **Interfaces & LLDP Links**, **NetFlow/IPFIX/sFlow + Syslog/Traps**, **Service Assurance (NetPath & SLO)**, multi-vendor **Wireless Controllers**, **IPAM & Config Backups**, publishable **Custom Dashboards & Map Builder**, sustained/volume **Alert Rules**, **High Availability** cluster failover, **Distributed Remote Probes** (`--probe`), customizable **Scheduled Reports**, interactive topology mapping, AES-256-GCM encrypted HTML SMTP alerts, **Appearance Themes (Carbon Dark default, 5 Background Tones, 8 Accent Colors including Black & White, Sidebar/Top Bar)**, a built-in **How to Use** footer handbook (`/#/guide`), RBAC + OIDC SSO, and one-click `run.sh` / `run.bat` launchers — all in a single responsive web application with no cloud dependency.
 
-🌐 **Production Deployment:** [https://rustping.samsproject.in/](https://rustping.samsproject.in/)
+🌐 **Production Deployment:** [https://rustping.samsproject.in/](https://rustping.samsproject.in/) · 📘 **In-App Guide:** Footer → **How to Use** (`/#/guide`)
 
 ---
 
 ## Screenshots
 
-### Operations Dashboard
-| Dark Mode | Light Mode |
+### Operations Dashboard (Carbon Dark Default & Light Mode)
+| Carbon Dark (Default) | Light Mode |
 | :---: | :---: |
-| <img src="screenshots/dashboardHome-dark.png" width="500" alt="Dashboard Dark" /> | <img src="screenshots/dashboardHome-light.png" width="500" alt="Dashboard Light" /> |
+| <img src="screenshots/dashboardHome-dark.png" width="500" alt="Dashboard Carbon Dark" /> | <img src="screenshots/dashboardHome-light.png" width="500" alt="Dashboard Light" /> |
 
-### Network Topology Map
-| Dark Mode | Light Mode |
+### Accent Colors, Top Bar Navigation & Monochrome Themes
+| Top Bar Layout + Royal Indigo Accent | Black & White Accent + True Black Background |
 | :---: | :---: |
-| <img src="screenshots/topology-dark.png" width="500" alt="Topology Dark" /> | <img src="screenshots/topology-light.png" width="500" alt="Topology Light" /> |
+| <img src="screenshots/dashboardHome-indigo-topbar.png" width="500" alt="Top Bar Royal Indigo" /> | <img src="screenshots/dashboardHome-mono-obsidian.png" width="500" alt="Black and White Monochrome True Black" /> |
 
-### SLA & Analytics Reports
-| Dark Mode | Light Mode |
+### Appearance, Accent Colors & Background Tone Settings
+| Dark Mode Appearance Controls | Light Mode Appearance Controls |
 | :---: | :---: |
-| <img src="screenshots/reports-dark.png" width="500" alt="Reports Dark" /> | <img src="screenshots/reports-light.png" width="500" alt="Reports Light" /> |
+| <img src="screenshots/settings-appearance-dark.png" width="500" alt="Settings Appearance Dark" /> | <img src="screenshots/settings-appearance-light.png" width="500" alt="Settings Appearance Light" /> |
 
-### Device Inventory & Group Tree
+### Device Inventory & Group Tree (7-Tab Inspector)
 | Dark Mode | Light Mode |
 | :---: | :---: |
 | <img src="screenshots/devDashBoard-dark.png" width="500" alt="Devices Dark" /> | <img src="screenshots/devDashBoard-light.png" width="500" alt="Devices Light" /> |
 
-### Deep Auto-Discovery (Network, SNMPv3, VMware, Docker, WMI)
-| Dark Mode | Light Mode |
+### Sensors & 364-Entry Sensor Lab + Network Topology Map
+| Sensors & 364-Sensor Catalog | Network Topology Map |
 | :---: | :---: |
-| <img src="screenshots/discovery-dark.png" width="500" alt="Auto Discovery Dark" /> | <img src="screenshots/discovery-light.png" width="500" alt="Auto Discovery Light" /> |
+| <img src="screenshots/sensors-dark.png" width="500" alt="Sensors Catalog Dark" /> | <img src="screenshots/topology-dark.png" width="500" alt="Topology Dark" /> |
 
-### Custom Dashboards & Map Builder
-| Dark Mode | Light Mode |
+### Topology Map (Light Mode) & Deep Auto-Discovery
+| Topology Light Mode | Deep Auto-Discovery |
 | :---: | :---: |
-| <img src="screenshots/boards-dark.png" width="500" alt="Custom Boards Dark" /> | <img src="screenshots/boards-light.png" width="500" alt="Custom Boards Light" /> |
+| <img src="screenshots/topology-light.png" width="500" alt="Topology Light" /> | <img src="screenshots/discovery-dark.png" width="500" alt="Auto Discovery Dark" /> |
 
-### Advanced Alert Rules (Thresholds, Sustained & Volume)
-| Dark Mode | Light Mode |
+### Auto-Discovery (Light) & SLA / Scheduled Reports
+| Auto-Discovery Light | SLA & Scheduled Reports |
 | :---: | :---: |
-| <img src="screenshots/alerts-dark.png" width="500" alt="Alert Rules Dark" /> | <img src="screenshots/alerts-light.png" width="500" alt="Alert Rules Light" /> |
+| <img src="screenshots/discovery-light.png" width="500" alt="Auto Discovery Light" /> | <img src="screenshots/reports-dark.png" width="500" alt="Reports Dark" /> |
 
-### High Availability Cluster & Distributed Remote Probes
-| Dark Mode | Light Mode |
+### SLA Reports (Light) & Custom Dashboards / Map Builder
+| Reports Light Mode | Custom Boards & Map Builder |
 | :---: | :---: |
-| <img src="screenshots/haCluster-dark.png" width="500" alt="HA Cluster and Probes Dark" /> | <img src="screenshots/haCluster-light.png" width="500" alt="HA Cluster and Probes Light" /> |
+| <img src="screenshots/reports-light.png" width="500" alt="Reports Light" /> | <img src="screenshots/boards-dark.png" width="500" alt="Custom Boards Dark" /> |
 
-### Diagnostic Event Stream, Incident Tickets & System Error Logs
-| Dark Mode | Light Mode |
+### Custom Boards (Light) & Advanced Alert Rules
+| Custom Boards Light Mode | Advanced Alert Rules |
 | :---: | :---: |
-| <img src="screenshots/liveLog-dark.png" width="500" alt="Event Stream Dark" /> | <img src="screenshots/liveLog-light.png" width="500" alt="Event Stream Light" /> |
+| <img src="screenshots/boards-light.png" width="500" alt="Custom Boards Light" /> | <img src="screenshots/alerts-dark.png" width="500" alt="Alert Rules Dark" /> |
 
-### Authentication Console
-| Dark Mode | Light Mode |
+### Alert Rules (Light) & High Availability + Remote Probes
+| Alert Rules Light Mode | HA Cluster & Remote Probes |
 | :---: | :---: |
-| <img src="screenshots/loginDark.png" width="500" alt="Login Dark" /> | <img src="screenshots/loginLight.png" width="500" alt="Login Light" /> |
+| <img src="screenshots/alerts-light.png" width="500" alt="Alert Rules Light" /> | <img src="screenshots/haCluster-dark.png" width="500" alt="HA Cluster and Probes Dark" /> |
+
+### HA Cluster (Light) & Event Stream / Diagnostic Logs
+| HA Cluster Light Mode | Event Stream & Logs |
+| :---: | :---: |
+| <img src="screenshots/haCluster-light.png" width="500" alt="HA Cluster Light" /> | <img src="screenshots/liveLog-dark.png" width="500" alt="Event Stream Dark" /> |
+
+### Event Stream (Light) & Authentication Console
+| Event Stream Light Mode | Authentication Console (Carbon Dark / Light) |
+| :---: | :---: |
+| <img src="screenshots/liveLog-light.png" width="500" alt="Event Stream Light" /> | <img src="screenshots/loginDark.png" width="245" alt="Login Dark" /> <img src="screenshots/loginLight.png" width="245" alt="Login Light" /> |
 
 ---
 
 ## Table of Contents
 
 - [Key Features](#key-features)
+- [In-App Guide & How to Configure](#in-app-guide--how-to-configure)
 - [Sensor Registry and Sensor Lab](#sensor-registry-and-sensor-lab)
 - [Sensor Catalog](#sensor-catalog)
 - [Prerequisites](#prerequisites)
@@ -118,14 +129,26 @@
 | **Advanced Alert Rules** | Per-sensor thresholds, sustained condition duration (`sustained_secs`), traffic rate (`Mbps`), and transferred volume (`MB`) triggers with email/webhook notifications |
 | **High Availability & Probes** | Multi-server HA cluster with primary/standby lease & automatic failover (`#/ha_cluster`), plus deployable remote probes (`--probe` CLI) syncing config and reporting check results |
 | **Topology Engine** | Ring, Star Hub, Grid Mesh, Tree Hierarchy — interactive SVG canvas with search highlight & host inspector |
-| **SLA & Scheduled Reports** | Tabular outage, uptime, & bandwidth analytics with custom date picker, customizable team templates, and scheduled hourly/daily/weekly/monthly HTML/CSV report generation |
-| **Event Stream & Web Logs** | Live check stream, automated incident tickets, and **System & Errors** tab capturing server/engine logs on the web console instead of cluttering the terminal (`RUSTPING_LOG_STDERR=1` optional) |
+| **SLA & Scheduled Reports** | Date-bounded outage, uptime, & bandwidth analytics with custom date picker, customizable team templates, and scheduled hourly/daily/weekly/calendar-monthly HTML/CSV delivery with per-channel outcome tracking and retries |
+| **Event Stream & Web Logs** | Live check stream, automated incident tickets, and **System & Errors** tab capturing server/engine logs on the web console (`RUSTPING_LOG_STDERR=1` optional) |
+| **Network Intelligence** | **Interfaces & Links** (`ifIndex`/LLDP diagnostics), **Flows & Events** (NetFlow v5/v9, IPFIX, sFlow, Syslog/Traps), **Service Assurance** (NetPath & SLO budgets), multi-vendor **Wireless** (Aruba, UniFi, Omada, Meraki), and **IPAM & Configs** |
 | **Host Telemetry** | Live hostname, OS name/version, CPU brand, RAM, disk partitions, uptime, and active network interfaces |
 | **Status Pages & Maintenance** | Public-facing hosted status pages per workspace (`/status/<slug>`) and scheduled maintenance windows with alert suppression |
-| **RBAC & Sessions** | Owner / Admin / Operator / Viewer roles, SQLite audit trail, and persistent 365-day sliding sessions without automatic idle logouts |
-| **SMTP & Notifications** | Branded HTML SMTP email alerts on state transitions + SQLite-persisted notification center |
-| **Themes & UI** | Enterprise Light & Dark modes, slim sharp sidebar with accent-green active state, theme-adaptive custom scrollbars, custom dropdowns & date pickers |
+| **RBAC & Enterprise Auth** | Owner / Admin / Operator / Viewer roles, site-scoped device visibility, OIDC PKCE SSO, Service Identity Tokens, SQLite backups & audit trail, and persistent 365-day sessions |
+| **SMTP & Notifications** | AES-256-GCM encrypted `email_config.json` (auto-created local `.email_config.key`), non-destructive **SMTP On/Off Toggle**, branded HTML SMTP alert & report emails, and SQLite notification center |
+| **Themes, Accents & Live Preview** | **Carbon Dark** default dark mode + Light mode; **5 Background Tones** (`Carbon Dark`, `Slate Blue`, `True Black`, `Lighter Charcoal`, `Warm Stone`); **8 Accent Colors** (`Emerald`, `Cobalt Blue`, `Royal Indigo`, `Vivid Violet`, `Crimson Signal`, `Solar Gold`, `Ocean Teal`, `Black & White`); **Sidebar / Top Bar** layout switch; live non-persistent preview in Settings; custom scrollbars & pickers |
 | **One-Click Launchers** | `run.sh` (macOS/Linux) & `run.bat` (Windows) with online git pull / offline bypass, dependency auto-build, and browser launch |
+
+---
+
+## In-App Guide & How to Configure
+
+Every footer (on both the Sign-In screen and inside the console) includes a **How to Use** handbook link (`/#/guide`):
+
+- **Overview (`#/dashboard`)**: Live KPI summary strip, Throughput & Receive/Send host traffic, sky-blue Global Latency chart, Overall Health donut, Sensor Inventory breakdown, Check Availability Timeline, Device Response Latency leaderboard, and Alert/Volume summary.
+- **Devices & Groups (`#/devices`)**: Create nested hierarchies via **New Group**, click **Add Device** to attach any combination of the 19 core sensors or 364-catalog checks, configure SNMPv2c/SNMPv3/WinRM/parent dependencies/probes, and manage each device through its **7-tab Inspector** (`Overview`, `Channel list`, `Graph`, `Info`, `Log`, `About Device`, `Settings`).
+- **Discovery, Topology, Boards, Alerts & Reports**: Provision discovered interfaces/VMs from `#/discovery`, inspect Ring/Star/Grid/Hierarchy links in `#/map`, create custom wallboards in `#/boards`, add threshold/sustained/volume alert rules in `#/alerts`, and export or schedule reports in `#/reports`.
+- **Appearance & Live Preview (`#/settings`)**: Click any Theme, Navigation Layout, Accent Color (including inverted **Black & White**), or Background Tone to preview it across the interface immediately; click **Save Preferences** to persist or simply navigate away / click **Reset** to restore saved settings cleanly.
 
 ---
 
@@ -387,8 +410,9 @@ The console uses session-cookie authentication. Login, public display settings, 
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/email/config` | Get current SMTP alert configuration |
-| `POST` / `PUT` | `/api/email/config` | Save SMTP server credentials and recipients |
+| `GET` | `/api/email/config` | Get current SMTP alert configuration (`enabled` status and masked secrets) |
+| `POST` / `PUT` | `/api/email/config` | Save encrypted SMTP server credentials (`email_config.json`) and recipients |
+| `POST` | `/api/email/config/toggle` | Enable or pause SMTP delivery without removing saved credentials |
 | `POST` | `/api/email/config/test` | Send a branded HTML test alert email |
 | `GET` | `/api/notifications` | Fetch SQLite-persisted system alerts & notifications |
 | `DELETE` | `/api/notifications/<id>` | Dismiss a single notification in SQLite |
@@ -413,9 +437,9 @@ The console uses session-cookie authentication. Login, public display settings, 
 | :--- | :--- | :--- |
 | `GET` | `/api/report` | Query per-device availability, daily check trends, and monitored-device bandwidth (`start_date`, `end_date`, `category`, `device`) |
 | `GET` | `/api/host-traffic` | Recent receive and send rates for the RustPing host’s default interface |
-| `GET` | `/api/settings` | Retrieve public display settings |
+| `GET` | `/api/settings` | Retrieve public display settings (`graph_style`, `density`, `refresh_rate`, `time_format`, `nav_layout`, `accent_color`, `bg_style`) |
 | `GET` | `/api/settings/integrations` | Read alert settings and webhook configuration status with settings permission |
-| `POST` | `/api/settings` | Update supplied settings fields. Send a null webhook URL to clear it. |
+| `POST` | `/api/settings` | Update interface preferences (`accent_color` incl. `mono`, `bg_style` incl. `midnight` default), polling rate, or integrations |
 | `GET` | `/api/audit-logs` | Retrieve system audit trail |
 | `GET` | `/system_info` | Real-time host OS, CPU, RAM, disk, and network info |
 | `GET` | `/detect_subnet` | Auto-detect local host IPv4 CIDR subnet |
@@ -531,13 +555,14 @@ RustPing sends SMTP email alerts when a device's status changes to DOWN.
 
 ### Configuration
 
-1. Go to **Settings → Email Alerts**
+1. Go to **Integrations** (`#/integrations`) or **Settings → SMTP & Email Alerts**
 2. Enter your SMTP server details:
    - **SMTP Server** (e.g., `smtp.gmail.com`)
    - **Port** (587 for TLS, 465 for SSL)
    - **Username / Password**
    - **From Address** and **Alert Recipients**
-3. Click **Save**, then **Send Test Email** to verify
+3. Click **Save SMTP Settings** (stored encrypted via AES-256-GCM in `email_config.json` with a local `.email_config.key` created automatically per machine and excluded from git).
+4. Use the **SMTP Gateway On / Off** toggle to pause or resume outbound emails anytime without losing credentials, or click **Send Test Alert Email** to verify delivery.
 
 > [!IMPORTANT]
 > For Gmail: use an **App Password** (not your regular password). Enable 2FA on your Google account, then generate an App Password under Security → App Passwords.
@@ -549,7 +574,7 @@ RustPing sends SMTP email alerts when a device's status changes to DOWN.
 
 ## Visual Network Topology
 
-Navigate to **Network Map** to view your infrastructure relationships:
+Navigate to **Topology Map** (`#/map`) to view your infrastructure relationships:
 
 | View | Layout |
 | :--- | :--- |

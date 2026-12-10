@@ -77,7 +77,7 @@ function buildAccentFaviconDataUri(fillHex, strokeHex = '#ffffff') {
 }
 const openTopMenu = ref(null)
 const topNavRef = ref(null)
-const informationRoutes = ['terms', 'privacy', 'help', '404']
+const informationRoutes = ['terms', 'privacy', 'help', 'guide', 'how-to-use', '404']
 const pageTitles = {
   dashboard: 'Overview',
   devices: 'Devices',
@@ -102,6 +102,8 @@ const pageTitles = {
   terms: 'Terms & Conditions',
   privacy: 'Privacy',
   help: 'Help & License',
+  guide: 'How to Use & Configure',
+  'how-to-use': 'How to Use & Configure',
   404: 'Page Not Found',
 }
 function readPageRoute() {
@@ -3529,6 +3531,7 @@ onBeforeUnmount(() => {
         </div>
         <footer class="login-footer">
           <nav class="footer-links" aria-label="RustPing information">
+            <a href="/#/guide">How to Use</a>
             <a href="/#/terms">Terms &amp; conditions</a>
             <a href="/#/privacy">Privacy</a>
             <a href="/#/help">Help &amp; license</a>
@@ -5734,6 +5737,7 @@ onBeforeUnmount(() => {
               <span>© 2026 RustPing. All rights reserved.</span>
             </div>
             <nav class="footer-links" aria-label="RustPing information">
+            <a href="/#/guide">How to Use</a>
             <a href="/#/terms">Terms &amp; conditions</a>
             <a href="/#/privacy">Privacy</a>
             <a href="/#/help">Help &amp; license</a>

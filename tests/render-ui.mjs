@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
 const dir = await mkdtemp(join(tmpdir(), 'rustping-ui-audit-'))
-const routes = ['home', 'login', 'dashboard', 'devices', 'interfaces', 'flows_events', 'assurance', 'wireless', 'inventory_ext', 'enterprise_admin', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health', 'terms', 'privacy', 'help', 'unknown-page']
+const routes = ['home', 'login', 'dashboard', 'devices', 'interfaces', 'flows_events', 'assurance', 'wireless', 'inventory_ext', 'enterprise_admin', 'sensors', 'boards', 'alerts', 'ha_cluster', 'map', 'reports', 'integrations', 'logs', 'settings', 'users', 'discovery', 'system_health', 'terms', 'privacy', 'help', 'guide', 'how-to-use', 'unknown-page']
 try {
   await build({ build: { ssr: 'web/App.vue', outDir: dir, emptyOutDir: false, copyPublicDir: false }, logLevel: 'error' })
   await symlink(resolve('node_modules'), join(dir, 'node_modules'))
