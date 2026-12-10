@@ -29,3 +29,14 @@ jobs:
       run: cargo test --locked
     - name: Verify database recovery
       run: python3 tests/database-recovery.py
+
+  host-telemetry:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native host sensors and onboarding
+        run: cargo test --locked native_host

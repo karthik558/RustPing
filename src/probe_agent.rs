@@ -153,6 +153,7 @@ pub fn map_core_sensor_to_catalog_id(s: SensorType) -> &'static str {
         SensorType::DiskSpace => "ssh_disk_free_v2",
         SensorType::PacketLoss => "ping_jitter",
         SensorType::WebSocket => "http_content",
+        SensorType::HostCpu | SensorType::HostMemory | SensorType::HostDisk | SensorType::HostThermal | SensorType::HostUptime => "native_host",
     }
 }
 
@@ -210,29 +211,8 @@ pub fn build_snmp_creds_for(
     )
 }
 
-fn parse_core_sensor_name(name: &str) -> Option<SensorType> {
-    match name {
-        "Ping" => Some(SensorType::Ping),
-        "Http" => Some(SensorType::Http),
-        "Https" => Some(SensorType::Https),
-        "Bandwidth" => Some(SensorType::Bandwidth),
-        "Port" => Some(SensorType::Port),
-        "Snmp" => Some(SensorType::Snmp),
-        "SslCert" => Some(SensorType::SslCert),
-        "Dns" => Some(SensorType::Dns),
-        "Database" => Some(SensorType::Database),
-        "Ssh" => Some(SensorType::Ssh),
-        "Smtp" => Some(SensorType::Smtp),
-        "Ntp" => Some(SensorType::Ntp),
-        "Ftp" => Some(SensorType::Ftp),
-        "Jitter" => Some(SensorType::Jitter),
-        "HttpLatency" => Some(SensorType::HttpLatency),
-        "PacketLoss" => Some(SensorType::PacketLoss),
-        "CpuLoad" => Some(SensorType::CpuLoad),
-        "DiskSpace" => Some(SensorType::DiskSpace),
-        "WebSocket" => Some(SensorType::WebSocket),
-        _ => None,
-    }
+pub(crate) fn parse_core_sensor_name(name: &str) -> Option<SensorType> {
+    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
 }
 
 fn probe_status_str(st: &ProbeStatus) -> &'static str {
@@ -473,7 +453,9 @@ pub(crate) async fn execute_core_sensor_instance(
     let mk_chan = |cname: &str, val: Option<f64>, unit: &str, status: &str| ChannelReadingReport {
         attachment_id: att_id.to_string(),
         channel_id: format!("{att_id}::{cname}"),
-        channel_name: if att_id.contains('@') {
+        channel_name: if st.is_native_host() {
+            sset.and_then(|s| s.label.as_deref()).unwrap_or(cname).to_string()
+        } else if att_id.contains('@') {
             format!("{label}:{cname}")
         } else {
             cname.to_string()
@@ -486,7 +468,29 @@ pub(crate) async fn execute_core_sensor_instance(
         observed_at_utc: obs_iso.clone(),
     };
 
+    if st.is_native_host() {
+        let param = sset.and_then(|s| s.param.as_deref());
+        let metric = if crate::host_probe::is_local_target(target).await {
+            crate::host_probe::host_metric(crate::host_probe::collect_host_telemetry().await.as_ref(), st, param)
+        } else {
+            crate::host_probe::HostMetric::unavailable("Install or assign the RustPing probe on this host")
+        };
+        let status = metric.status();
+        let channels = vec![mk_chan(metric.channel, metric.value, metric.unit, status)];
+        return CoreCheckOutcome {
+            protocol_called: "native_host",
+            reading_text: metric.reading(),
+            status,
+            ping_rtt_ms: None,
+            bandwidth_mbps: None,
+            traffic_sample: None,
+            channels,
+        };
+    }
+
     match st {
+        SensorType::HostCpu | SensorType::HostMemory | SensorType::HostDisk
+        | SensorType::HostThermal | SensorType::HostUptime => unreachable!("native sensors handled above"),
         SensorType::Ping => {
             let (ok, rtt) = sensors::monitor_ping_with_rtt(target).await;
             let status = if ok { "Up" } else { "Down" };
@@ -756,11 +760,15 @@ pub(crate) async fn execute_core_sensor_instance(
             }
         }
         SensorType::CpuLoad => {
-            let s = sensors::monitor_cpu_load_with_creds(target, port.unwrap_or(161), &snmp_creds).await;
+            let mut s = sensors::monitor_cpu_load_with_creds(target, port.unwrap_or(161), &snmp_creds).await;
+            let cpu = s.strip_prefix("CPU ").and_then(|value| value.split_once('%'))
+                .and_then(|(value, _)| value.parse::<f64>().ok())
+                .filter(|value| (0.0..=100.0).contains(value));
+            if cpu.is_some_and(|value| value >= crate::host_probe::CPU_WARNING_PCT) {
+                s = format!("Warning · {s}");
+            }
             let status = classify_reading_status(&s);
-            let chans = parse_first_number(&s)
-                .map(|n| vec![mk_chan("CPU Load", Some(n), "%", status)])
-                .unwrap_or_default();
+            let chans = vec![mk_chan("CPU Load", cpu, "%", status)];
             CoreCheckOutcome {
                 protocol_called: "cpu_load",
                 reading_text: s,
@@ -777,17 +785,20 @@ pub(crate) async fn execute_core_sensor_instance(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .or(cfg.disk_path.as_deref());
-            let s = sensors::monitor_disk_space_with_creds(
+            let mut s = sensors::monitor_disk_space_with_creds(
                 target,
                 port.unwrap_or(161),
                 &snmp_creds,
                 requested_disk,
             )
             .await;
+            let free = s.split_once('%').and_then(|(value, _)| value.parse::<f64>().ok())
+                .filter(|value| (0.0..=100.0).contains(value));
+            if free.is_some_and(|value| 100.0 - value >= crate::host_probe::DISK_WARNING_PCT) {
+                s = format!("Warning · {s}");
+            }
             let status = classify_reading_status(&s);
-            let chans = parse_first_number(&s)
-                .map(|n| vec![mk_chan("Disk Free", Some(n), "%", status)])
-                .unwrap_or_default();
+            let chans = vec![mk_chan("Disk Free", free, "%", status)];
             CoreCheckOutcome {
                 protocol_called: "disk_space",
                 reading_text: s,
@@ -849,12 +860,12 @@ pub async fn execute_probe_device_checks_with_interval(
         };
     }
 
+    let attachments = cfg.effective_attachments();
     let enabled = |st: SensorType| -> bool {
+        let key = st.attachment_key();
         cfg.sensors.contains(&st)
-            && !cfg
-                .sensor_settings
-                .get(&st.attachment_key())
-                .is_some_and(|s| s.paused)
+            && (!st.is_native_host() || attachments.iter().any(|att| att.id == key))
+            && !cfg.sensor_settings.get(&key).is_some_and(|s| s.paused)
     };
 
     let mut readings = HashMap::new();
@@ -901,6 +912,11 @@ pub async fn execute_probe_device_checks_with_interval(
         SensorType::CpuLoad,
         SensorType::DiskSpace,
         SensorType::WebSocket,
+        SensorType::HostCpu,
+        SensorType::HostMemory,
+        SensorType::HostDisk,
+        SensorType::HostThermal,
+        SensorType::HostUptime,
     ] {
         if !enabled(st) {
             continue;
@@ -942,7 +958,8 @@ pub async fn execute_probe_device_checks_with_interval(
             SensorType::CpuLoad => cpu_load = Some(outcome.reading_text),
             SensorType::DiskSpace => disk_space = Some(outcome.reading_text),
             SensorType::WebSocket => ws_status = Some(outcome.reading_text),
-            SensorType::Bandwidth | SensorType::Snmp => {}
+            SensorType::Bandwidth | SensorType::Snmp | SensorType::HostCpu | SensorType::HostMemory
+            | SensorType::HostDisk | SensorType::HostThermal | SensorType::HostUptime => {}
         }
     }
 
@@ -954,8 +971,7 @@ pub async fn execute_probe_device_checks_with_interval(
     channel_readings.extend(prtg_reports);
 
     // Execute every object-scoped core attachment through the exact same exhaustive core dispatcher (P0-2).
-    for att in cfg
-        .effective_attachments()
+    for att in attachments
         .into_iter()
         .filter(|a| a.kind == "core" && a.object_id.is_some())
     {
@@ -1443,11 +1459,22 @@ pub async fn run_remote_probe_daemon(
         let hb_loc = location.clone();
         let hb_spool = spool.clone();
         let hb_rtt = last_rtt_ms.clone();
+        let (inventory_tx, mut inventory_rx) = tokio::sync::watch::channel(None);
         tokio::spawn(async move {
+            loop {
+                let snapshot = crate::host_probe::collect_host_inventory().await;
+                if inventory_tx.send(Some(snapshot)).is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+        });
+        tokio::spawn(async move {
+            let mut pending_inventory = None;
             loop {
                 let m = hb_spool.metrics(Utc::now());
                 let rtt = hb_rtt.load(std::sync::atomic::Ordering::Relaxed);
-                let hb = serde_json::json!({
+                let mut hb = serde_json::json!({
                     "id": hb_pid,
                     "name": hb_name,
                     "location": hb_loc,
@@ -1458,13 +1485,22 @@ pub async fn run_remote_probe_daemon(
                     "oldest_queued_age_secs": m.oldest_queued_age_secs,
                     "version": "2.0.0",
                 });
-                let _ = hb_client
+                if inventory_rx.has_changed().unwrap_or(false) {
+                    pending_inventory = inventory_rx.borrow_and_update().clone();
+                }
+                if let Some(inventory) = &pending_inventory {
+                    hb["host_inventory"] = serde_json::json!(inventory);
+                }
+                let response = hb_client
                     .post(format!("{hb_base}/api/probes/heartbeat"))
                     .header("X-Probe-Id", &hb_pid)
                     .header("X-Probe-Token", &hb_tok)
                     .json(&hb)
                     .send()
                     .await;
+                if response.is_ok_and(|r| r.status().is_success()) {
+                    pending_inventory = None;
+                }
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
         });

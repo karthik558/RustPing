@@ -678,112 +678,15 @@ pub async fn monitor_cpu_load_with_creds(
 }
 
 async fn local_cpu() -> String {
-    if cfg!(target_os = "windows") {
-        let script = "$cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; $os = Get-CimInstance Win32_OperatingSystem; $ram = 100.0 * ($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / [Math]::Max(1, $os.TotalVisibleMemorySize); Write-Output (\"{0:N1}%|{1:N1}%\" -f $cpu, $ram)";
-        if let Ok(Ok(out)) = timeout(
-            Duration::from_secs(5),
-            Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", script])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        {
-            if out.status.success() {
-                let txt = String::from_utf8_lossy(&out.stdout);
-                if let Some((c, r)) = txt.trim().split_once('|') {
-                    return format!("CPU {c} | RAM {r}");
-                }
-            }
-        }
-        return "CPU unavailable | RAM unavailable".into();
-    }
-
-    if cfg!(target_os = "linux") {
-        let read_linux_stat = || -> Option<(u64, u64)> {
-            let s = std::fs::read_to_string("/proc/stat").ok()?;
-            let line = s.lines().find(|l| l.starts_with("cpu "))?;
-            let nums: Vec<u64> = line
-                .split_whitespace()
-                .skip(1)
-                .filter_map(|n| n.parse().ok())
-                .collect();
-            if nums.len() < 4 {
-                return None;
-            }
-            let total: u64 = nums.iter().sum();
-            let idle = nums[3].saturating_add(*nums.get(4).unwrap_or(&0));
-            Some((total, idle))
-        };
-        let cpu_str = match read_linux_stat() {
-            Some((t1, i1)) => {
-                sleep(Duration::from_millis(200)).await;
-                match read_linux_stat() {
-                    Some((t2, i2)) if t2 > t1 => {
-                        let dt = (t2 - t1) as f64;
-                        let di = i2.saturating_sub(i1) as f64;
-                        let busy = ((dt - di) / dt * 100.0).clamp(0.0, 100.0);
-                        format!("{busy:.1}%")
-                    }
-                    _ => "unavailable".into(),
-                }
-            }
-            None => "unavailable".into(),
-        };
-        let ram_str = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|txt| {
-                let mut total_kb = None;
-                let mut avail_kb = None;
-                for line in txt.lines() {
-                    if let Some(rest) = line.strip_prefix("MemTotal:") {
-                        total_kb = rest.split_whitespace().next()?.parse::<f64>().ok();
-                    } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-                        avail_kb = rest.split_whitespace().next()?.parse::<f64>().ok();
-                    }
-                }
-                match (total_kb, avail_kb) {
-                    (Some(t), Some(a)) if t > 0.0 => Some(format!("{:.1}%", ((t - a) / t * 100.0).clamp(0.0, 100.0))),
-                    _ => None,
-                }
-            })
-            .unwrap_or_else(|| "unavailable".into());
-        return format!("CPU {cpu_str} | RAM {ram_str}");
-    }
-
-    // macOS: sample top -l 2 -n 0 -s 1 so we use the second delta measurement instead of an unmeasured snapshot.
-    let cpu_fut = timeout(
-        Duration::from_secs(5),
-        Command::new("sh")
-            .args([
-                "-c",
-                r#"top -l 2 -n 0 -s 1 | awk '/CPU usage/ { val = 100 - $(NF-1) } END { if (val != "") print val }'"#,
-            ])
-            .kill_on_drop(true)
-            .output(),
-    );
-    let ram_fut = timeout(
-        Duration::from_secs(5),
-        Command::new("sh")
-            .args([
-                "-c",
-                r#"vm_stat | awk -v total="$(sysctl -n hw.memsize)" '/page size of/ { size=$8 } /Pages active|Pages wired down|Pages occupied by compressor/ { used+=$NF } END { if (total>0 && used>0 && size>0) print 100*used*size/total }'"#,
-            ])
-            .kill_on_drop(true)
-            .output(),
-    );
-    let parse_pct = |res: Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed>| -> String {
-        res.ok()
-            .and_then(Result::ok)
-            .filter(|out| out.status.success())
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .and_then(|out| out.trim().parse::<f64>().ok())
-            .filter(|n| (0.0..=100.0).contains(n))
-            .map(|n| format!("{n:.1}%"))
-            .unwrap_or_else(|| "unavailable".into())
+    let telemetry = crate::host_probe::collect_host_telemetry().await;
+    let percent = |reading: Option<f64>| {
+        reading.map(|p| format!("{p:.1}%")).unwrap_or_else(|| "unavailable".into())
     };
-    let (cpu_res, ram_res) = tokio::join!(cpu_fut, ram_fut);
-    format!("CPU {} | RAM {}", parse_pct(cpu_res), parse_pct(ram_res))
+    format!(
+        "CPU {} | RAM {}",
+        percent(telemetry.cpu_percent),
+        percent(telemetry.memory.as_ref().map(crate::host_probe::HostMemory::percent)),
+    )
 }
 
 // 16. Disk Space — localhost=explicit mount path on macOS/Linux/Windows, remote=SNMPv2c/v3 hrStorageTable

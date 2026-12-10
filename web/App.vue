@@ -13,6 +13,7 @@ import {
 } from 'lucide-vue-next'
 import { confirmState, askConfirm, askPrompt, submitDialog, cancelDialog } from './confirmDialog.js'
 import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
+import HostMetricChart from './HostMetricChart.vue'
 import CustomBoardsView from './CustomBoardsView.vue'
 import AlertRulesView from './AlertRulesView.vue'
 import ScheduledReportsPanel from './ScheduledReportsPanel.vue'
@@ -481,6 +482,11 @@ const coreSensorSpecs = [
   { key: 'Snmp', name: 'SNMP Availability (Continuous)', group: 'Core · Infrastructure & Ports', kind: 'core', adapter: 'snmp' },
   { key: 'CpuLoad', name: 'CPU Load % (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'os/snmp' },
   { key: 'DiskSpace', name: 'Disk Space % (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'os/snmp' },
+  { key: 'HostCpu', name: 'Host CPU Utilization', group: 'Core · Host Telemetry', kind: 'core', adapter: 'native' },
+  { key: 'HostMemory', name: 'Host RAM Usage', group: 'Core · Host Telemetry', kind: 'core', adapter: 'native' },
+  { key: 'HostDisk', name: 'Host Disk Usage', group: 'Core · Host Telemetry', kind: 'core', adapter: 'native' },
+  { key: 'HostThermal', name: 'Host Temperature', group: 'Core · Host Telemetry', kind: 'core', adapter: 'native' },
+  { key: 'HostUptime', name: 'Host Uptime', group: 'Core · Host Telemetry', kind: 'core', adapter: 'native' },
   { key: 'Bandwidth', name: 'SNMP Bandwidth Mbps (Continuous)', group: 'Core · Host Telemetry', kind: 'core', adapter: 'snmp' },
 ]
 
@@ -666,7 +672,10 @@ const deviceScanLoading = ref(false)
 const deviceProbeResults = ref(Object.create(null))
 const deviceChannelHistory = ref([])
 const dashboardExtras = reactive({ alertStates: [], volumeRows: [], boards: [] })
-const discoveryInitial = reactive({ target: '', name: '', category: 'Network', snmpVersion: 'v2c', snmpUsername: '' })
+const discoveryInitial = reactive({
+  target: '', name: '', category: 'Network', snmpVersion: 'v2c', snmpUsername: '',
+  probeId: '', hostHardware: false
+})
 
 const snmpVersionOptions = [
   { label: 'SNMPv2c (Community)', value: 'v2c' },
@@ -736,6 +745,9 @@ function openDeviceDeepDiscovery(dev) {
   discoveryInitial.category = dev.category || 'Network'
   discoveryInitial.snmpVersion = dev.snmp_version || 'v2c'
   discoveryInitial.snmpUsername = dev.snmp_username || ''
+  discoveryInitial.probeId = dev.probe_id === 'local' ? '' : dev.probe_id || ''
+  discoveryInitial.hostHardware = getDeviceAttachedSensors(dev).some(s => isHostAttachment(s.uid))
+  selectedHostInventory.value = null
   go('discovery')
 }
 
@@ -1164,6 +1176,38 @@ const scanError = ref('')
 const discoveredDevices = ref([])
 const hasScannedNetwork = ref(false)
 const localHostSummary = ref(null)
+const localHostSensors = ref([])
+const selectedHostInventory = ref(null)
+const probeHostInventory = ref([])
+
+async function loadProbeHostInventory() {
+  try {
+    const res = await fetch('/api/discovery/probe-hosts')
+    if (res.ok) probeHostInventory.value = await res.json()
+  } catch { /* remote probes can still be inspected individually */ }
+}
+const localInventory = computed(() => {
+  const host = localHostSummary.value
+  if (!host) return null
+  return {
+    target: host.ip,
+    hostname: host.hostname,
+    os_info: host.os,
+    protocols_detected: ['Native host telemetry'],
+    objects: localHostSensors.value,
+  }
+})
+
+async function selectLocalHostSensors() {
+  if (!localHostSensors.value.length) await detectLocalSubnet()
+  if (localInventory.value) await selectHostInventory(localInventory.value, '')
+}
+
+async function selectHostInventory(host, probeId) {
+  selectedHostInventory.value = { host, probeId }
+  await nextTick()
+  document.getElementById('host-hardware-selection')?.scrollIntoView({ block: 'start' })
+}
 
 function isHostInDevices(ip) {
   if (!ip) return false
@@ -1180,6 +1224,7 @@ async function detectLocalSubnet() {
       }
       if (data.local_host) {
         localHostSummary.value = data.local_host
+        localHostSensors.value = data.host_sensors || []
       }
     }
   } catch {
@@ -1195,6 +1240,7 @@ async function cancelNetworkScan() {
 }
 
 async function runNetworkScan() {
+  loadProbeHostInventory()
   scanningNetwork.value = true
   hasScannedNetwork.value = true
   scanError.value = ''
@@ -1211,7 +1257,10 @@ async function runNetworkScan() {
         scanSubnet.value = data.subnet
       }
       scanScopeInfo.value = data.scope || null
-      if (data.local_host) localHostSummary.value = data.local_host
+      if (data.local_host) {
+        localHostSummary.value = data.local_host
+        localHostSensors.value = data.host_sensors || []
+      }
       discoveredDevices.value = (data.hosts || []).map(h => ({...h, added: false}))
       const statusText = data.cancelled
         ? `Scan cancelled after ${data.probed_count || 0} probes. ${discoveredDevices.value.length} host(s) found.`
@@ -1236,16 +1285,16 @@ const systemTelemetry = reactive({
   os_version: '—',
   os_type: '—',
   cpu_brand: '—',
-  cpu_percent: 0,
+  cpu_percent: null,
   cpu_cores: 0,
   thermal_celsius: 0,
   thermal_peak_celsius: 0,
   thermal_status: 'N/A',
   thermal_pressure: '',
   thermal_sensors: [],
-  ram_used_gb: 0,
-  ram_total_gb: 0,
-  ram_percent: 0,
+  ram_used_gb: null,
+  ram_total_gb: null,
+  ram_percent: null,
   uptime: '—',
   disks: [],
   network_interfaces: []
@@ -1253,7 +1302,7 @@ const systemTelemetry = reactive({
 
 const visibleSystemDisks = computed(() => {
   const list = Array.isArray(systemTelemetry.disks) ? systemTelemetry.disks : []
-  return list.filter(d => d.mount !== '/dev')
+  return list.filter(d => d.mount !== '/dev').sort((a, b) => Number(Boolean(b.primary)) - Number(Boolean(a.primary)))
 })
 
 const configuredPollSeconds = computed(() => Math.max(5, Math.round((userSettings.refreshRate || 5000) / 1000)))
@@ -1812,7 +1861,7 @@ async function executeCustomSensorProbe() {
 }
 
 async function importDiscoveredDevice(dev) {
-  dev.added = true
+  if (dev.is_local_host) return selectLocalHostSensors()
   await openAddDeviceModal()
   deviceForm.name = dev.hostname && dev.hostname !== dev.ip ? dev.hostname : dev.ip
   deviceForm.ip = dev.ip
@@ -1860,9 +1909,7 @@ async function importDiscoveredDevice(dev) {
     deviceForm.port = 27017
   }
 
-  const pickedCategory = dev.is_local_host
-    ? 'Network'
-    : hn.includes('nas') || hn.includes('storage') ? 'Storage'
+  const pickedCategory = hn.includes('nas') || hn.includes('storage') ? 'Storage'
     : sensors.has('Database') || hn.includes('db') || hn.includes('sql') || hn.includes('mongo') ? 'Database'
     : sensors.has('Http') || sensors.has('Https') || hn.includes('api') || hn.includes('web') ? 'Services'
     : hn.includes('router') || hn.includes('gateway') || hn.includes('gw') ? 'Network'
@@ -2483,6 +2530,7 @@ const selectedSensorFieldKeys = computed(() => {
   if (sensor.kind === 'core') {
     if (sensor.adapter === 'tcp') return ['port']
     if (sensor.adapter === 'snmp') return ['community']
+    if (sensor.key === 'HostDisk' || sensor.key === 'HostThermal') return ['param']
     return []
   }
   return sensor.fields.map(field => field.key)
@@ -2617,11 +2665,28 @@ const selectedDeviceChannels = computed(() => {
   const dev = selectedDevice.value
   if (!dev) return []
   const channels = []
+  const attached = new Set(getDeviceAttachedSensors(dev).map(s => s.uid))
+  const latest = new Map()
+  for (const row of deviceChannelHistory.value) {
+    if (!isHostAttachment(row.attachment_id) || !attached.has(row.attachment_id)) continue
+    if (selectedSensorObj.value && selectedSensorObj.value.uid !== row.attachment_id) continue
+    if (row.value == null || !Number.isFinite(Number(row.value))) continue
+    latest.set(row.channel_id, row)
+  }
+  for (const row of latest.values()) {
+    const value = Number(row.value)
+    channels.push({
+      name: row.channel_name, sensor: row.attachment_id, value, unit: row.unit,
+      display: `${value} ${row.unit}`, status: row.status,
+      pct: Math.min(100, Math.max(0, value)), min: '—', max: '—',
+    })
+  }
   const probeRes = deviceProbeResults.value[dev.id]
   if (probeRes && Array.isArray(probeRes.results)) {
     probeRes.results.forEach(r => {
       if (selectedSensorObj.value && r.attachment_key !== selectedSensorObj.value.uid) return
       ;(r.channels || []).forEach(ch => {
+        if (isHostAttachment(r.attachment_key) || ch.numeric_value == null) return
         const valStr = String(ch.value ?? '').trim()
         const unitStr = String(ch.unit || '').trim()
         const display = !unitStr || valStr.toLowerCase().includes(unitStr.toLowerCase()) ? valStr : `${valStr} ${unitStr}`
@@ -2671,13 +2736,15 @@ const selectedDeviceChannels = computed(() => {
     const ms = parseFloat(String(dev.http_latency)) || 0
     channels.push({ name: 'HTTP Response TTFB', sensor: 'HttpLatency', value: ms, unit: 'ms', display: String(dev.http_latency), status: 'Up', pct: Math.min(100, Math.round(ms / 5)), min: '1 ms', max: '500 ms' })
   }
-  if (dev.cpu_load && !channels.some(c => c.name === 'CPU Load')) {
-    const pct = parseFloat(String(dev.cpu_load)) || 0
-    channels.push({ name: 'CPU Load', sensor: 'CpuLoad', value: pct, unit: '%', display: String(dev.cpu_load), status: pct > 85 ? 'Warning' : 'Up', pct: Math.min(100, Math.round(pct)), min: '0%', max: '100%' })
+  const cpu = String(dev.cpu_load || '').match(/CPU (\d+(?:\.\d+)?)%/)
+  if (cpu && !channels.some(c => c.name === 'CPU Load')) {
+    const pct = Number(cpu[1])
+    channels.push({ name: 'CPU Load', sensor: 'CpuLoad', value: pct, unit: '%', display: String(dev.cpu_load), status: pct >= 85 ? 'Warning' : 'Up', pct, min: '0%', max: '100%' })
   }
-  if (dev.disk_space && !channels.some(c => c.name === 'Disk Usage')) {
-    const pct = parseFloat(String(dev.disk_space)) || 0
-    channels.push({ name: 'Disk Usage', sensor: 'DiskSpace', value: pct, unit: '%', display: String(dev.disk_space), status: pct > 90 ? 'Warning' : 'Up', pct: Math.min(100, Math.round(pct)), min: '0%', max: '100%' })
+  const disk = String(dev.disk_space || '').match(/(\d+(?:\.\d+)?)% free/)
+  if (disk && !channels.some(c => c.name === 'Disk Free')) {
+    const pct = Number(disk[1])
+    channels.push({ name: 'Disk Free', sensor: 'DiskSpace', value: pct, unit: '%', display: String(dev.disk_space), status: pct <= 10 ? 'Warning' : 'Up', pct, min: '0%', max: '100%' })
   }
   if (devLogs.length && !channels.some(c => c.name === 'Logged Checks')) {
     channels.push({ name: 'Logged Checks', sensor: 'History', value: devLogs.length, unit: 'events', display: `${devLogs.length} events`, status: 'Up', pct: 100, min: '—', max: '—' })
@@ -2760,43 +2827,77 @@ function isDeviceExpanded(ip) {
   return expandedDevices.value[ip] === true
 }
 
-async function loadSelectedDeviceHistory(devName) {
-  if (!devName) {
+function isHostAttachment(id) {
+  return /^core:Host(Cpu|Memory|Disk|Thermal|Uptime)(@|$)/.test(id || '')
+}
+
+let deviceHistoryRequest = 0
+async function loadSelectedDeviceHistory(deviceId) {
+  const request = ++deviceHistoryRequest
+  if (!deviceId) {
     deviceChannelHistory.value = []
     return
   }
   try {
-    const res = await fetch(`/api/analytics/device-history/${encodeURIComponent(devName)}`)
-    if (res.ok) deviceChannelHistory.value = await res.json()
-  } catch { /* ignore */ }
+    const res = await fetch(`/api/analytics/device-history/${encodeURIComponent(deviceId)}`)
+    if (!res.ok) return
+    const rows = await res.json()
+    if (request === deviceHistoryRequest) deviceChannelHistory.value = rows
+  } catch { /* keep the current history */ }
 }
 
 const selectedDeviceChannelSeries = computed(() => {
-  const rows = deviceChannelHistory.value || []
-  const byChan = Object.create(null)
-  for (const r of rows) {
-    const k = r.channel_name || 'Default'
-    if (!byChan[k]) byChan[k] = { name: k, unit: r.unit || '', values: [] }
-    byChan[k].values.unshift(Number(r.value) || 0)
+  const attached = new Set(getDeviceAttachedSensors(selectedDevice.value).map(s => s.uid))
+  const byChannel = new Map()
+  for (const row of deviceChannelHistory.value) {
+    const value = Number(row.value)
+    if (row.value == null || !Number.isFinite(value)) continue
+    if (row.attachment_id && !attached.has(row.attachment_id)) continue
+    const key = row.channel_id || row.channel_name
+    if (!byChannel.has(key)) byChannel.set(key, {
+      key, attachment: row.attachment_id, name: row.channel_name || 'Reading', unit: row.unit || '',
+      values: [], time: row.timestamp_utc || row.timestamp, status: row.status
+    })
+    const series = byChannel.get(key)
+    series.values.push(value)
+    series.time = row.timestamp_utc || row.timestamp
+    series.status = row.status
   }
-  return Object.values(byChan).slice(0, 6).map(ch => {
-    const rawVals = ch.values.slice(-24)
-    const vals = rawVals.length === 1 ? [rawVals[0], rawVals[0]] : rawVals
+  const series = [...byChannel.values()]
+  const host = series.filter(ch => isHostAttachment(ch.attachment))
+  const other = series.filter(ch => !isHostAttachment(ch.attachment)).slice(0, 6)
+  return [...host, ...other].map(ch => {
+    const vals = ch.values.slice(-24)
     const min = Math.min(...vals)
-    const max = Math.max(...vals, min + 1)
+    const max = Math.max(...vals)
+    const axisMin = ch.unit === '%' ? 0 : min
+    const axisMax = ch.unit === '%' ? 100 : Math.max(max, min + 1)
     return {
-      ...ch,
-      vals,
-      latest: vals[vals.length - 1] ?? 0,
-      min: Number(min.toFixed(2)),
-      max: Number(Math.max(...vals).toFixed(2)),
-      polyline: buildMiniPolyline(vals.map(v => v - min), Math.max(0.01, max - min))
+      ...ch, vals, min: Number(min.toFixed(2)), max: Number(max.toFixed(2)),
+      latest: vals.at(-1), axisMin, axisMax,
+      polyline: buildMiniPolyline(vals.map(v => v - axisMin), axisMax - axisMin)
     }
   })
 })
+const selectedHostSeries = computed(() => selectedDeviceChannelSeries.value.filter(ch => isHostAttachment(ch.attachment)))
+const selectedHostSensorSeries = computed(() =>
+  selectedHostSeries.value.filter(ch => ch.attachment === selectedSensorObj.value?.uid)
+)
 
-watch(selectedDevice, (dev) => {
-  if (!dev) return
+function showHostChartHover(event, series) {
+  handleGraphMouseMove(event, series.vals, series.name, series.unit, 'Host telemetry')
+}
+const remoteNativeDevice = computed(() =>
+  selectedDevice.value?.probe_id && selectedDevice.value.probe_id !== 'local' &&
+  getDeviceAttachedSensors(selectedDevice.value).some(s => isHostAttachment(s.uid))
+)
+
+watch(selectedDevice, (dev, previous) => {
+  if (dev?.id !== previous?.id) deviceChannelHistory.value = []
+  if (!dev) {
+    loadSelectedDeviceHistory()
+    return
+  }
   Object.assign(inlineSettingsForm, {
     name: dev.name || '',
     ip: dev.ip || '',
@@ -2821,7 +2922,7 @@ watch(selectedDevice, (dev) => {
     parent_device: dev.parent_device || '',
     paused: Boolean(dev.paused)
   })
-  loadSelectedDeviceHistory(dev.name)
+  loadSelectedDeviceHistory(dev.id || dev.name)
 }, { immediate: true })
 
 async function togglePauseDevice(device) {
@@ -2878,7 +2979,7 @@ async function scanDeviceNow(device) {
     await loadDevices()
     await loadLogs()
     await loadChannelBaselines()
-    await loadSelectedDeviceHistory(device.name)
+    await loadSelectedDeviceHistory(device.id || device.name)
     flash(`Scanned ${device.name}: ${body.count} sensors evaluated.`)
   } catch {
     flash(`Live scan failed for ${device.name}.`)
@@ -3758,6 +3859,7 @@ async function refreshData() {
   if (route.value === 'system_health') await loadSystemInfo()
   if (route.value === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines() }
   if (route.value === 'sensors' && !sensorCatalog.value.length && !sensorCatalogError.value) await loadSensorCatalog()
+  if (route.value === 'discovery') await Promise.all([detectLocalSubnet(), loadProbeHostInventory()])
   if (route.value === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); if (!sensorCatalog.value.length) await loadSensorCatalog(); if (!deviceTemplates.value.length) await loadDeviceTemplates() }
   if (route.value === 'integrations' || route.value === 'ha_cluster') await loadRemoteProbes()
 }
@@ -3775,7 +3877,9 @@ async function loadRouteData(next) {
   if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages(), loadSiteSettings()]); syncDraftFromActive() }
   if (next === 'users') await loadUsers()
-  if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
+  if (next === 'discovery') await Promise.all([
+    detectLocalSubnet(), loadRemoteProbes(), loadDeviceGroups(), loadProbeHostInventory()
+  ])
 }
 
 watch(route, async (next, prev) => {
@@ -4582,7 +4686,7 @@ onBeforeUnmount(() => {
                         <button class="outline-button compact" @click="openDeviceDeepDiscovery(selectedDevice)">
                           Deep Discover
                         </button>
-                        <button class="outline-button compact" :disabled="deviceScanLoading" @click="scanDeviceNow(selectedDevice)">
+                        <button v-if="!remoteNativeDevice" class="outline-button compact" :disabled="deviceScanLoading" @click="scanDeviceNow(selectedDevice)">
                           {{ deviceScanLoading ? 'Scanning...' : 'Scan Device' }}
                         </button>
                         <button class="outline-button compact" @click="togglePauseDevice(selectedDevice)">
@@ -4680,6 +4784,10 @@ onBeforeUnmount(() => {
                       <div><small>TARGET</small><strong>{{ selectedDevice.sensor_settings?.[selectedSensorObj.uid]?.target || selectedSensorDefaultTarget }}</strong></div>
                       <div><small>READING</small><strong>{{ selectedSensorObj.reading }}</strong></div>
                     </div>
+                    <div v-if="!sensorEditOpen && selectedHostSensorSeries.length" class="dashboard-grid" style="margin:16px 0">
+                      <HostMetricChart v-for="ch in selectedHostSensorSeries" :key="ch.key" :series="ch"
+                        @hover="showHostChartHover" @leave="hideGraphHover" />
+                    </div>
                   </div>
                   <template v-else>
                   <!-- 7 Requested Tabs -->
@@ -4725,6 +4833,11 @@ onBeforeUnmount(() => {
                         </div>
                       </div>
                       <div v-else class="empty-inline" style="margin-bottom:16px">Awaiting first sample reading from active sensors.</div>
+
+                      <div v-if="selectedHostSeries.length" class="dashboard-grid" style="margin:16px 0">
+                        <HostMetricChart v-for="ch in selectedHostSeries" :key="ch.key" :series="ch"
+                          @hover="showHostChartHover" @leave="hideGraphHover" />
+                      </div>
 
                       <div class="panel-title" style="margin-bottom:10px">
                         <div><small>MAPPED PROBES</small><h2>All Attached Sensors ({{ selectedDeviceSensors.length }})</h2></div>
@@ -4823,16 +4936,16 @@ onBeforeUnmount(() => {
                             </template>
                           </div>
                         </article>
-                        <article v-for="ch in selectedDeviceChannelSeries" :key="ch.name" class="panel span-6">
+                        <article v-for="ch in selectedDeviceChannelSeries" :key="ch.key" class="panel span-6">
                           <div class="panel-title">
                             <div><small>MIN {{ ch.min }} · MAX {{ ch.max }}</small><h2>{{ ch.name }}</h2></div>
                             <span>{{ ch.latest }} {{ ch.unit }}</span>
                           </div>
                           <div class="chart-box compact" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, ch.vals, ch.name.toUpperCase(), ch.unit, 'Persisted SQLite telemetry')" @mouseleave="hideGraphHover">
                             <template v-if="userSettings.graphStyle === 'Bar'">
-                              <div class="y-scale"><span>{{ ch.max }}</span><span>{{ ch.min }}</span></div>
+                              <div class="y-scale"><span>{{ ch.axisMax }}</span><span>{{ ch.axisMin }}</span></div>
                               <div class="bar-plot">
-                                <i v-for="(v, idx) in ch.vals" :key="idx" :style="{ height: `${Math.max(8, Math.round(((v - ch.min) / Math.max(0.01, ch.max - ch.min)) * 100))}%` }"></i>
+                                <i v-for="(v, idx) in ch.vals" :key="idx" :style="{ height: `${Math.max(8, Math.round(((v - ch.axisMin) / Math.max(0.01, ch.axisMax - ch.axisMin)) * 100))}%` }"></i>
                               </div>
                             </template>
                             <template v-else>
@@ -4840,8 +4953,8 @@ onBeforeUnmount(() => {
                                 <line x1="36" y1="16" x2="512" y2="16" class="chart-grid-line" />
                                 <line x1="36" y1="71" x2="512" y2="71" class="chart-grid-line" />
                                 <line x1="36" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                                <text x="30" y="20" class="chart-y-label">{{ ch.max }}</text>
-                                <text x="30" y="129" class="chart-y-label">{{ ch.min }}</text>
+                                <text x="30" y="20" class="chart-y-label">{{ ch.axisMax }}</text>
+                                <text x="30" y="129" class="chart-y-label">{{ ch.axisMin }}</text>
                                 <polygon v-if="userSettings.graphStyle === 'Area'" :points="`36,126 ${ch.polyline} 512,126`" class="chart-area-primary" />
                                 <polyline :points="ch.polyline" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
                               </svg>
@@ -5212,7 +5325,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
 
-              <div style="margin-bottom:20px">
+              <div id="host-hardware-selection" style="margin-bottom:20px">
                 <DeepDiscoveryPanel
                   :device-groups="deviceGroups"
                   :remote-probes="remoteProbes"
@@ -5221,6 +5334,9 @@ onBeforeUnmount(() => {
                   :initial-category="discoveryInitial.category"
                   :initial-snmp-version="discoveryInitial.snmpVersion"
                   :initial-snmp-username="discoveryInitial.snmpUsername"
+                  :initial-probe-id="discoveryInitial.probeId"
+                  :initial-host-hardware="discoveryInitial.hostHardware"
+                  :selected-host-inventory="selectedHostInventory"
                   :can-manage="Boolean(currentUser?.permissions?.manage_devices)"
                   @flash="flash"
                   @provisioned="async () => { await loadDevices(); await loadDeviceGroups() }"
@@ -5239,10 +5355,35 @@ onBeforeUnmount(() => {
                     OS: {{ localHostSummary.os }} · Interface: {{ localHostSummary.interface }} · MAC: {{ localHostSummary.mac || '—' }} · Probes: {{ (localHostSummary.ports || []).join(', ') }}
                   </div>
                 </div>
-                <div class="panel-actions">
-                  <button v-if="!isHostInDevices(localHostSummary.ip)" class="signal-button compact" @click="importDiscoveredDevice(localHostSummary)">+ Add This Host</button>
-                  <span v-else class="status-pill"><Check :size="12" /> In Devices</span>
+                <div v-if="localHostSensors.length" class="sensor-list">
+                  <b v-for="obj in localHostSensors.filter(o => o.kind !== 'disk' || o.selected)" :key="obj.object_id" :title="obj.name">{{ obj.kind === 'thermal' ? obj.name + ' · ' : '' }}{{ obj.detail }}</b>
                 </div>
+                <div class="panel-actions">
+                  <span v-if="isHostInDevices(localHostSummary.ip)" class="status-pill"><Check :size="12" /> In Devices</span>
+                  <button class="signal-button compact" @click="selectLocalHostSensors">Select Host Sensors</button>
+                </div>
+              </section>
+
+              <section v-if="probeHostInventory.length" class="panel" style="margin-bottom:16px">
+                <div class="panel-title">
+                  <h2>Remote Probe Hardware</h2>
+                  <button class="outline-button compact" @click="loadProbeHostInventory">Refresh Probes</button>
+                </div>
+                <details v-for="probe in probeHostInventory" :key="probe.probe_id" open style="padding:10px 0">
+                  <summary>
+                    <strong>{{ probe.name }}</strong>
+                    <span v-if="probe.host" class="mono"> · {{ probe.host.hostname }} · {{ probe.host.os_info }} · {{ probe.host.target }}</span>
+                    <span v-else> · Hardware data unavailable</span>
+                  </summary>
+                  <template v-if="probe.host">
+                    <div class="sensor-list" style="margin:8px 0">
+                      <b v-for="obj in probe.host.objects.filter(o => o.kind !== 'disk' || o.selected)" :key="obj.object_id" :title="obj.name">
+                        {{ obj.kind === 'thermal' ? obj.name + ' · ' : '' }}{{ obj.detail }}
+                      </b>
+                    </div>
+                    <button class="signal-button compact" @click="selectHostInventory(probe.host, probe.probe_id)">Select Host Sensors</button>
+                  </template>
+                </details>
               </section>
 
               <section class="table-tools">
@@ -5262,20 +5403,20 @@ onBeforeUnmount(() => {
               <section class="data-table">
                 <div class="table-row discovery-row table-head"><span>Discovered Host</span><span>IP Address</span><span>MAC Address</span><span>Detected Probes / Ports</span><span>Latency</span><span style="text-align:right">Action</span></div>
                 <div v-for="dev in discoveredDevices" :key="dev.ip" class="table-row discovery-row">
-                  <span class="device-cell"><i></i><b>{{ dev.hostname }}</b><em v-if="dev.is_local_host" class="host-self-tag">THIS HOST</em></span>
+                  <span class="device-cell"><i></i><b>{{ dev.hostname }}</b><em v-if="dev.is_local_host" class="host-self-tag">{{ dev.os || 'THIS HOST' }}</em></span>
                   <span class="mono">{{ dev.ip }}</span>
                   <span class="mono" style="font-size:10px">{{ dev.mac }}</span>
                   <span class="sensor-list"><b v-for="p in dev.ports" :key="p">{{ p }}</b></span>
                   <span class="mono" style="color:var(--lime)">{{ dev.latency }}</span>
                   <span style="text-align:right">
-                    <button v-if="!dev.added && !isHostInDevices(dev.ip)" class="signal-button compact" style="min-height:28px;padding:0 12px;font-size:10px" @click="importDiscoveredDevice(dev)">+ Import</button>
+                    <button v-if="dev.is_local_host || !isHostInDevices(dev.ip)" class="signal-button compact" style="min-height:28px;padding:0 12px;font-size:10px" @click="importDiscoveredDevice(dev)">{{ dev.is_local_host ? 'Select Sensors' : '+ Import' }}</button>
                     <span v-else class="status-pill"><Check :size="12" /> Added</span>
                   </span>
                 </div>
                 <div v-if="scanningNetwork" class="empty-state">
                   <RefreshCw :size="24" class="spin" />
                   <strong>Scanning subnet {{ scanSubnet || 'local network' }}...</strong>
-                  <span>Probing 254 addresses and checking open service ports.</span>
+                  <span>Checking host reachability and service ports.</span>
                 </div>
                 <div v-else-if="!discoveredDevices.length" class="empty-state">
                   <Search :size="24" />
@@ -5303,13 +5444,13 @@ onBeforeUnmount(() => {
               </section>
 
               <section class="metric-grid">
-                <article><div><small>CPU LOAD</small><strong>{{ systemTelemetry.cpu_percent }}<sup>%</sup></strong></div><span><Cpu :size="19" /></span><p><b>{{ systemTelemetry.cpu_cores }} Cores</b> · Active Load</p></article>
+                <article><div><small>CPU LOAD</small><strong>{{ systemTelemetry.cpu_percent ?? '—' }}<sup v-if="systemTelemetry.cpu_percent != null">%</sup></strong></div><span><Cpu :size="19" /></span><p><b>{{ systemTelemetry.cpu_cores }} Cores</b> · Active Load</p></article>
                 <article>
                   <div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : (systemTelemetry.thermal_pressure || '—') }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div>
                   <span><Thermometer :size="19" /></span>
                   <p><span style="color:var(--muted)">Status: {{ systemTelemetry.thermal_celsius > 0 ? `${systemTelemetry.thermal_status}${systemTelemetry.thermal_peak_celsius > 0 ? ` · Peak ${systemTelemetry.thermal_peak_celsius}°C` : ''}` : (systemTelemetry.thermal_status || 'Unavailable on this host') }}</span></p>
                 </article>
-                <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb.toFixed(1) }} <sup>GB used</sup></strong></div><span><Activity :size="19" /></span><p>Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GB</b> ({{ systemTelemetry.ram_percent }}% used)</p></article>
+                <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb?.toFixed(1) ?? '—' }} <sup v-if="systemTelemetry.ram_used_gb != null">GiB used</sup></strong></div><span><Activity :size="19" /></span><p v-if="systemTelemetry.ram_total_gb != null">Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GiB</b> ({{ systemTelemetry.ram_percent }}% used)</p><p v-else>RAM readings unavailable</p></article>
                 <article v-if="visibleSystemDisks.length"><div><small>PRIMARY DISK</small><strong>{{ visibleSystemDisks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ visibleSystemDisks[0].total }}</b> on <b>{{ visibleSystemDisks[0].mount }}</b></p></article>
                 <article v-else><div><small>PRIMARY DISK</small><strong>—</strong></div><span><HardDrive :size="19" /></span><p>Checking volumes...</p></article>
               </section>
@@ -5348,7 +5489,7 @@ onBeforeUnmount(() => {
                   <div class="panel-title"><div><small>INTERFACES</small><h2>Network Adapters</h2></div><span>HW STATE</span></div>
                   <div class="device-list" style="margin-top:8px">
                     <p v-if="!systemTelemetry.network_interfaces || !systemTelemetry.network_interfaces.length" class="empty-inline" style="text-align:center">{{ systemTelemetry.hostname ? 'No active network adapters detected.' : 'Loading interface data...' }}</p>
-                    <div v-for="iface in systemTelemetry.network_interfaces" :key="iface.name">
+                    <div v-for="iface in systemTelemetry.network_interfaces" :key="`${iface.name}:${iface.ip}`">
                       <div class="device-icon"><Network :size="16" /></div>
                       <div><strong>{{ iface.name }} · {{ iface.ip }}</strong><small>MAC: {{ iface.mac || '—' }}</small></div>
                       <span class="status-pill"><Check :size="12" /> Active</span>

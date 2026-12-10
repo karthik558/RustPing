@@ -1211,7 +1211,7 @@ async fn attach_device_sensor(
     let AttachDeviceSensor { kind, sensor_id, mut settings } = input.into_inner();
     validate_sensor_settings(&mut settings)?;
     let core = match kind.as_str() {
-        "core" => Some(parse_core_sensor(&sensor_id).ok_or(Status::BadRequest)?),
+        "core" => Some(probe_agent::parse_core_sensor_name(&sensor_id).ok_or(Status::BadRequest)?),
         "prtg" => {
             let spec = sensor_lab::find_sensor_by_id(&sensor_id).ok_or(Status::BadRequest)?;
             if spec.id != sensor_id {
@@ -2365,387 +2365,71 @@ async fn send_test_email(
 /// GET /system_info — returns real OS-level hardware telemetry concurrently
 #[get("/system_info")]
 async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
-    use tokio::process::Command;
-
-    let hostname_fut = async {
-        Command::new("hostname")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
-
-    let os_fut = async {
-        if cfg!(target_os = "macos") {
-            let (name_out, ver_out) = tokio::join!(
-                Command::new("sw_vers").arg("-productName").output(),
-                Command::new("sw_vers").arg("-productVersion").output()
-            );
-            let name = name_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .unwrap_or_else(|| "macOS".to_string())
-                .trim()
-                .to_string();
-            let version = ver_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            (name, version, "macOS".to_string())
-        } else if cfg!(target_os = "linux") {
-            let mut name = "Linux".to_string();
-            let mut version = String::new();
-            if let Ok(content) = tokio::fs::read_to_string("/etc/os-release").await {
-                for line in content.lines() {
-                    if line.starts_with("PRETTY_NAME=") {
-                        name = line
-                            .trim_start_matches("PRETTY_NAME=")
-                            .trim_matches('"')
-                            .to_string();
-                    }
-                    if line.starts_with("VERSION_ID=") {
-                        version = line
-                            .trim_start_matches("VERSION_ID=")
-                            .trim_matches('"')
-                            .to_string();
-                    }
-                }
-            }
-            (name, version, "Linux".to_string())
-        } else {
-            (
-                "Windows".to_string(),
-                "10+".to_string(),
-                "Windows".to_string(),
-            )
-        }
-    };
-
-    let cpu_fut = async {
-        if cfg!(target_os = "macos") {
-            let (brand_out, cores_out, usage_out) = tokio::join!(
-                Command::new("sysctl").arg("-n").arg("machdep.cpu.brand_string").output(),
-                Command::new("sysctl").arg("-n").arg("hw.logicalcpu").output(),
-                Command::new("sh")
-                    .arg("-c")
-                    .arg("top -l 1 -s 0 | grep 'CPU usage' | awk '{print $3}' | tr -d '%'")
-                    .output()
-            );
-            let brand = brand_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let cores: u32 = cores_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(4);
-            let cpu_pct: f64 = usage_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(0.0);
-            (brand, cores, cpu_pct)
-        } else {
-            let (brand_out, cores_out, usage_out) = tokio::join!(
-                Command::new("sh")
-                    .arg("-c")
-                    .arg("grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2")
-                    .output(),
-                Command::new("nproc").output(),
-                Command::new("sh")
-                    .arg("-c")
-                    .arg("top -bn1 | grep 'Cpu(s)' | awk '{print $2}' | tr -d '%us,'")
-                    .output()
-            );
-            let brand = brand_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let cores: u32 = cores_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(4);
-            let cpu_pct: f64 = usage_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(0.0);
-            (brand, cores, cpu_pct)
-        }
-    };
-
-    let ram_fut = async {
-        if cfg!(target_os = "macos") {
-            let (mem_out, vm_out) = tokio::join!(
-                Command::new("sysctl").arg("-n").arg("hw.memsize").output(),
-                Command::new("vm_stat").output()
-            );
-            let total_mb = mem_out
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.trim().parse::<u64>().ok())
-                .unwrap_or(0)
-                / 1024
-                / 1024;
-            let used_mb = if let Ok(out) = vm_out {
-                let s = String::from_utf8_lossy(&out.stdout);
-                let mut page_size: u64 = 4096;
-                let mut pages_active: u64 = 0;
-                let mut pages_wired: u64 = 0;
-                let mut pages_compressed: u64 = 0;
-                for line in s.lines() {
-                    if let Some(rest) = line.split("page size of ").nth(1) {
-                        if let Some(ps) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
-                            page_size = ps;
-                        }
-                    } else if line.contains("Pages active") {
-                        pages_active = line
-                            .split(':')
-                            .nth(1)
-                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                            .unwrap_or(0);
-                    } else if line.contains("Pages wired down") {
-                        pages_wired = line
-                            .split(':')
-                            .nth(1)
-                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                            .unwrap_or(0);
-                    } else if line.contains("Pages occupied by compressor") {
-                        pages_compressed = line
-                            .split(':')
-                            .nth(1)
-                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                            .unwrap_or(0);
-                    }
-                }
-                (pages_active + pages_wired + pages_compressed) * page_size / 1024 / 1024
-            } else {
-                0
-            };
-            (total_mb, used_mb)
-        } else {
-            let mem_out = Command::new("free").arg("-m").output().await;
-            if let Ok(out) = mem_out {
-                let s = String::from_utf8_lossy(&out.stdout);
-                let mem_line = s.lines().nth(1).unwrap_or("");
-                let parts: Vec<&str> = mem_line.split_whitespace().collect();
-                let total = parts.get(1).and_then(|v| v.parse().ok()).unwrap_or(0u64);
-                let used = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(0u64);
-                (total, used)
-            } else {
-                (8192, 4096)
-            }
-        }
-    };
-
-    let disks_fut = async {
-        let df_out = Command::new("df").arg("-H").output().await;
-        let mut disks: Vec<serde_json::Value> = vec![];
-        if let Ok(out) = df_out {
-            let s = String::from_utf8_lossy(&out.stdout);
-            for line in s.lines().skip(1) {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 6 {
-                    let fs = parts[0];
-                    let total = parts[1];
-                    let used = parts[2];
-                    let mount = parts[parts.len() - 1];
-                    if fs.starts_with('/') || mount.starts_with('/') {
-                        let pct_str = parts.get(4).unwrap_or(&"0%").trim_end_matches('%');
-                        let pct: f64 = pct_str.parse().unwrap_or(0.0);
-                        disks.push(json!({
-                            "mount": mount,
-                            "label": format!("{} ({})", mount, fs.split('/').last().unwrap_or(fs)),
-                            "total": total,
-                            "used": used,
-                            "percent": pct
-                        }));
-                    }
-                }
-            }
-        }
-        disks
-    };
-
-    let thermal_fut = host_probe::collect_host_thermal();
-
-    let ifaces_fut = async {
-        let mut ifaces: Vec<serde_json::Value> = vec![];
-        if cfg!(target_os = "macos") {
-            if let Ok(out) = Command::new("ifconfig").output().await {
-                let s = String::from_utf8_lossy(&out.stdout);
-                let mut current_if = String::new();
-                let mut current_ip = String::new();
-                let mut current_mac = String::new();
-                for line in s.lines() {
-                    if !line.starts_with('\t') && !line.starts_with(' ') && line.contains(':') {
-                        if !current_if.is_empty() && (!current_ip.is_empty() || !current_mac.is_empty()) {
-                            ifaces.push(json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}));
-                        }
-                        current_if = line.split(':').next().unwrap_or("").to_string();
-                        current_ip = String::new();
-                        current_mac = String::new();
-                    } else if line.trim_start().starts_with("inet ") && !line.contains("inet6") {
-                        current_ip = line
-                            .trim_start()
-                            .trim_start_matches("inet ")
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or("")
-                            .to_string();
-                    } else if line.trim_start().starts_with("ether ") {
-                        current_mac = line
-                            .trim_start()
-                            .trim_start_matches("ether ")
-                            .trim()
-                            .to_string();
-                    }
-                }
-                if !current_if.is_empty() {
-                    ifaces.push(json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}));
-                }
-            }
-        } else if let Ok(out) = Command::new("sh")
-            .arg("-c")
-            .arg("ip addr show 2>/dev/null | grep -E '^[0-9]+:|inet '")
-            .output()
-            .await
-        {
-            let s = String::from_utf8_lossy(&out.stdout);
-            let mut name = String::new();
-            for line in s.lines() {
-                if line.contains(": <") {
-                    name = line.split(':').nth(1).unwrap_or("").trim().to_string();
-                } else if line.trim().starts_with("inet ") {
-                    let ip = line
-                        .trim()
-                        .trim_start_matches("inet ")
-                        .split('/')
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
-                    ifaces.push(json!({"name": name.clone(), "ip": ip, "mac": "—", "speed": "—"}));
-                }
-            }
-        }
-        ifaces.dedup_by(|a, b| a["name"] == b["name"]);
-        ifaces
-            .into_iter()
-            .filter(|i| !i["ip"].as_str().unwrap_or("").is_empty())
-            .collect::<Vec<_>>()
-    };
-
-    let uptime_fut = async {
-        Command::new("uptime")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
-
-    let (
-        hostname,
-        (os_name, os_version, os_type),
-        (cpu_brand, cpu_cores, cpu_percent),
-        (ram_total_mb, ram_used_mb),
-        disks,
-        thermal,
-        ifaces_filtered,
-        uptime_str,
-    ) = tokio::join!(
-        hostname_fut,
-        os_fut,
-        cpu_fut,
-        ram_fut,
-        disks_fut,
-        thermal_fut,
-        ifaces_fut,
-        uptime_fut
+    let (hostname, facts, telemetry, interfaces) = tokio::join!(
+        host_probe::local_hostname(),
+        host_probe::host_platform_facts(),
+        host_probe::collect_host_telemetry(),
+        host_probe::collect_local_interfaces(),
     );
-
-    let ram_total_gb = (ram_total_mb as f64) / 1024.0;
-    let ram_used_gb = (ram_used_mb as f64) / 1024.0;
-    let ram_percent = if ram_total_mb > 0 {
-        (ram_used_mb as f64 / ram_total_mb as f64 * 100.0).round()
-    } else {
-        0.0
-    };
-
+    let gib = |bytes: u64| (bytes as f64 / 1_073_741_824.0 * 100.0).round() / 100.0;
+    let disks: Vec<_> = telemetry.volumes.iter().map(|v| json!({
+        "mount": v.mount,
+        "label": v.label,
+        "total": format!("{:.2} GiB", gib(v.total_bytes)),
+        "used": format!("{:.2} GiB", gib(v.used_bytes)),
+        "percent": v.percent,
+        "primary": v.primary,
+    })).collect();
+    let uptime = telemetry.uptime_secs.map(|seconds| {
+        format!("{}d {}h {}m", seconds / 86_400, (seconds / 3600) % 24, (seconds / 60) % 60)
+    });
+    let thermal = &telemetry.thermal;
     Json(json!({
         "hostname": hostname,
-        "os_name": os_name,
-        "os_version": os_version,
-        "os_type": os_type,
-        "cpu_brand": cpu_brand,
-        "cpu_cores": cpu_cores,
-        "cpu_percent": (cpu_percent * 10.0).round() / 10.0,
+        "os_name": facts.0,
+        "os_version": facts.1,
+        "os_type": host_probe::local_os(),
+        "cpu_brand": facts.2,
+        "cpu_cores": std::thread::available_parallelism().ok().map(|n| n.get()),
+        "cpu_percent": telemetry.cpu_percent,
         "thermal_celsius": thermal.celsius,
         "thermal_peak_celsius": thermal.peak_celsius,
         "thermal_status": thermal.status,
         "thermal_pressure": thermal.pressure,
         "thermal_sensors": thermal.sensors,
-        "ram_total_gb": (ram_total_gb * 100.0).round() / 100.0,
-        "ram_used_gb": (ram_used_gb * 100.0).round() / 100.0,
-        "ram_percent": ram_percent,
+        "ram_total_gb": telemetry.memory.as_ref().map(|m| gib(m.total_bytes)),
+        "ram_used_gb": telemetry.memory.as_ref().map(|m| gib(m.used_bytes)),
+        "ram_percent": telemetry.memory.as_ref().map(host_probe::HostMemory::percent),
         "disks": disks,
-        "network_interfaces": ifaces_filtered,
-        "uptime": uptime_str
+        "network_interfaces": interfaces,
+        "uptime": uptime,
     }))
 }
 
-/// Cross-platform helper to detect local /24 subnet prefix (e.g., "10.21.0.")
-fn detect_local_subnet_prefix_sync() -> Option<String> {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(std::net::SocketAddr::V4(addr)) = sock.local_addr() {
-                let octets = addr.ip().octets();
-                if octets[0] != 127 {
-                    return Some(format!("{}.{}.{}.", octets[0], octets[1], octets[2]));
-                }
-            }
-        }
-    }
-    None
+async fn detect_local_subnet_cidr() -> String {
+    let interfaces = host_probe::collect_local_interfaces().await;
+    host_probe::pick_primary_lan_interface(&interfaces)
+        .and_then(|i| Some((i.ip.parse::<std::net::Ipv4Addr>().ok()?, i.prefix.unwrap_or(24))))
+        .map(|(ip, prefix)| {
+            let prefix = prefix.min(32);
+            let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
+            let network = std::net::Ipv4Addr::from(u32::from(ip) & mask);
+            format!("{network}/{prefix}")
+        })
+        .unwrap_or_else(|| "192.168.1.0/24".into())
 }
 
-async fn detect_local_subnet_prefix_async() -> String {
-    if let Some(p) = detect_local_subnet_prefix_sync() {
-        return p;
-    }
-    let ifaces = host_probe::collect_local_interfaces().await;
-    if let Some(primary) = host_probe::pick_primary_lan_interface(&ifaces) {
-        if let Ok(v4) = primary.ip.parse::<std::net::Ipv4Addr>() {
-            let o = v4.octets();
-            return format!("{}.{}.{}.", o[0], o[1], o[2]);
-        }
-    }
-    "192.168.1.".to_string()
-}
-
-/// GET /detect_subnet — returns detected local /24 CIDR and host summary
+/// GET /detect_subnet — returns the local interface's IPv4 CIDR and hardware inventory.
 #[get("/detect_subnet")]
 async fn detect_subnet(_auth: ManageDevices) -> Json<serde_json::Value> {
-    let (prefix, local_host) = tokio::join!(
-        detect_local_subnet_prefix_async(),
-        host_probe::detect_local_host_summary(),
+    let (subnet, inventory) = tokio::join!(
+        detect_local_subnet_cidr(),
+        host_probe::collect_host_inventory(),
     );
     Json(json!({
-        "subnet": format!("{}0/24", prefix),
-        "local_host": local_host
+        "subnet": subnet,
+        "local_host": inventory.identity,
+        "host_sensors": discovery::discover_host_hardware(&inventory),
     }))
 }
 
@@ -2778,7 +2462,7 @@ async fn scan_network(
 
     let autodetect_needed = subnet.as_deref().unwrap_or("").trim().is_empty();
     let autodetect_prefix = if autodetect_needed {
-        detect_local_subnet_prefix_async().await
+        detect_local_subnet_cidr().await
     } else {
         String::new()
     };
@@ -2816,17 +2500,19 @@ async fn scan_network(
         }
         map
     };
-    let (mut arp_macs, local_ifaces, local_host) = tokio::join!(
+    let (mut arp_macs, local_ifaces, inventory) = tokio::join!(
         arp_fut,
         host_probe::collect_local_interfaces(),
-        host_probe::detect_local_host_summary(),
+        host_probe::collect_host_inventory(),
     );
+    let host_sensors = discovery::discover_host_hardware(&inventory);
+    let local_host = inventory.identity;
 
     let mut local_ips: std::collections::HashSet<String> = std::collections::HashSet::new();
     for iface in &local_ifaces {
         local_ips.insert(iface.ip.clone());
         if iface.mac != "—" {
-            arp_macs.entry(iface.ip.clone()).or_insert_with(|| iface.mac.clone());
+            arp_macs.insert(iface.ip.clone(), iface.mac.clone());
         }
     }
     let local_hostname = local_host.hostname.clone();
@@ -3023,6 +2709,7 @@ async fn scan_network(
                 "mac": mac,
                 "ports": ports,
                 "is_local_host": is_local,
+                "os": is_local.then(host_probe::local_os),
                 "latency": format!("{} ms", rtt_ms)
             })
         }));
@@ -3052,6 +2739,7 @@ async fn scan_network(
             "subnet": exec_res.scope.normalized_cidr,
             "scope": exec_res.scope,
             "local_host": local_host,
+            "host_sensors": host_sensors,
             "cancelled": exec_res.cancelled,
             "probed_count": exec_res.probed_count,
             "ipv6_supported": false,
@@ -5077,6 +4765,7 @@ struct ProbeHeartbeatReq {
     oldest_queued_age_secs: u64,
     #[serde(default)]
     version: Option<String>,
+    host_inventory: Option<host_probe::HostInventory>,
 }
 fn default_probe_status() -> String {
     "online".to_string()
@@ -5111,6 +4800,9 @@ async fn probe_heartbeat_api(
             req.oldest_queued_age_secs,
             ver,
         );
+        if let Some(inventory) = &req.host_inventory {
+            db.save_probe_host_inventory(&p.id, inventory).map_err(|_| Status::InternalServerError)?;
+        }
         p.discarded_count = req.discarded_count;
         p.oldest_queued_age_secs = req.oldest_queued_age_secs;
         return Ok(Json(p));
@@ -5209,14 +4901,41 @@ async fn post_probe_results_api(
     })))
 }
 
+#[get("/api/discovery/probe-hosts")]
+fn list_probe_host_hardware_api(
+    _auth: ManageDevices,
+    db: &State<Database>,
+) -> Result<Json<Vec<serde_json::Value>>, Status> {
+    let probes = db.get_remote_probes().map_err(|_| Status::InternalServerError)?;
+    let mut hosts = Vec::with_capacity(probes.len());
+    for probe in probes {
+        let inventory = db.get_probe_host_inventory(&probe.id).map_err(|_| Status::InternalServerError)?;
+        hosts.push(json!({
+            "probe_id": probe.id,
+            "name": probe.name,
+            "location": probe.location,
+            "host": inventory.as_ref().map(discovery::host_hardware_result),
+        }));
+    }
+    Ok(Json(hosts))
+}
+
 #[post("/api/discovery/inspect", data = "<req>")]
 async fn inspect_deep_discovery_api(
     _auth: ManageDevices,
     req: Json<discovery::DeepDiscoveryRequest>,
     db: &State<Database>,
-) -> Json<models::DeepDiscoveryResult> {
+) -> Result<Json<models::DeepDiscoveryResult>, Status> {
+    if req.host_hardware {
+        let inventory = match req.probe_id.as_deref().filter(|id| !id.is_empty() && *id != "local") {
+            Some(id) => db.get_probe_host_inventory(id).map_err(|_| Status::InternalServerError)?
+                .ok_or(Status::ServiceUnavailable)?,
+            None => host_probe::collect_host_inventory().await,
+        };
+        return Ok(Json(discovery::host_hardware_result(&inventory)));
+    }
     let tpls = db.get_device_templates().unwrap_or_default();
-    Json(discovery::run_deep_discovery(&req, &tpls).await)
+    Ok(Json(discovery::run_deep_discovery(&req, &tpls).await))
 }
 
 #[derive(Deserialize, Default)]
@@ -5240,31 +4959,6 @@ struct ProvisionDiscoveryReq {
     insecure_tls: bool,
     create_child_vms: bool,
     objects: Vec<DiscoveredObject>,
-}
-
-fn parse_core_sensor(name: &str) -> Option<SensorType> {
-    match name {
-        "Ping" => Some(SensorType::Ping),
-        "Http" => Some(SensorType::Http),
-        "Https" => Some(SensorType::Https),
-        "Bandwidth" => Some(SensorType::Bandwidth),
-        "Port" => Some(SensorType::Port),
-        "Snmp" => Some(SensorType::Snmp),
-        "SslCert" => Some(SensorType::SslCert),
-        "Dns" => Some(SensorType::Dns),
-        "Database" => Some(SensorType::Database),
-        "Ssh" => Some(SensorType::Ssh),
-        "Smtp" => Some(SensorType::Smtp),
-        "Ntp" => Some(SensorType::Ntp),
-        "Ftp" => Some(SensorType::Ftp),
-        "Jitter" => Some(SensorType::Jitter),
-        "HttpLatency" => Some(SensorType::HttpLatency),
-        "PacketLoss" => Some(SensorType::PacketLoss),
-        "CpuLoad" => Some(SensorType::CpuLoad),
-        "DiskSpace" => Some(SensorType::DiskSpace),
-        "WebSocket" => Some(SensorType::WebSocket),
-        _ => None,
-    }
 }
 
 fn sanitize_attachment_obj_token(raw: &str) -> String {
@@ -5301,6 +4995,27 @@ async fn provision_discovered_objects_api(
     if req.ip.trim().is_empty() || req.device_name.trim().is_empty() {
         return Err(Status::BadRequest);
     }
+    let native_objects: Vec<_> = req.objects.iter().filter(|obj| obj.selected
+        && obj.recommended_sensor_kind == "core"
+        && probe_agent::parse_core_sensor_name(&obj.recommended_sensor_id).is_some_and(SensorType::is_native_host)
+    ).collect();
+    let native_probe = if native_objects.is_empty() {
+        None
+    } else {
+        let owner = req.probe_id.as_deref().filter(|id| !id.is_empty()).unwrap_or("local");
+        let inventory = if owner == "local" {
+            host_probe::collect_host_inventory().await
+        } else {
+            db.get_probe_host_inventory(owner).map_err(|_| Status::InternalServerError)?
+                .ok_or(Status::ServiceUnavailable)?
+        };
+        let same_host = req.ip.trim() == inventory.identity.ip
+            || (owner == "local" && host_probe::is_local_target(&discovery::clean_host(&req.ip)).await);
+        if !same_host || native_objects.iter().any(|obj| obj.target != inventory.identity.hostname) {
+            return Err(Status::Conflict);
+        }
+        Some(owner.to_string())
+    };
     let mut core_sensors: Vec<SensorType> = Vec::new();
     let mut prtg_sensors: Vec<String> = Vec::new();
     let mut new_instances: Vec<SensorAttachment> = Vec::new();
@@ -5313,7 +5028,7 @@ async fn provision_discovered_objects_api(
             continue;
         }
         if obj.recommended_sensor_kind == "core" {
-            if let Some(st) = parse_core_sensor(&obj.recommended_sensor_id) {
+            if let Some(st) = probe_agent::parse_core_sensor_name(&obj.recommended_sensor_id) {
                 if !core_sensors.contains(&st) {
                     core_sensors.push(st);
                 }
@@ -5381,7 +5096,16 @@ async fn provision_discovered_objects_api(
         .device_id
         .as_deref()
         .and_then(|id| locked.iter().find(|d| d.id.as_deref() == Some(id)).cloned())
-        .or_else(|| locked.iter().find(|d| d.name == req.device_name.trim()).cloned());
+        .or_else(|| locked.iter().find(|d| d.name == req.device_name.trim()).cloned())
+        .or_else(|| native_probe.as_deref().and_then(|probe| locked.iter().find(|d| {
+            d.ip == req.ip.trim() && d.probe_id.as_deref().unwrap_or("local") == probe
+        })).cloned());
+    if let (Some(existing), Some(owner)) = (&existing, &native_probe) {
+        if existing.ip != req.ip.trim() || existing.probe_id.as_deref().is_some_and(|id| id != owner) {
+            return Err(Status::Conflict);
+        }
+    }
+
 
     let mut dev = if let Some(mut ex) = existing {
         // Seed legacy instances first before merging discovered attachments so nothing gets lost
@@ -5447,6 +5171,10 @@ async fn provision_discovered_objects_api(
         }
     };
 
+    if let Some(owner) = native_probe {
+        dev.probe_id = Some(owner);
+        dev.probe_policy = Some("pinned".into());
+    }
     let saved_id = db.save_device(&dev).map_err(|_| Status::InternalServerError)?;
     dev.id = Some(saved_id.clone());
     if let Some(slot) = locked.iter_mut().find(|d| d.id.as_deref() == Some(&saved_id)) {
@@ -6161,13 +5889,18 @@ async fn get_device_channel_history_api(
     } else if !auth.0.allowed_sites.is_empty() {
         return Err(Status::Forbidden);
     }
+    let history_limit = if resolved.as_ref().is_some_and(|d| d.sensors.iter().any(|s| s.is_native_host())) {
+        800
+    } else {
+        120
+    };
     let resolved_id = resolved.and_then(|d| d.id);
     Ok(Json(
         db.get_channel_samples_for_device_id(
             resolved_id.as_deref(),
             device_name,
             channel,
-            120,
+            history_limit,
         )
         .unwrap_or_default(),
     ))
@@ -6981,26 +6714,28 @@ async fn probe_single_device_api(
         }
         (dev.clone(), locked.len())
     };
-    let probes: Vec<(String, String)> = dev
-        .effective_attachments()
-        .into_iter()
-        .filter_map(|att| {
-            let sid = if att.kind == "prtg" {
-                att.sensor_id
-            } else {
-                let st = serde_json::from_str::<SensorType>(&format!("\"{}\"", att.sensor_id)).ok()?;
-                probe_agent::map_core_sensor_to_catalog_id(st).to_string()
-            };
-            Some((att.id, sid))
-        })
-        .collect();
+    let attachments = dev.effective_attachments();
+    let has_native = attachments.iter().any(|att| att.kind == "core"
+        && probe_agent::parse_core_sensor_name(&att.sensor_id).is_some_and(SensorType::is_native_host));
+    if has_native && probe_agent::resolve_device_owner(&dev, &db.get_remote_probes().unwrap_or_default()) != "local" {
+        return Err(Status::Conflict);
+    }
 
+    let cfg = probe_agent::device_to_probe_config(&dev);
     let stores_ref = stores.inner();
-    let futs = probes.into_iter().filter_map(|(key, sid)| {
+    let futs = attachments.into_iter().filter_map(|att| {
+        let key = att.id;
         let settings = dev.sensor_settings.get(&key);
         if settings.is_some_and(|settings| settings.paused) {
             return None;
         }
+        let core = if att.kind == "core" {
+            Some(probe_agent::parse_core_sensor_name(&att.sensor_id)?)
+        } else {
+            None
+        };
+        let sid = core.map(probe_agent::map_core_sensor_to_catalog_id)
+            .unwrap_or(&att.sensor_id).to_string();
         let target = settings
             .and_then(|settings| settings.target.clone())
             .unwrap_or_else(|| {
@@ -7052,9 +6787,40 @@ async fn probe_single_device_api(
             allow_opt_in: true,
             ..Default::default()
         };
+        let cfg = &cfg;
         Some(async move {
-            let result = sensor_lab::run_sensor_probe(&req, stores_ref, total_devices).await;
-            (result, key)
+            if let Some(sensor) = core.filter(|sensor| sensor.is_native_host()) {
+                let start = std::time::Instant::now();
+                let result = probe_agent::execute_core_sensor_instance(cfg, sensor, &key, settings).await;
+                let status = if result.status == "Warning" {
+                    sensor_lab::ProbeStatus::Warning
+                } else {
+                    sensor_lab::ProbeStatus::Up
+                };
+                let channels = result.channels.iter().map(|ch| sensor_lab::ChannelMetric {
+                    name: ch.channel_name.clone(),
+                    value: ch.numeric_value.map(|v| v.to_string()).unwrap_or_else(|| "Unavailable".into()),
+                    numeric_value: ch.numeric_value,
+                    unit: ch.unit.clone(),
+                    status: status.clone(),
+                }).collect();
+                let probe = sensor_lab::SensorProbeResult {
+                    sensor_id: att.sensor_id.clone(),
+                    sensor_name: settings.and_then(|s| s.label.clone()).unwrap_or(att.sensor_id),
+                    adapter: sensor_lab::CollectorAdapter::InternalCustom,
+                    target: req.target,
+                    status,
+                    summary: result.reading_text,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    channels,
+                    error_kind: None,
+                    timestamp_utc: chrono::Utc::now().to_rfc3339(),
+                };
+                (probe, key, Some(result.channels))
+            } else {
+                let result = sensor_lab::run_sensor_probe(&req, stores_ref, total_devices).await;
+                (result, key, None)
+            }
         })
     });
     let results_raw = futures::future::join_all(futs).await;
@@ -7062,6 +6828,7 @@ async fn probe_single_device_api(
     let ts_local = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let mut any_up = false;
     let mut any_down = false;
+    let mut any_warning = false;
     let mut ping_msg = "N/A".to_string();
     let mut http_msg = "N/A".to_string();
     let mut ping_status_opt: Option<String> = None;
@@ -7084,10 +6851,13 @@ async fn probe_single_device_api(
     let mut sensor_readings = dev.sensor_readings.clone();
 
     let mut results = Vec::with_capacity(results_raw.len());
-    for (probe, key) in results_raw {
+    for (probe, key, native_channels) in results_raw {
         match probe.status {
             sensor_lab::ProbeStatus::Up => any_up = true,
-            sensor_lab::ProbeStatus::Warning => any_up = true,
+            sensor_lab::ProbeStatus::Warning => {
+                any_up = true;
+                any_warning = true;
+            }
             sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable => any_down = true,
             _ => {}
         }
@@ -7096,15 +6866,18 @@ async fn probe_single_device_api(
             .first()
             .map(|c| format!("{} {}", c.value, c.unit).trim().to_string())
             .filter(|s| !s.is_empty());
-        let reading_text = match probe.status {
-            sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable => {
-                format!("Down · {}", probe.summary)
+        let reading_text = if native_channels.is_some() {
+            probe.summary.clone()
+        } else {
+            match probe.status {
+                sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable => {
+                    format!("Down · {}", probe.summary)
+                }
+                sensor_lab::ProbeStatus::Warning => format!("Warning · {}", probe.summary),
+                _ => first_ch_str
+                    .map(|m| format!("Up · {m}"))
+                    .unwrap_or_else(|| format!("Up · {}", probe.summary)),
             }
-            sensor_lab::ProbeStatus::Warning => format!("Warning · {}", probe.summary),
-            _ => first_ch_str
-                .clone()
-                .map(|m| format!("Up · {m}"))
-                .unwrap_or_else(|| format!("Up · {}", probe.summary)),
         };
         sensor_readings.insert(key.clone(), reading_text.clone());
 
@@ -7147,24 +6920,36 @@ async fn probe_single_device_api(
             _ => {}
         }
 
-        for ch in &probe.channels {
-            if let Some(v) = ch.numeric_value {
-                let st = if matches!(probe.status, sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable) {
-                    "Down"
-                } else {
-                    "Up"
-                };
-                let _ = db.add_channel_sample_for_device(
-                    Some(id),
-                    &dev.name,
-                    &format!("{}:{}", dev.sensor_settings.get(&key).and_then(|s| s.label.as_deref()).unwrap_or(&key), ch.name),
-                    v,
-                    &ch.unit,
-                    st,
-                    &ts_iso,
-                );
-                if matches!(key.as_str(), "core:Bandwidth" | "core:Snmp") && ch.unit.to_ascii_lowercase().contains("mbps") {
-                    bw_mbps = Some(v);
+        if let Some(channels) = native_channels {
+            for ch in channels {
+                if let Some(value) = ch.numeric_value {
+                    let _ = db.add_channel_sample_detailed(
+                        Some(id), Some(&ch.attachment_id), Some(&ch.channel_id), &dev.name,
+                        &ch.channel_name, value, None, &ch.unit, &ch.status, &ch.quality,
+                        Some("local"), &ts_iso, Some(&ch.observed_at_utc),
+                    );
+                }
+            }
+        } else {
+            for ch in &probe.channels {
+                if let Some(v) = ch.numeric_value {
+                    let st = if matches!(probe.status, sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable) {
+                        "Down"
+                    } else {
+                        "Up"
+                    };
+                    let _ = db.add_channel_sample_for_device(
+                        Some(id),
+                        &dev.name,
+                        &format!("{}:{}", dev.sensor_settings.get(&key).and_then(|s| s.label.as_deref()).unwrap_or(&key), ch.name),
+                        v,
+                        &ch.unit,
+                        st,
+                        &ts_iso,
+                    );
+                    if matches!(key.as_str(), "core:Bandwidth" | "core:Snmp") && ch.unit.to_ascii_lowercase().contains("mbps") {
+                        bw_mbps = Some(v);
+                    }
                 }
             }
         }
@@ -7177,7 +6962,7 @@ async fn probe_single_device_api(
     if !results.is_empty() && !dev.paused {
         let health = if any_down && !any_up {
             "Down"
-        } else if any_down || matches!(dev.health_status.as_deref(), Some("Warning")) {
+        } else if any_down || any_warning {
             "Warning"
         } else {
             "Up"
@@ -7364,6 +7149,7 @@ fn build_rocket_with_scheduler(
                 scan_network,
                 cancel_network_scan,
                 inspect_deep_discovery_api,
+                list_probe_host_hardware_api,
                 provision_discovered_objects_api,
                 get_sensor_catalog,
                 get_test_presets,
@@ -7883,6 +7669,107 @@ mod e2e_tests {
             .dispatch()
             .await;
         assert_eq!(response.status(), Status::Ok);
+    }
+
+    #[rocket::async_test]
+    async fn native_host_onboarding_collects_and_persists_selected_channels() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        let response = client.post("/api/discovery/inspect")
+            .json(&json!({"host_hardware": true}))
+            .dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let mut inventory: models::DeepDiscoveryResult = response.into_json().await.unwrap();
+        assert_eq!(inventory.os_info, host_probe::local_os());
+        assert!(!inventory.hostname.is_empty());
+        let disk = inventory.objects.iter().find(|obj| {
+            obj.recommended_sensor_id == "HostDisk" && obj.selected
+        }).expect("primary volume reported").param.clone();
+        let mut exposed_thermal = 0;
+        for object in &mut inventory.objects {
+            let thermal = object.recommended_sensor_id == "HostThermal"
+                && object.selected && exposed_thermal < 2;
+            exposed_thermal += usize::from(thermal);
+            object.selected = thermal
+                || matches!(object.recommended_sensor_id.as_str(), "HostCpu" | "HostMemory" | "HostUptime")
+                || (object.recommended_sensor_id == "HostDisk" && object.param == disk);
+        }
+        let expected = 4 + exposed_thermal;
+
+        let provision = json!({
+            "device_name": "Native host validation",
+            "ip": inventory.target,
+            "category": "Servers",
+            "objects": inventory.objects,
+        });
+        let response = client.post("/api/discovery/provision").json(&provision).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let result: serde_json::Value = response.into_json().await.unwrap();
+        let id = result["device_id"].as_str().unwrap();
+        let response = client.post("/api/discovery/provision").json(&provision).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+
+        let dev: ModelDevice = client.get("/devices").dispatch().await.into_json::<Vec<ModelDevice>>()
+            .await.unwrap().into_iter().find(|d| d.id.as_deref() == Some(id)).unwrap();
+        assert_eq!(dev.effective_attachments().len(), expected);
+        assert_eq!(dev.probe_id.as_deref(), Some("local"));
+        let observed = probe_agent::execute_probe_device_checks_with_interval(
+            &probe_agent::device_to_probe_config(&dev),
+            &sensor_lab::SensorRuntimeStores::new(), 1, Some(5.0),
+        ).await;
+        assert_eq!(observed.channel_readings.len(), expected);
+        assert!(observed.channel_readings.iter().all(|reading| reading.numeric_value.is_some()),
+            "{:?}", observed.channel_readings);
+
+        let response = client.post(format!("/devices/{id}/probe")).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let response = client.get(format!("/api/analytics/device-history/{id}")).dispatch().await;
+        let channels: Vec<serde_json::Value> = response.into_json().await.unwrap();
+        assert_eq!(channels.len(), expected);
+        assert!(channels.iter().all(|ch| ch["attachment_id"].as_str().is_some()
+            && ch["channel_id"].as_str().is_some() && ch["value"].is_number()));
+    }
+
+    #[rocket::async_test]
+    async fn native_host_probe_inventory_is_scoped_to_the_selected_probe() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        let mut inventory = host_probe::collect_host_inventory().await;
+        inventory.identity.hostname = "remote-lab".into();
+        inventory.identity.ip = "192.0.2.55".into();
+        inventory.telemetry.thermal.sensors = vec![host_probe::ThermalSensorReading {
+            name: "CPU Package".into(), celsius: 91.0,
+        }];
+        inventory.telemetry.thermal.pressure.clear();
+        let heartbeat = json!({
+            "id": "test-probe", "name": "Test Probe", "location": "Lab",
+            "host_inventory": inventory,
+        });
+        let response = client.post("/api/probes/heartbeat").json(&heartbeat).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let response = client.get("/api/discovery/probe-hosts").dispatch().await;
+        let probes: Vec<serde_json::Value> = response.into_json().await.unwrap();
+        assert_eq!(probes[0]["host"]["hostname"], "remote-lab");
+        let request = json!({"host_hardware": true, "probe_id": "test-probe"});
+        let response = client.post("/api/discovery/inspect").json(&request).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let inventory: models::DeepDiscoveryResult = response.into_json().await.unwrap();
+        assert_eq!(inventory.hostname, "remote-lab");
+        let thermal = inventory.objects.iter().find(|o| o.name == "CPU Package").unwrap();
+        assert_eq!(thermal.status, "warning");
+        assert!(thermal.detail.contains("91.0 °C"));
+        let payload = json!({
+            "device_name":"remote-lab", "ip": inventory.target, "probe_id":"test-probe",
+            "objects":[thermal],
+        });
+        let response = client.post("/api/discovery/provision").json(&payload).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let result: serde_json::Value = response.into_json().await.unwrap();
+        let id = result["device_id"].as_str().unwrap();
+        assert_eq!(client.post(format!("/devices/{id}/probe")).dispatch().await.status(), Status::Conflict);
+        let mut wrong_probe = payload;
+        wrong_probe["probe_id"] = json!("local");
+        assert_eq!(client.post("/api/discovery/provision").json(&wrong_probe).dispatch().await.status(), Status::Conflict);
     }
 
     #[rocket::async_test]

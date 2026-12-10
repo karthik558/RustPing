@@ -4,19 +4,22 @@
 //! TLS certificates, and service ports, then converts them into ready-to-monitor sensors.
 
 use crate::enterprise_protocols::{extract_xml_tags, run_winrm_wql};
-use crate::models::{DeepDiscoveryResult, DeviceTemplate, DiscoveredObject};
+use crate::host_probe::{self, HostInventory};
+use crate::models::{DeepDiscoveryResult, DeviceTemplate, DiscoveredObject, SensorType};
 use crate::snmpv3::{discover_snmp_inventory, SnmpCredentials, SnmpVersion};
 use chrono::Utc;
 use serde::Deserialize;
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::process::Command;
+use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct DeepDiscoveryRequest {
     pub target: String,
+    pub host_hardware: bool,
+    pub probe_id: Option<String>,
     pub port: Option<u16>,
     pub snmp_version: Option<String>,
     pub community: Option<String>,
@@ -35,20 +38,15 @@ pub struct DeepDiscoveryRequest {
     pub insecure_tls: bool,
 }
 
-fn clean_host(input: &str) -> String {
+pub(crate) fn clean_host(input: &str) -> String {
     let s = input.trim();
-    let no_scheme = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-        .unwrap_or(s);
-    no_scheme
-        .split('/')
-        .next()
-        .unwrap_or(no_scheme)
-        .split(':')
-        .next()
-        .unwrap_or(no_scheme)
-        .to_string()
+    if let Ok(ip) = s.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        return ip.to_string();
+    }
+    let url = if s.contains("://") { s.to_string() } else { format!("http://{s}") };
+    reqwest::Url::parse(&url).ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_string()))
+        .unwrap_or_default()
 }
 
 fn build_client(url: &str, insecure_tls: bool) -> Option<reqwest::Client> {
@@ -64,95 +62,68 @@ fn build_client(url: &str, insecure_tls: bool) -> Option<reqwest::Client> {
 }
 
 async fn tcp_open(host: &str, port: u16) -> bool {
-    timeout(Duration::from_millis(450), TcpStream::connect(format!("{host}:{port}")))
+    timeout(Duration::from_millis(450), TcpStream::connect((host, port)))
         .await
         .ok()
         .and_then(|r| r.ok())
         .is_some()
 }
 
-async fn discover_local_interfaces_and_disks(
-    host: &str,
-    objects: &mut Vec<DiscoveredObject>,
-) {
-    // Enumerate local host network interfaces
-    if cfg!(target_os = "macos") {
-        if let Ok(Ok(out)) = timeout(Duration::from_secs(2), Command::new("ifconfig").output()).await {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                if !line.starts_with('\t') && !line.starts_with(' ') && line.contains(": flags=") {
-                    if let Some((name, rest)) = line.split_once(':') {
-                        let n = name.trim();
-                        if n.starts_with("en") || n.starts_with("bridge") || n.starts_with("utun") {
-                            let up = rest.contains("UP") || rest.contains("RUNNING");
-                            objects.push(DiscoveredObject {
-                                object_id: format!("iface:local:{n}"),
-                                kind: "interface".into(),
-                                name: format!("Interface {n}"),
-                                status: if up { "up".into() } else { "down".into() },
-                                detail: format!("Local OS network interface {n}"),
-                                metric_hint: "Mbps ingress/egress".into(),
-                                recommended_sensor_kind: "core".into(),
-                                recommended_sensor_id: "Bandwidth".into(),
-                                port: Some(161),
-                                target: host.to_string(),
-                                param: Some(n.to_string()),
-                                selected: n.starts_with("en"),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    } else if cfg!(target_os = "linux") {
-        if let Ok(mut rd) = tokio::fs::read_dir("/sys/class/net").await {
-            while let Ok(Some(ent)) = rd.next_entry().await {
-                let n = ent.file_name().to_string_lossy().to_string();
-                if n != "lo" {
-                    objects.push(DiscoveredObject {
-                        object_id: format!("iface:local:{n}"),
-                        kind: "interface".into(),
-                        name: format!("Interface {n}"),
-                        status: "up".into(),
-                        detail: format!("Linux network interface {n}"),
-                        metric_hint: "Mbps".into(),
-                        recommended_sensor_kind: "core".into(),
-                        recommended_sensor_id: "Bandwidth".into(),
-                        port: Some(161),
-                        target: host.to_string(),
-                        param: Some(n),
-                        selected: true,
-                    });
-                }
-            }
-        }
+pub fn discover_host_hardware(inventory: &HostInventory) -> Vec<DiscoveredObject> {
+    let telemetry = &inventory.telemetry;
+    let mut objects = Vec::new();
+    let mut add = |key: &str, kind: &str, name: &str, sensor: SensorType, param: Option<&str>, default: bool| {
+        let metric = host_probe::host_metric(telemetry, sensor, param);
+        let object_id = if let Some(param) = param {
+            let digest = Sha256::digest(param.as_bytes());
+            format!("native:{key}:{:x}", digest)
+        } else {
+            format!("native:{key}")
+        };
+        objects.push(DiscoveredObject {
+            object_id,
+            kind: kind.into(),
+            name: name.into(),
+            status: metric.status().to_lowercase(),
+            detail: metric.reading(),
+            metric_hint: metric.unit.into(),
+            recommended_sensor_kind: "core".into(),
+            recommended_sensor_id: format!("{sensor:?}"),
+            target: inventory.identity.hostname.clone(),
+            param: param.map(str::to_string),
+            selected: default && metric.value.is_some(),
+            ..Default::default()
+        });
+    };
+    add("cpu", "hardware", "CPU utilization", SensorType::HostCpu, None, true);
+    add("ram", "hardware", "RAM usage", SensorType::HostMemory, None, true);
+    add("uptime", "hardware", "Host uptime", SensorType::HostUptime, None, true);
+    if telemetry.volumes.is_empty() {
+        add("disk", "disk", "Primary volume", SensorType::HostDisk, None, false);
     }
+    for volume in &telemetry.volumes {
+        let name = if volume.primary { format!("Primary volume {}", volume.mount) } else { volume.label.clone() };
+        add("disk", "disk", &name, SensorType::HostDisk, Some(&volume.mount), volume.primary);
+    }
+    if telemetry.thermal.sensors.is_empty() {
+        add("thermal", "thermal", "System temperature", SensorType::HostThermal, None, false);
+    }
+    for thermal in &telemetry.thermal.sensors {
+        add("thermal", "thermal", &thermal.name, SensorType::HostThermal, Some(&thermal.name), true);
+    }
+    objects
+}
 
-    // Disk partitions via `df -H`
-    if let Ok(Ok(df_out)) = timeout(Duration::from_secs(2), Command::new("df").args(["-H"]).output()).await {
-        let df_str = String::from_utf8_lossy(&df_out.stdout);
-        for line in df_str.lines().skip(1) {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 6 {
-                let mount = parts.last().copied().unwrap_or("");
-                if mount == "/" || mount.starts_with("/System/Volumes/Data") || mount.starts_with("/mnt") || mount.starts_with("/var") {
-                    objects.push(DiscoveredObject {
-                        object_id: format!("disk:local:{mount}"),
-                        kind: "disk".into(),
-                        name: format!("Volume {mount}"),
-                        status: "up".into(),
-                        detail: format!("Size {} · Used {} ({})", parts[1], parts[2], parts[4]),
-                        metric_hint: "% free space".into(),
-                        recommended_sensor_kind: "core".into(),
-                        recommended_sensor_id: "DiskSpace".into(),
-                        port: None,
-                        target: host.to_string(),
-                        param: Some(mount.to_string()),
-                        selected: mount == "/",
-                    });
-                }
-            }
-        }
+pub fn host_hardware_result(inventory: &HostInventory) -> DeepDiscoveryResult {
+    let host = &inventory.identity;
+    DeepDiscoveryResult {
+        target: host.ip.clone(),
+        hostname: host.hostname.clone(),
+        os_info: host.os.clone(),
+        protocols_detected: vec!["Native host telemetry".into()],
+        objects: discover_host_hardware(inventory),
+        discovered_at: Utc::now().to_rfc3339(),
+        ..Default::default()
     }
 }
 
@@ -162,7 +133,8 @@ pub async fn run_deep_discovery(
 ) -> DeepDiscoveryResult {
     let raw_target = req.target.trim();
     let host = clean_host(raw_target);
-    let is_local = host == "127.0.0.1" || host == "localhost" || host == "::1";
+    let is_local = !host.is_empty() && req.probe_id.as_deref().is_none_or(|id| id == "local" || id.is_empty())
+        && host_probe::is_local_target(&host).await;
     let mut objects: Vec<DiscoveredObject> = Vec::new();
     let mut protocols_detected: Vec<String> = Vec::new();
     let mut hostname = host.clone();
@@ -337,8 +309,12 @@ pub async fn run_deep_discovery(
         }
     }
 
-    if is_local && !objects.iter().any(|o| o.kind == "interface") {
-        discover_local_interfaces_and_disks(&host, &mut objects).await;
+    if is_local {
+        let inventory = host_probe::collect_host_inventory().await;
+        hostname = inventory.identity.hostname.clone();
+        os_info = inventory.identity.os.clone();
+        protocols_detected.push("Native host telemetry".into());
+        objects.extend(discover_host_hardware(&inventory));
     }
 
     // 3. Docker Container Discovery (port 2375 or custom docker_port or http url)

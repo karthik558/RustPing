@@ -511,6 +511,8 @@ impl Database {
             ("remote_probes", "token_hash", "TEXT"),
             ("remote_probes", "discarded_count", "INTEGER NOT NULL DEFAULT 0"),
             ("remote_probes", "oldest_queued_age_secs", "INTEGER NOT NULL DEFAULT 0"),
+            ("remote_probes", "host_inventory", "TEXT"),
+            ("remote_probes", "host_inventory_at", "TEXT"),
             ("status_pages", "device_ids", "TEXT NOT NULL DEFAULT '[]'"),
             ("maintenance_windows", "scope_type", "TEXT NOT NULL DEFAULT 'global'"),
             ("maintenance_windows", "scope_value", "TEXT"),
@@ -2762,6 +2764,31 @@ impl Database {
             params![latency_ms as i64, queue_depth as i64, now, version, id],
         )?;
         Ok(())
+    }
+
+    pub fn save_probe_host_inventory(&self, id: &str, inventory: &crate::host_probe::HostInventory) -> Result<()> {
+        let raw = serde_json::to_string(inventory)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE remote_probes SET host_inventory=?2, host_inventory_at=?3 WHERE id=?1",
+            params![id, raw, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_probe_host_inventory(&self, id: &str) -> Result<Option<crate::host_probe::HostInventory>> {
+        let cutoff = (Utc::now() - chrono::Duration::seconds(90)).to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        let raw: Option<String> = conn.query_row(
+            "SELECT host_inventory FROM remote_probes
+             WHERE id=?1 AND status='online' AND host_inventory_at>=?2 AND host_inventory IS NOT NULL",
+            params![id, cutoff],
+            |r| r.get(0),
+        ).optional()?;
+        raw.map(|raw| serde_json::from_str(&raw).map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
+        })).transpose()
     }
 
     pub fn delete_remote_probe(&self, id: &str) -> Result<()> {

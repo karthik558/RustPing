@@ -23,10 +23,19 @@ pub enum SensorType {
     CpuLoad,
     DiskSpace,
     WebSocket,
+    HostCpu,
+    HostMemory,
+    HostDisk,
+    HostThermal,
+    HostUptime,
 }
 
 // The attachment key includes its kind so a catalog sensor cannot overwrite a core sensor.
 impl SensorType {
+    pub fn is_native_host(self) -> bool {
+        matches!(self, Self::HostCpu | Self::HostMemory | Self::HostDisk | Self::HostThermal | Self::HostUptime)
+    }
+
     pub fn attachment_key(self) -> String {
         format!("core:{self:?}")
     }

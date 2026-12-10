@@ -10,22 +10,27 @@ const props = defineProps({
   initialCategory: { type: String, default: 'Network' },
   initialSnmpVersion: { type: String, default: 'v2c' },
   initialSnmpUsername: { type: String, default: '' },
+  initialProbeId: { type: String, default: '' },
+  initialHostHardware: { type: Boolean, default: false },
+  selectedHostInventory: { type: Object, default: null },
   canManage: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['flash', 'provisioned'])
 
-const discoveryProfile = ref('basic') // 'basic' | 'snmpv2' | 'snmpv3' | 'hypervisor'
+const discoveryProfile = ref(props.initialHostHardware ? 'host' : props.initialSnmpVersion === 'v3' ? 'snmpv3' : 'basic')
 const inspecting = ref(false)
 const provisioning = ref(false)
 const kindFilter = ref('all')
 const result = ref(null)
+const error = ref('')
+const inspectedProbe = ref('')
 
 const form = reactive({
   target: props.initialTarget || '',
   device_name: props.initialName || '',
   category: props.initialCategory || 'Network',
-  probe_id: '',
+  probe_id: props.initialProbeId,
   snmp_version: props.initialSnmpVersion || 'v2c',
   community: 'public',
   snmp_username: props.initialSnmpUsername || '',
@@ -58,8 +63,24 @@ watch(
   }
 )
 
+watch(() => props.selectedHostInventory, (selection) => {
+  if (!selection?.host) return
+  const { host, probeId } = selection
+  discoveryProfile.value = 'host'
+  form.probe_id = probeId
+  form.target = host.target
+  form.device_name = host.hostname
+  form.category = 'Servers'
+  result.value = { ...host, objects: host.objects.map(obj => ({ ...obj })) }
+  inspectedProbe.value = probeId
+  kindFilter.value = 'all'
+  error.value = ''
+}, { immediate: true })
+
 function selectProfile(mode) {
   discoveryProfile.value = mode
+  result.value = null
+  error.value = ''
   if (mode === 'snmpv3') form.snmp_version = 'v3'
   else if (mode === 'snmpv2') form.snmp_version = 'v2c'
 }
@@ -94,44 +115,54 @@ const objectKindCounts = computed(() => {
 
 async function runInspect() {
   const target = form.target.trim()
-  if (!target) {
+  const mode = discoveryProfile.value
+  const probeId = form.probe_id
+  if (!target && mode !== 'host') {
     emit('flash', 'Enter an IP address, hostname, or URL to inspect.')
     return
   }
   inspecting.value = true
+  result.value = null
+  error.value = ''
   try {
     const res = await fetch('/api/discovery/inspect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         target,
-        snmp_version: form.snmp_version,
-        community: form.community.trim() || null,
-        snmp_username: form.snmp_username.trim() || null,
+        probe_id: probeId || null,
+        host_hardware: mode === 'host',
+        snmp_version: ['snmpv2', 'snmpv3'].includes(mode) ? form.snmp_version : null,
+        community: ['snmpv2', 'snmpv3'].includes(mode) ? form.community.trim() || null : null,
+        snmp_username: mode === 'snmpv3' ? form.snmp_username.trim() || null : null,
         snmp_security_level: form.snmp_security_level,
         snmp_auth_protocol: form.snmp_auth_protocol,
         snmp_auth_password: form.snmp_auth_password || null,
         snmp_priv_protocol: form.snmp_priv_protocol,
         snmp_priv_password: form.snmp_priv_password || null,
-        username: form.username.trim() || null,
-        password: form.password || null,
-        winrm_port: form.winrm_port ? Number(form.winrm_port) : null,
-        vmware_port: form.vmware_port ? Number(form.vmware_port) : null,
-        proxmox_port: form.proxmox_port ? Number(form.proxmox_port) : null,
-        docker_port: form.docker_port ? Number(form.docker_port) : null,
-        insecure_tls: form.insecure_tls
+        username: mode === 'hypervisor' ? form.username.trim() || null : null,
+        password: mode === 'hypervisor' ? form.password || null : null,
+        winrm_port: mode === 'hypervisor' && form.winrm_port ? Number(form.winrm_port) : null,
+        vmware_port: mode === 'hypervisor' && form.vmware_port ? Number(form.vmware_port) : null,
+        proxmox_port: mode === 'hypervisor' && form.proxmox_port ? Number(form.proxmox_port) : null,
+        docker_port: mode === 'hypervisor' && form.docker_port ? Number(form.docker_port) : null,
+        insecure_tls: mode === 'hypervisor' && form.insecure_tls
       })
     })
+    if (res.status === 503 && mode === 'host') throw new Error('No recent hardware data from this probe. Check that the current RustPing agent is online.')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
+    if (mode !== discoveryProfile.value || probeId !== form.probe_id) return
     result.value = data
+    inspectedProbe.value = probeId
+    if (mode === 'host') form.target = data.target
     kindFilter.value = 'all'
-    if (!form.device_name.trim()) {
+    if (mode === 'host' || !form.device_name.trim()) {
       form.device_name = data.hostname || target
     }
     emit('flash', `Deep discovery identified ${(data.objects || []).length} monitorable objects on ${target}.`)
   } catch (e) {
-    emit('flash', `Deep discovery failed: ${e.message || 'request error'}`)
+    error.value = e.message || 'Discovery failed.'
   } finally {
     inspecting.value = false
   }
@@ -145,8 +176,9 @@ function setAllSelected(selected) {
 }
 
 async function provisionSelected() {
-  if (!result.value || !selectedCount.value) return
-  const target = form.target.trim()
+  if (!result.value || !selectedCount.value || !inspectionCurrent.value) return
+  const target = result.value.target
+  error.value = ''
   const devName = form.device_name.trim() || result.value.hostname || target
   provisioning.value = true
   try {
@@ -173,21 +205,28 @@ async function provisionSelected() {
         objects: result.value.objects
       })
     })
+    if (res.status === 409) throw new Error('The selected host or execution probe changed. Inspect the host again before provisioning.')
+    if (res.status === 503) throw new Error('The assigned probe has no recent hardware data.')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const body = await res.json()
-    const childCount = body.child_vms_created || 0
+    const childCount = body.children_created || 0
     emit('flash', `Provisioned ${devName} (${selectedCount.value} sensors${childCount ? `, ${childCount} child VMs` : ''}).`)
     emit('provisioned', body)
   } catch (e) {
-    emit('flash', `Provisioning failed: ${e.message || 'check permissions'}`)
+    error.value = e.message || 'Provisioning failed.'
   } finally {
     provisioning.value = false
   }
 }
 
+const inspectionCurrent = computed(() => Boolean(result.value &&
+  inspectedProbe.value === form.probe_id && result.value.target === form.target.trim()))
+
 function kindLabel(kind) {
   switch (kind) {
     case 'interface': return 'Interface'
+    case 'hardware': return 'Host metric'
+    case 'thermal': return 'Temperature'
     case 'vm': return 'Virtual Machine'
     case 'container': return 'Container'
     case 'storage':
@@ -215,7 +254,7 @@ function kindLabel(kind) {
     </div>
 
     <div class="field-grid">
-      <label>Target Host / IP / URL
+      <label v-if="discoveryProfile !== 'host'">Target Host / IP / URL
         <input v-model="form.target" placeholder="e.g. 127.0.0.1 or vcenter.corp.local" @keyup.enter="runInspect" />
       </label>
       <label>Device Name (On Provision)
@@ -229,10 +268,13 @@ function kindLabel(kind) {
       </label>
     </div>
 
+    <p v-if="error" role="alert" class="empty-inline">{{ error }}</p>
+
     <div class="enterprise-subsection">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
         <span class="enterprise-kicker" style="margin:0">Discovery Protocol Profile</span>
         <div class="view-switch-bar" role="tablist" aria-label="Discovery profile">
+          <button type="button" role="tab" :aria-selected="discoveryProfile === 'host'" :class="{ active: discoveryProfile === 'host' }" @click="selectProfile('host')">Host Hardware</button>
           <button type="button" role="tab" :aria-selected="discoveryProfile === 'basic'" :class="{ active: discoveryProfile === 'basic' }" @click="selectProfile('basic')">Standard (OS / Ports / TLS)</button>
           <button type="button" role="tab" :aria-selected="discoveryProfile === 'snmpv2'" :class="{ active: discoveryProfile === 'snmpv2' }" @click="selectProfile('snmpv2')">SNMPv2c</button>
           <button type="button" role="tab" :aria-selected="discoveryProfile === 'snmpv3'" :class="{ active: discoveryProfile === 'snmpv3' }" @click="selectProfile('snmpv3')">SNMPv3 USM</button>
@@ -240,7 +282,8 @@ function kindLabel(kind) {
         </div>
       </div>
 
-      <div v-if="discoveryProfile !== 'basic'" class="discovery-creds-box">
+      <p v-if="discoveryProfile === 'host'">Choose the central server or a RustPing probe running on the host you want to monitor.</p>
+      <div v-else-if="discoveryProfile !== 'basic'" class="discovery-creds-box">
         <div v-if="discoveryProfile === 'snmpv2'" class="field-grid">
           <label>SNMPv2c Community String
             <input v-model="form.community" placeholder="public" />
@@ -306,7 +349,7 @@ function kindLabel(kind) {
         </div>
       </div>
 
-      <div class="rp-toggle-row" style="margin-top:12px">
+      <div v-if="discoveryProfile !== 'host'" class="rp-toggle-row" style="margin-top:12px">
         <label class="rp-toggle-box">
           <input type="checkbox" v-model="form.create_child_vms" />
           <span>Auto-create child VM / Container devices linked to parent host</span>
@@ -322,7 +365,7 @@ function kindLabel(kind) {
       <div class="discovery-summary-bar">
         <div style="font-size:12px">
           <b>{{ result.hostname || result.target }}</b>
-          <span class="mono" style="margin-left:8px;color:var(--muted)">SNMP: {{ result.snmp_version_used || 'none' }}</span>
+          <span v-if="result.snmp_version_used" class="mono" style="margin-left:8px;color:var(--muted)">{{ result.snmp_version_used }}</span>
           <span v-if="result.os_info" class="mono" style="margin-left:8px;color:var(--muted)">· {{ result.os_info }}</span>
           <span v-if="result.protocols_detected?.length" class="mono" style="margin-left:8px;color:var(--lime)">
             [{{ result.protocols_detected.join(', ') }}]
@@ -331,12 +374,13 @@ function kindLabel(kind) {
         <div class="panel-actions">
           <button type="button" class="outline-button compact" @click="setAllSelected(true)">Select Visible</button>
           <button type="button" class="outline-button compact" @click="setAllSelected(false)">Deselect Visible</button>
-          <button type="button" class="signal-button compact" :disabled="provisioning || !selectedCount || !canManage" @click="provisionSelected">
+          <button type="button" class="signal-button compact" :disabled="provisioning || !selectedCount || !canManage || !inspectionCurrent" @click="provisionSelected">
             {{ provisioning ? 'Provisioning...' : `Provision ${selectedCount} Selected Objects` }}
           </button>
         </div>
       </div>
 
+      <p v-if="!inspectionCurrent" class="empty-inline">Inspect again to use the current target and probe.</p>
       <div class="view-switch-bar" style="margin-bottom:12px;flex-wrap:wrap">
         <button v-for="(cnt, k) in objectKindCounts" :key="k" v-show="k === 'all' || cnt > 0" :class="{ active: kindFilter === k }" @click="kindFilter = k">
           {{ k === 'all' ? 'All Objects' : kindLabel(k) }} ({{ cnt }})
@@ -348,7 +392,7 @@ function kindLabel(kind) {
           <span>Use</span><span>Kind</span><span>Discovered Object</span><span>Details / Target</span><span>Mapped Sensor</span><span>Status</span>
         </div>
         <div v-for="obj in filteredObjects" :key="obj.object_id" class="table-row discovery-obj-row" @click="obj.selected = !obj.selected">
-          <span><input type="checkbox" v-model="obj.selected" @click.stop style="width:15px;height:15px;margin:0" /></span>
+          <span><input type="checkbox" v-model="obj.selected" :aria-label="`Use ${obj.name}`" @click.stop style="width:15px;height:15px;margin:0" /></span>
           <span class="mono">{{ kindLabel(obj.kind) }}</span>
           <span><b>{{ obj.name }}</b></span>
           <span class="mono" style="color:var(--muted)">{{ obj.detail }} <template v-if="obj.port">:{{ obj.port }}</template></span>
