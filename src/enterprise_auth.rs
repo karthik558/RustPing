@@ -141,7 +141,12 @@ pub fn user_can_access_site(
 }
 
 pub fn user_can_access_device(user: &User, dev: &Device) -> bool {
-    user_can_access_site(user, dev.observing_site.as_deref(), Some(&dev.category))
+    if user_can_access_site(user, dev.observing_site.as_deref(), Some(&dev.category)) {
+        return true;
+    }
+    dev.effective_groups()
+        .iter()
+        .any(|g| user_can_access_site(user, dev.observing_site.as_deref(), Some(g)))
 }
 
 pub fn filter_devices_for_user(user: &User, devices: Vec<Device>) -> Vec<Device> {

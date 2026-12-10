@@ -9,7 +9,7 @@ import {
   CloudCog, Database, Eraser, Eye, EyeOff, FolderPlus, History, Info, LayoutDashboard, LayoutGrid, LogOut,
   Map as MapIcon, Menu, Moon, Network, Pause, Pencil, Plus, RefreshCw, Router, Search, Server, Settings, ShieldCheck,
   Signal, Sun, TerminalSquare, Trash2, Users, Webhook, Wifi, X,
-  Cpu, HardDrive, Thermometer, Folder, ZoomIn, ZoomOut, Maximize2
+  Cpu, HardDrive, Thermometer, Folder, GripVertical, ZoomIn, ZoomOut, Maximize2
 } from 'lucide-vue-next'
 import { confirmState, askConfirm, askPrompt, submitDialog, cancelDialog } from './confirmDialog.js'
 import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
@@ -457,7 +457,7 @@ localStorage.removeItem('users')
 
 const loginForm = reactive({ username: 'admin', password: '', error: '' })
 const showLoginPassword = ref(false)
-const deviceForm = reactive({ name: '', ip: '', category: 'Network', tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
+const deviceForm = reactive({ name: '', ip: '', category: 'Network', groups: ['Network'], tags: [], tagInput: '', sensors: ['Ping'], prtg_sensors: [], http_path: '', port: null, snmp_community: 'public', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '', credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: '', db_type: 'PostgreSQL', ws_url: '', disk_path: '/', custom_category_active: false })
 const deviceSensorSearch = ref('')
 const deviceSensorCategoryFilter = ref([])
 const deviceSensorPickerView = ref('recommended')
@@ -645,6 +645,10 @@ const editingDeviceId = ref(null)
 const deviceGroups = ref([])
 const showGroupForm = ref(false)
 const groupForm = reactive({ name: '', description: '', parent_group: 'Root' })
+const groupNameInput = ref(null)
+const groupDragMode = ref('move')
+const draggingDevicePayload = ref(null)
+const dropTargetGroup = ref(null)
 const expandedGroups = ref(Object.create(null))
 const expandedDevices = ref(Object.create(null))
 const selectedDeviceId = ref(null)
@@ -742,7 +746,7 @@ const probePolicyOptions = [
 ]
 
 const inlineSettingsForm = reactive({
-  name: '', ip: '', category: 'Network', port: null, http_path: '', snmp_community: '',
+  name: '', ip: '', category: 'Network', groups: ['Network'], port: null, http_path: '', snmp_community: '',
   snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv', snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
   credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned',
   parent_device: '', paused: false
@@ -758,12 +762,36 @@ const deviceInspectorTabs = [
   { id: 'settings', label: 'Settings' }
 ]
 
+function effectiveDeviceGroups(device) {
+  if (!device) return ['Network']
+  const list = []
+  const seen = new Set()
+  const add = (val) => {
+    const clean = String(val || '').trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      list.push(clean)
+    }
+  }
+  add(device.category)
+  if (Array.isArray(device.groups)) device.groups.forEach(add)
+  if (!list.length) list.push('Network')
+  return list
+}
+
 const availableCategories = computed(() => {
   const defaults = ['Network', 'Services', 'Storage', 'External', 'Database', 'Security', 'Telemetry']
   const groups = deviceGroups.value.map(g => g.name).filter(Boolean)
-  const existing = devices.value.map(d => d.category).filter(Boolean)
+  const existing = devices.value.flatMap(d => effectiveDeviceGroups(d))
   return Array.from(new Set([...defaults, ...groups, ...existing]))
 })
+
+function openInlineGroupForm() {
+  showGroupForm.value = true
+  nextTick(() => groupNameInput.value?.focus())
+}
 
 async function loadDeviceGroups() {
   if (!isAuthenticated.value) return
@@ -772,7 +800,7 @@ async function loadDeviceGroups() {
     if (res.ok) {
       deviceGroups.value = await res.json()
       deviceGroups.value.forEach(g => {
-        if (expandedGroups.value[g.name] === undefined) expandedGroups.value[g.name] = (g.name === 'Network')
+        if (expandedGroups.value[g.name] === undefined) expandedGroups.value[g.name] = true
       })
       if (expandedGroups.value['Network'] === undefined) expandedGroups.value['Network'] = true
     }
@@ -797,18 +825,146 @@ async function createDeviceGroup() {
     })
     if (!res.ok) throw new Error()
     await loadDeviceGroups()
+    selectedCategoryFilter.value = 'all'
+    statusFilter.value = 'all'
     expandedGroups.value[name] = true
     groupForm.name = ''
     groupForm.description = ''
     showGroupForm.value = false
-    flash(`Group "${name}" created.`)
+    flash(`Group "${name}" created. Drag devices onto it to assign.`)
   } catch {
     flash('Could not create group.')
   }
 }
 
+async function updateDeviceGroups(device, nextCategory, nextGroups, message) {
+  if (!device?.id) return
+  try {
+    const res = await fetch(`/devices/${encodeURIComponent(device.id)}/groups`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: nextCategory,
+        groups: nextGroups
+      })
+    })
+    if (!res.ok) throw new Error()
+    const updated = await res.json()
+    const idx = devices.value.findIndex(d => d.id === device.id)
+    if (idx !== -1) devices.value[idx] = updated
+    if (selectedDevice.value?.id === device.id) {
+      inlineSettingsForm.category = updated.category
+      inlineSettingsForm.groups = [...(updated.groups || [updated.category])]
+    }
+    expandedGroups.value[nextCategory] = true
+    await loadDeviceGroups()
+    if (message) flash(message)
+  } catch {
+    flash(`Could not update group assignment for ${device.name}.`)
+  }
+}
+
+function toggleInlineGroup(groupName) {
+  const current = [...(inlineSettingsForm.groups || [])]
+  const idx = current.findIndex(g => g.toLowerCase() === groupName.toLowerCase())
+  if (idx !== -1) {
+    if (current.length <= 1) {
+      flash('Each device must belong to at least one group.')
+      return
+    }
+    current.splice(idx, 1)
+  } else {
+    current.push(groupName)
+  }
+  inlineSettingsForm.groups = current
+  inlineSettingsForm.category = current[0] || 'Network'
+}
+
+function onDeviceDragStart(e, device, sourceGroup) {
+  if (!currentUser.value?.permissions?.manage_devices || !device?.id) return
+  draggingDevicePayload.value = { deviceId: device.id, sourceGroup }
+  if (e?.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'copyMove'
+    e.dataTransfer.setData('text/plain', device.id)
+  }
+}
+
+function onDeviceDragEnd() {
+  draggingDevicePayload.value = null
+  dropTargetGroup.value = null
+}
+
+function onGroupDragOver(e, groupName) {
+  if (!draggingDevicePayload.value) return
+  dropTargetGroup.value = groupName
+  if (e?.dataTransfer) {
+    e.dataTransfer.dropEffect = (groupDragMode.value === 'add' || e.altKey) ? 'copy' : 'move'
+  }
+}
+
+function onGroupDragLeave(groupName) {
+  if (dropTargetGroup.value === groupName) {
+    dropTargetGroup.value = null
+  }
+}
+
+async function onGroupDrop(e, targetGroup) {
+  const payload = draggingDevicePayload.value
+  draggingDevicePayload.value = null
+  dropTargetGroup.value = null
+  if (!payload || !targetGroup) return
+  const device = devices.value.find(d => d.id === payload.deviceId)
+  if (!device) return
+
+  const currentGroups = effectiveDeviceGroups(device)
+  const addMode = groupDragMode.value === 'add' || Boolean(e?.altKey)
+  if (addMode) {
+    if (currentGroups.some(g => g.toLowerCase() === targetGroup.toLowerCase())) {
+      expandedGroups.value[targetGroup] = true
+      flash(`${device.name} is already in ${targetGroup}.`)
+      return
+    }
+    const nextGroups = [...currentGroups, targetGroup]
+    const nextCategory = nextGroups[0]
+    await updateDeviceGroups(
+      device,
+      nextCategory,
+      nextGroups,
+      `Added ${device.name} to "${targetGroup}" (${nextGroups.length} groups).`
+    )
+    expandedGroups.value[targetGroup] = true
+    return
+  }
+
+  if (payload.sourceGroup === targetGroup && currentGroups.length === 1) return
+  const replaced = currentGroups
+    .filter(g => g.toLowerCase() !== String(payload.sourceGroup || '').toLowerCase())
+  const nextGroups = replaced.some(g => g.toLowerCase() === targetGroup.toLowerCase())
+    ? [targetGroup, ...replaced.filter(g => g.toLowerCase() !== targetGroup.toLowerCase())]
+    : [targetGroup, ...replaced]
+  await updateDeviceGroups(
+    device,
+    targetGroup,
+    nextGroups,
+    `Moved ${device.name} to "${targetGroup}".`
+  )
+  expandedGroups.value[targetGroup] = true
+}
+
+async function removeDeviceFromGroup(device, groupName) {
+  const current = effectiveDeviceGroups(device)
+  if (current.length <= 1) return
+  const nextGroups = current.filter(g => g.toLowerCase() !== groupName.toLowerCase())
+  await updateDeviceGroups(
+    device,
+    nextGroups[0],
+    nextGroups,
+    `Removed ${device.name} from "${groupName}".`
+  )
+}
+
 async function deleteDeviceGroup(group) {
-  const inUse = devices.value.some(d => (d.category || 'Uncategorized') === group.name)
+  const inUse = devices.value.some(d => effectiveDeviceGroups(d).includes(group.name))
   const confirmed = await askConfirm({
     title: 'Remove Device Group',
     message: inUse
@@ -1007,6 +1163,12 @@ const scanScopeInfo = ref(null)
 const scanError = ref('')
 const discoveredDevices = ref([])
 const hasScannedNetwork = ref(false)
+const localHostSummary = ref(null)
+
+function isHostInDevices(ip) {
+  if (!ip) return false
+  return devices.value.some(d => d.ip === ip)
+}
 
 async function detectLocalSubnet() {
   try {
@@ -1015,6 +1177,9 @@ async function detectLocalSubnet() {
       const data = await res.json()
       if (data.subnet && !scanSubnet.value) {
         scanSubnet.value = data.subnet
+      }
+      if (data.local_host) {
+        localHostSummary.value = data.local_host
       }
     }
   } catch {
@@ -1046,6 +1211,7 @@ async function runNetworkScan() {
         scanSubnet.value = data.subnet
       }
       scanScopeInfo.value = data.scope || null
+      if (data.local_host) localHostSummary.value = data.local_host
       discoveredDevices.value = (data.hosts || []).map(h => ({...h, added: false}))
       const statusText = data.cancelled
         ? `Scan cancelled after ${data.probed_count || 0} probes. ${discoveredDevices.value.length} host(s) found.`
@@ -1073,7 +1239,10 @@ const systemTelemetry = reactive({
   cpu_percent: 0,
   cpu_cores: 0,
   thermal_celsius: 0,
+  thermal_peak_celsius: 0,
   thermal_status: 'N/A',
+  thermal_pressure: '',
+  thermal_sensors: [],
   ram_used_gb: 0,
   ram_total_gb: 0,
   ram_percent: 0,
@@ -1642,19 +1811,20 @@ async function executeCustomSensorProbe() {
   }
 }
 
-function importDiscoveredDevice(dev) {
+async function importDiscoveredDevice(dev) {
   dev.added = true
-  openAddDeviceModal()
+  await openAddDeviceModal()
   deviceForm.name = dev.hostname && dev.hostname !== dev.ip ? dev.hostname : dev.ip
   deviceForm.ip = dev.ip
   const hn = (dev.hostname || '').toLowerCase()
   const ports = Array.isArray(dev.ports) ? dev.ports : []
   const portNames = ports.map(p => p.split('/')[0].toUpperCase())
+  const hasPort8000 = ports.some(p => p.endsWith('/8000'))
 
   const sensors = new Set(['Ping'])
   if (portNames.includes('HTTP')) {
     sensors.add('Http')
-    deviceForm.http_path = `http://${dev.ip}`
+    deviceForm.http_path = hasPort8000 ? `http://${dev.ip}:8000` : `http://${dev.ip}`
   }
   if (portNames.includes('HTTPS')) {
     sensors.add('Https')
@@ -1690,12 +1860,16 @@ function importDiscoveredDevice(dev) {
     deviceForm.port = 27017
   }
 
-  deviceForm.category = hn.includes('nas') || hn.includes('storage') ? 'Storage'
+  const pickedCategory = dev.is_local_host
+    ? 'Network'
+    : hn.includes('nas') || hn.includes('storage') ? 'Storage'
     : sensors.has('Database') || hn.includes('db') || hn.includes('sql') || hn.includes('mongo') ? 'Database'
     : sensors.has('Http') || sensors.has('Https') || hn.includes('api') || hn.includes('web') ? 'Services'
     : hn.includes('router') || hn.includes('gateway') || hn.includes('gw') ? 'Network'
     : 'Network'
 
+  deviceForm.category = pickedCategory
+  deviceForm.groups = [pickedCategory]
   deviceForm.sensors = Array.from(sensors)
 }
 
@@ -2210,14 +2384,15 @@ const health = computed(() => devices.value.length ? Math.round((onlineCount.val
 const filteredDevices = computed(() => {
   return devices.value.filter(d => {
     const s = search.value.toLowerCase()
-    const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || (d.category && d.category.toLowerCase().includes(s))
+    const dGroups = effectiveDeviceGroups(d)
+    const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || dGroups.some(g => g.toLowerCase().includes(s))
     const agg = deviceAggregateState(d)
     const matchesStatus = statusFilter.value === 'all'
       || (statusFilter.value === 'online' && agg === 'up')
       || (statusFilter.value === 'warning' && agg === 'warning')
       || (statusFilter.value === 'offline' && agg === 'down')
       || (statusFilter.value === 'paused' && agg === 'paused')
-    const matchesCategory = selectedCategoryFilter.value === 'all' || d.category === selectedCategoryFilter.value
+    const matchesCategory = selectedCategoryFilter.value === 'all' || dGroups.includes(selectedCategoryFilter.value)
     const matchesTag = selectedTagFilter.value === 'all' || (Array.isArray(d.tags) && d.tags.includes(selectedTagFilter.value))
     return matchesSearch && matchesStatus && matchesCategory && matchesTag
   })
@@ -2226,14 +2401,15 @@ const filteredDevices = computed(() => {
 const groupedDeviceTree = computed(() => {
   const s = search.value.trim().toLowerCase()
   const matched = devices.value.filter(d => {
-    const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || (d.category && d.category.toLowerCase().includes(s))
+    const dGroups = effectiveDeviceGroups(d)
+    const matchesSearch = !s || d.name.toLowerCase().includes(s) || d.ip.toLowerCase().includes(s) || dGroups.some(g => g.toLowerCase().includes(s))
     const agg = deviceAggregateState(d)
     const matchesStatus = statusFilter.value === 'all'
       || (statusFilter.value === 'online' && agg === 'up')
       || (statusFilter.value === 'warning' && agg === 'warning')
       || (statusFilter.value === 'offline' && agg === 'down')
       || (statusFilter.value === 'paused' && agg === 'paused')
-    const matchesCategory = selectedCategoryFilter.value === 'all' || (d.category || 'Network') === selectedCategoryFilter.value
+    const matchesCategory = selectedCategoryFilter.value === 'all' || dGroups.includes(selectedCategoryFilter.value)
     return matchesSearch && matchesStatus && matchesCategory
   })
 
@@ -2243,32 +2419,39 @@ const groupedDeviceTree = computed(() => {
     groupRecords[g.name] = g
   })
   matched.forEach(d => {
-    const gName = d.category || 'Network'
-    if (!groupMap[gName]) {
-      groupMap[gName] = { name: gName, record: groupRecords[gName] || null, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
-    }
+    const dGroups = effectiveDeviceGroups(d)
     const sensors = getDeviceAttachedSensors(d)
     const agg = deviceAggregateState(d)
-    if (agg === 'paused') groupMap[gName].paused++
-    else if (agg === 'down') groupMap[gName].down++
-    else if (agg === 'warning') groupMap[gName].warn++
-    else groupMap[gName].up++
-    groupMap[gName].devices.push({
-      device: d,
-      agg,
-      sensors,
-      up: sensors.filter(x => x.state === 'up').length,
-      warn: sensors.filter(x => x.state === 'warning').length,
-      down: sensors.filter(x => x.state === 'down').length,
-      paused: sensors.filter(x => x.state === 'paused').length
+    const upCnt = sensors.filter(x => x.state === 'up').length
+    const warnCnt = sensors.filter(x => x.state === 'warning').length
+    const downCnt = sensors.filter(x => x.state === 'down').length
+    const pausedCnt = sensors.filter(x => x.state === 'paused').length
+
+    dGroups.forEach(gName => {
+      if (selectedCategoryFilter.value !== 'all' && gName !== selectedCategoryFilter.value) return
+      if (!groupMap[gName]) {
+        groupMap[gName] = { name: gName, record: groupRecords[gName] || null, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
+      }
+      if (agg === 'paused') groupMap[gName].paused++
+      else if (agg === 'down') groupMap[gName].down++
+      else if (agg === 'warning') groupMap[gName].warn++
+      else groupMap[gName].up++
+      groupMap[gName].devices.push({
+        device: d,
+        agg,
+        sensors,
+        up: upCnt,
+        warn: warnCnt,
+        down: downCnt,
+        paused: pausedCnt
+      })
     })
   })
-  // Also include empty user-created groups only when not filtering status away, excluding stale unpopulated defaults unless matching category filter
+
+  // Always include every group created/stored in deviceGroups so freshly created empty groups stay visible drop targets.
   deviceGroups.value.forEach(g => {
     if (!groupMap[g.name] && !s && statusFilter.value === 'all' && (selectedCategoryFilter.value === 'all' || selectedCategoryFilter.value === g.name)) {
-      if (g.name === 'Network' || g.description !== 'Device Group') {
-        groupMap[g.name] = { name: g.name, record: g, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
-      }
+      groupMap[g.name] = { name: g.name, record: g, devices: [], up: 0, warn: 0, down: 0, paused: 0 }
     }
   })
 
@@ -2566,7 +2749,7 @@ function toggleGroupExpand(name) {
 
 function isGroupExpanded(name) {
   if (expandedGroups.value[name] !== undefined) return expandedGroups.value[name] === true
-  return name === 'Network'
+  return true
 }
 
 function toggleDeviceExpand(ip) {
@@ -2618,6 +2801,7 @@ watch(selectedDevice, (dev) => {
     name: dev.name || '',
     ip: dev.ip || '',
     category: dev.category || 'Network',
+    groups: effectiveDeviceGroups(dev),
     port: dev.port || null,
     http_path: dev.http_path || '',
     snmp_community: dev.snmp_community || '',
@@ -2648,6 +2832,7 @@ async function togglePauseDevice(device) {
       name: device.name,
       ip: device.ip,
       category: device.category || 'Network',
+      groups: effectiveDeviceGroups(device),
       sensors: [...(device.sensors || [])],
       prtg_sensors: [...(device.prtg_sensors || [])],
       paused: nextPaused,
@@ -2707,10 +2892,16 @@ async function saveInlineDeviceSettings() {
   if (!dev) return
   if (!dev.id) return
   try {
+    const primaryCat = inlineSettingsForm.category.trim() || 'Network'
+    const normalizedGroups = Array.from(new Set([
+      primaryCat,
+      ...(inlineSettingsForm.groups || []).map(g => String(g || '').trim()).filter(Boolean)
+    ]))
     const payload = {
       name: inlineSettingsForm.name.trim() || dev.name,
       ip: inlineSettingsForm.ip.trim() || dev.ip,
-      category: inlineSettingsForm.category.trim() || 'Network',
+      category: primaryCat,
+      groups: normalizedGroups,
       sensors: [...(dev.sensors || [])],
       prtg_sensors: [...(dev.prtg_sensors || [])],
       paused: Boolean(inlineSettingsForm.paused),
@@ -3048,6 +3239,10 @@ async function addDevice() {
   if (!deviceForm.category) {
     deviceForm.category = 'Network'
   }
+  const normalizedGroups = Array.from(new Set([
+    deviceForm.category.trim(),
+    ...(deviceForm.groups || []).map(g => String(g || '').trim()).filter(Boolean)
+  ]))
   if (!isEditingDevice.value && (!deviceForm.sensors || !deviceForm.sensors.length) && (!deviceForm.prtg_sensors || !deviceForm.prtg_sensors.length)) {
     deviceForm.sensors = deviceForm.http_path ? ['Http', 'Https'] : ['Ping']
   }
@@ -3058,6 +3253,7 @@ async function addDevice() {
   }
   const payload = { 
     ...deviceForm, 
+    groups: normalizedGroups,
     sensors: [...deviceForm.sensors],
     prtg_sensors: [...(deviceForm.prtg_sensors || [])],
     paused: Boolean(devices.value.find(device => device.id === editingDeviceId.value)?.paused),
@@ -3115,7 +3311,7 @@ async function openAddDeviceModal() {
   deviceSensorSearch.value = ''
   deviceSensorCategoryFilter.value = []
   Object.assign(deviceForm, {
-    name: '', ip: '', category: 'Network', sensors: ['Ping'], prtg_sensors: [], http_path: '', ws_url: '', disk_path: '/', port: null,
+    name: '', ip: '', category: 'Network', groups: ['Network'], sensors: ['Ping'], prtg_sensors: [], http_path: '', ws_url: '', disk_path: '/', port: null,
     snmp_community: '', snmp_version: 'v2c', snmp_username: '', snmp_security_level: 'authPriv',
     snmp_auth_protocol: 'SHA256', snmp_auth_password: '', snmp_priv_protocol: 'AES128', snmp_priv_password: '',
     credential_username: '', credential_password: '', cloud_region: 'us-east-1', insecure_tls: false, probe_id: '', probe_policy: 'pinned', parent_device: ''
@@ -3136,6 +3332,7 @@ async function editDevice(device) {
     name: device.name,
     ip: device.ip,
     category: device.category,
+    groups: effectiveDeviceGroups(device),
     sensors: [...(device.sensors || [])],
     prtg_sensors: [...(device.prtg_sensors || [])],
     http_path: device.http_path || '',
@@ -4212,18 +4409,35 @@ onBeforeUnmount(() => {
                 <aside class="prtg-tree-pane">
                   <div class="prtg-tree-head">
                     <strong>ROOT / MONITORING TREE</strong>
-                    <span class="mono" style="font-size:10px;color:var(--muted)">{{ groupedDeviceTree.length }} groups · {{ devices.length }} devices</span>
+                    <div class="prtg-tree-head-actions">
+                      <span class="mono" style="font-size:10px;color:var(--muted)">{{ groupedDeviceTree.length }} groups · {{ devices.length }} devices</span>
+                      <button v-if="currentUser?.permissions?.manage_devices" type="button" class="outline-button compact" style="min-height:24px;padding:0 8px;font-size:10px" @click="openInlineGroupForm">+ Group</button>
+                    </div>
+                  </div>
+                  <div v-if="currentUser?.permissions?.manage_devices" class="prtg-tree-subbar">
+                    <span>Drag devices onto any group</span>
+                    <div class="view-switch-bar" role="group" aria-label="Drag and drop mode">
+                      <button type="button" :class="{ active: groupDragMode === 'move' }" @click="groupDragMode = 'move'">Move</button>
+                      <button type="button" :class="{ active: groupDragMode === 'add' }" @click="groupDragMode = 'add'">+ Add to Group</button>
+                    </div>
                   </div>
 
                   <div v-if="showGroupForm" class="prtg-group-inline">
-                    <input v-model="groupForm.name" placeholder="Group name (e.g. Core Routers, DMZ)..." />
-                    <input v-model="groupForm.description" placeholder="Description (optional)" />
+                    <input ref="groupNameInput" v-model="groupForm.name" placeholder="Group name (e.g. Core Routers, DMZ)..." @keyup.enter="createDeviceGroup" />
+                    <input v-model="groupForm.description" placeholder="Description (optional)" @keyup.enter="createDeviceGroup" />
                     <button class="signal-button compact" style="min-height:32px;padding:0 12px" @click="createDeviceGroup">Create</button>
                     <button type="button" class="outline-button compact" aria-label="Cancel new group" style="min-height:32px;padding:0 10px" @click="showGroupForm = false"><X :size="14" /></button>
                   </div>
 
                   <div class="prtg-tree-body">
-                    <div v-for="grp in groupedDeviceTree" :key="grp.name" class="prtg-group-node">
+                    <div
+                      v-for="grp in groupedDeviceTree"
+                      :key="grp.name"
+                      :class="['prtg-group-node', { 'drop-target': dropTargetGroup === grp.name }]"
+                      @dragover.prevent="onGroupDragOver($event, grp.name)"
+                      @dragleave="onGroupDragLeave(grp.name)"
+                      @drop.prevent="onGroupDrop($event, grp.name)"
+                    >
                       <div :class="['prtg-group-row', {open: isGroupExpanded(grp.name)}]">
                         <button
                           type="button"
@@ -4258,14 +4472,20 @@ onBeforeUnmount(() => {
 
                       <div v-if="isGroupExpanded(grp.name)" class="prtg-device-list">
                         <div v-if="!grp.devices.length" style="font-size:11px;color:var(--muted);padding:6px 4px">
-                          Empty group — assign or add a device here.
+                          Empty group — drag any existing device here or click Add Device.
                         </div>
                         <div
                           v-for="entry in grp.devices"
-                          :key="entry.device.id"
-                          :class="['prtg-device-node', {selected: selectedDevice?.id === entry.device.id}]"
+                          :key="grp.name + '::' + entry.device.id"
+                          :draggable="Boolean(currentUser?.permissions?.manage_devices)"
+                          :class="['prtg-device-node', {selected: selectedDevice?.id === entry.device.id, 'is-dragging': draggingDevicePayload?.deviceId === entry.device.id}]"
+                          @dragstart="onDeviceDragStart($event, entry.device, grp.name)"
+                          @dragend="onDeviceDragEnd"
                         >
                           <div class="prtg-device-head">
+                            <span v-if="currentUser?.permissions?.manage_devices" class="prtg-drag-handle" title="Drag to move or add to another group" aria-hidden="true">
+                              <GripVertical :size="13" />
+                            </span>
                             <button
                               type="button"
                               class="icon-button prtg-tree-action"
@@ -4279,7 +4499,10 @@ onBeforeUnmount(() => {
                             <button type="button" class="prtg-row-select" @click="selectTreeDevice(entry.device)">
                               <Server :size="14" class="prtg-device-icon" aria-hidden="true" />
                               <span class="prtg-device-meta">
-                                <strong>{{ entry.device.name }}</strong>
+                                <strong>
+                                  {{ entry.device.name }}
+                                  <span v-if="effectiveDeviceGroups(entry.device).length > 1" class="prtg-device-group-tag" :title="`Groups: ${effectiveDeviceGroups(entry.device).join(', ')}`">{{ effectiveDeviceGroups(entry.device).length }} groups</span>
+                                </strong>
                                 <small>{{ entry.device.ip }} · {{ entry.sensors.length }} {{ entry.sensors.length === 1 ? 'sensor' : 'sensors' }}</small>
                               </span>
                               <span class="prtg-count-strip">
@@ -4288,6 +4511,16 @@ onBeforeUnmount(() => {
                                 <span v-if="entry.paused" class="prtg-badge-paused" :aria-label="`${entry.paused} paused sensors`" :title="`${entry.paused} paused sensors`">{{ entry.paused }}</span>
                                 <span v-if="entry.up" class="prtg-badge-up" :aria-label="`${entry.up} up sensors`" :title="`${entry.up} up sensors`">{{ entry.up }}</span>
                               </span>
+                            </button>
+                            <button
+                              v-if="currentUser?.permissions?.manage_devices && effectiveDeviceGroups(entry.device).length > 1"
+                              type="button"
+                              class="icon-button prtg-tree-action"
+                              :title="`Remove ${entry.device.name} from ${grp.name}`"
+                              :aria-label="`Remove ${entry.device.name} from ${grp.name}`"
+                              @click.stop="removeDeviceFromGroup(entry.device, grp.name)"
+                            >
+                              <X :size="12" aria-hidden="true" />
                             </button>
                           </div>
 
@@ -4694,13 +4927,29 @@ onBeforeUnmount(() => {
                         <label>IP Address or Hostname
                           <input v-model="inlineSettingsForm.ip" placeholder="e.g. 192.168.1.1" />
                         </label>
-                        <label>Assigned Group
+                        <label>Primary Group
                           <CustomSelect
                             v-model="inlineSettingsForm.category"
                             min-width="100%"
                             :options="availableCategories.map(c => ({ label: c, value: c }))"
+                            @change="val => { if (!inlineSettingsForm.groups.includes(val)) inlineSettingsForm.groups = [val, ...inlineSettingsForm.groups] }"
                           />
                         </label>
+                        <div style="grid-column: span 2">
+                          <span style="display:block;font-size:11px;font-weight:600;color:var(--muted)">Assigned Groups ({{ (inlineSettingsForm.groups || []).length }})</span>
+                          <div class="group-chip-list">
+                            <button
+                              v-for="gName in availableCategories"
+                              :key="gName"
+                              type="button"
+                              :class="['group-chip-btn', { active: (inlineSettingsForm.groups || []).some(g => g.toLowerCase() === gName.toLowerCase()) }]"
+                              @click="toggleInlineGroup(gName)"
+                            >
+                              <Check v-if="(inlineSettingsForm.groups || []).some(g => g.toLowerCase() === gName.toLowerCase())" :size="12" />
+                              <span>{{ gName }}</span>
+                            </button>
+                          </div>
+                        </div>
                         <label>Parent Dependency IP
                           <input v-model="inlineSettingsForm.parent_device" placeholder="Upstream gateway IP" />
                         </label>
@@ -4978,6 +5227,23 @@ onBeforeUnmount(() => {
                 />
               </div>
 
+              <section v-if="localHostSummary" class="panel discovery-local-card">
+                <div class="discovery-local-meta">
+                  <div class="discovery-local-title">
+                    <strong>{{ localHostSummary.hostname }}</strong>
+                    <em class="host-self-tag">THIS HOST</em>
+                    <span class="mono" style="font-size:12px;color:var(--muted)">{{ localHostSummary.ip }}</span>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--muted)">
+                    OS: {{ localHostSummary.os }} · Interface: {{ localHostSummary.interface }} · MAC: {{ localHostSummary.mac || '—' }} · Probes: {{ (localHostSummary.ports || []).join(', ') }}
+                  </div>
+                </div>
+                <div class="panel-actions">
+                  <button v-if="!isHostInDevices(localHostSummary.ip)" class="signal-button compact" @click="importDiscoveredDevice(localHostSummary)">+ Add This Host</button>
+                  <span v-else class="status-pill"><Check :size="12" /> In Devices</span>
+                </div>
+              </section>
+
               <section class="table-tools">
                 <label style="flex:1;max-width:480px"><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.0.2.8/30 — leave blank to auto-detect)" /></label>
                 <div style="display:flex;gap:8px">
@@ -4995,13 +5261,13 @@ onBeforeUnmount(() => {
               <section class="data-table">
                 <div class="table-row discovery-row table-head"><span>Discovered Host</span><span>IP Address</span><span>MAC Address</span><span>Detected Probes / Ports</span><span>Latency</span><span style="text-align:right">Action</span></div>
                 <div v-for="dev in discoveredDevices" :key="dev.ip" class="table-row discovery-row">
-                  <span class="device-cell"><i></i><b>{{ dev.hostname }}</b></span>
+                  <span class="device-cell"><i></i><b>{{ dev.hostname }}</b><em v-if="dev.is_local_host" class="host-self-tag">THIS HOST</em></span>
                   <span class="mono">{{ dev.ip }}</span>
                   <span class="mono" style="font-size:10px">{{ dev.mac }}</span>
                   <span class="sensor-list"><b v-for="p in dev.ports" :key="p">{{ p }}</b></span>
                   <span class="mono" style="color:var(--lime)">{{ dev.latency }}</span>
                   <span style="text-align:right">
-                    <button v-if="!dev.added" class="signal-button compact" style="min-height:28px;padding:0 12px;font-size:10px" @click="importDiscoveredDevice(dev)">+ Import</button>
+                    <button v-if="!dev.added && !isHostInDevices(dev.ip)" class="signal-button compact" style="min-height:28px;padding:0 12px;font-size:10px" @click="importDiscoveredDevice(dev)">+ Import</button>
                     <span v-else class="status-pill"><Check :size="12" /> Added</span>
                   </span>
                 </div>
@@ -5037,10 +5303,32 @@ onBeforeUnmount(() => {
 
               <section class="metric-grid">
                 <article><div><small>CPU LOAD</small><strong>{{ systemTelemetry.cpu_percent }}<sup>%</sup></strong></div><span><Cpu :size="19" /></span><p><b>{{ systemTelemetry.cpu_cores }} Cores</b> · Active Load</p></article>
-                <article><div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : '—' }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div><span><Thermometer :size="19" /></span><p><span style="color:var(--muted)">Status: {{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_status : 'Unavailable on this host' }}</span></p></article>
+                <article>
+                  <div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : (systemTelemetry.thermal_pressure || '—') }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div>
+                  <span><Thermometer :size="19" /></span>
+                  <p><span style="color:var(--muted)">Status: {{ systemTelemetry.thermal_celsius > 0 ? `${systemTelemetry.thermal_status}${systemTelemetry.thermal_peak_celsius > 0 ? ` · Peak ${systemTelemetry.thermal_peak_celsius}°C` : ''}` : (systemTelemetry.thermal_status || 'Unavailable on this host') }}</span></p>
+                </article>
                 <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb.toFixed(1) }} <sup>GB used</sup></strong></div><span><Activity :size="19" /></span><p>Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GB</b> ({{ systemTelemetry.ram_percent }}% used)</p></article>
                 <article v-if="visibleSystemDisks.length"><div><small>PRIMARY DISK</small><strong>{{ visibleSystemDisks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ visibleSystemDisks[0].total }}</b> on <b>{{ visibleSystemDisks[0].mount }}</b></p></article>
                 <article v-else><div><small>PRIMARY DISK</small><strong>—</strong></div><span><HardDrive :size="19" /></span><p>Checking volumes...</p></article>
+              </section>
+
+              <section v-if="systemTelemetry.thermal_sensors && systemTelemetry.thermal_sensors.length" class="dashboard-grid" style="margin-top:16px">
+                <article class="panel span-12">
+                  <div class="panel-title">
+                    <div><small>HARDWARE SENSORS</small><h2>Live Thermal Telemetry</h2></div>
+                    <span>{{ systemTelemetry.thermal_pressure || systemTelemetry.thermal_status }}</span>
+                  </div>
+                  <div class="thermal-sensor-grid">
+                    <div v-for="ts in systemTelemetry.thermal_sensors" :key="ts.name" class="thermal-sensor-tile">
+                      <div class="thermal-sensor-head">
+                        <span :title="ts.name">{{ ts.name }}</span>
+                        <b>{{ ts.celsius }} °C</b>
+                      </div>
+                      <div class="cat-bar"><i :style="{ width: `${Math.min(100, Math.max(8, ts.celsius))}%`, background: ts.celsius >= 80 ? 'var(--danger)' : ts.celsius >= 60 ? '#f5a623' : 'var(--lime)' }"></i></div>
+                    </div>
+                  </div>
+                </article>
               </section>
 
               <section class="dashboard-grid" style="margin-top:16px">

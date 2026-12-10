@@ -256,7 +256,7 @@ pub fn evaluate_alert_rules_with_channels(
             if let Some(ref cat) = rule.device_category {
                 if !cat.trim().is_empty()
                     && !cat.eq_ignore_ascii_case("all")
-                    && !dev.category.eq_ignore_ascii_case(cat)
+                    && !dev.in_group(cat)
                 {
                     continue;
                 }

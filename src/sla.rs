@@ -30,7 +30,7 @@ pub fn maintenance_scope_matches_device(win: &MaintenanceWindow, dev: Option<&De
                 || d.name.eq_ignore_ascii_case(val)
                 || d.ip == val
         }
-        "category" => d.category.eq_ignore_ascii_case(val),
+        "category" => d.in_group(val),
         "site" => d
             .observing_site
             .as_deref()

@@ -12,6 +12,7 @@ mod discovery_cidr;
 mod email;
 mod enterprise_auth;
 mod enterprise_protocols;
+mod host_probe;
 mod infra_extensions;
 mod interfaces;
 mod models;
@@ -422,7 +423,7 @@ async fn get_report(
     let filtered_devices: Vec<ModelDevice> = all_devices
         .into_iter()
         .filter(|d| {
-            let cat_ok = cat_clean.map_or(true, |c| d.category.eq_ignore_ascii_case(c));
+            let cat_ok = cat_clean.map_or(true, |c| d.in_group(c));
             let dev_ok = dev_clean.map_or(true, |n| {
                 d.name.eq_ignore_ascii_case(n) || d.ip == n || d.id.as_deref() == Some(n)
             });
@@ -855,6 +856,8 @@ struct WebDevice {
     name: String,
     ip: String,
     category: String,
+    #[serde(default)]
+    groups: Vec<String>,
     sensors: Vec<SensorType>,
     #[serde(default)]
     prtg_sensors: Vec<String>,
@@ -906,11 +909,14 @@ struct WebDevice {
 
 impl From<WebDevice> for ModelDevice {
     fn from(web_device: WebDevice) -> Self {
+        let (norm_category, norm_groups) =
+            ModelDevice::normalize_groups_list(&web_device.category, &web_device.groups);
         ModelDevice {
             id: None,
             name: web_device.name,
             ip: web_device.ip,
-            category: web_device.category,
+            category: norm_category,
+            groups: norm_groups,
             sensors: web_device.sensors,
             prtg_sensors: web_device.prtg_sensors,
             sensor_instances: web_device.sensor_instances,
@@ -1050,6 +1056,7 @@ async fn update_device(
         return Status::Forbidden;
     }
 
+    let had_explicit_groups = updated_web_device.groups.is_empty();
     let mut model_dev = ModelDevice::from(updated_web_device);
     if devices_locked
         .iter()
@@ -1057,6 +1064,18 @@ async fn update_device(
         .any(|(i, dev)| i != index && dev.name == model_dev.name)
     {
         return Status::Conflict;
+    }
+    if had_explicit_groups && devices_locked[index].groups.len() > 1 {
+        let old_primary = devices_locked[index].category.trim();
+        let mut merged = vec![model_dev.category.clone()];
+        for g in &devices_locked[index].groups {
+            if !g.eq_ignore_ascii_case(old_primary) {
+                merged.push(g.clone());
+            }
+        }
+        let (cat, groups) = ModelDevice::normalize_groups_list(&model_dev.category, &merged);
+        model_dev.category = cat;
+        model_dev.groups = groups;
     }
     model_dev.id = devices_locked[index].id.clone();
     if model_dev.sensor_instances.is_empty() {
@@ -1104,6 +1123,74 @@ async fn update_device(
         &format!("Updated device {}", model_dev.name),
     );
     Status::Ok
+}
+
+#[derive(Deserialize)]
+struct UpdateDeviceGroupsReq {
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    groups: Vec<String>,
+}
+
+#[put("/devices/<id>/groups", data = "<req>")]
+async fn update_device_groups_api(
+    auth: ManageDevices,
+    id: &str,
+    req: Json<UpdateDeviceGroupsReq>,
+    db: &State<Database>,
+    devices: &State<SharedDevices>,
+) -> Result<Json<ModelDevice>, Status> {
+    let input = req.into_inner();
+    let mut devices_locked = devices.lock().await;
+    let Some(index) = devices_locked
+        .iter()
+        .position(|dev| dev.id.as_deref() == Some(id))
+    else {
+        return Err(Status::NotFound);
+    };
+    if !enterprise_auth::user_can_access_device(&auth.0, &devices_locked[index]) {
+        return Err(Status::Forbidden);
+    }
+
+    let primary_hint = input
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| input.groups.first().map(|s| s.trim()).filter(|s| !s.is_empty()))
+        .unwrap_or(&devices_locked[index].category);
+    let (norm_cat, norm_groups) = ModelDevice::normalize_groups_list(primary_hint, &input.groups);
+
+    if norm_groups.is_empty() {
+        return Err(Status::BadRequest);
+    }
+    for g in &norm_groups {
+        let _ = db.ensure_device_group(g);
+    }
+
+    match db.update_device_groups_by_id(id, &norm_cat, &norm_groups) {
+        Ok(Some((saved_cat, saved_groups))) => {
+            devices_locked[index].category = saved_cat.clone();
+            devices_locked[index].groups = saved_groups.clone();
+            let updated_dev = devices_locked[index].clone();
+            let _ = db.log_audit(
+                &auth.0.email,
+                "UPDATE_DEVICE_GROUPS",
+                &format!(
+                    "Assigned device {} to groups [{}]",
+                    updated_dev.name,
+                    saved_groups.join(", ")
+                ),
+            );
+            Ok(Json(updated_dev))
+        }
+        Ok(None) => Err(Status::NotFound),
+        Err(e) => {
+            error!("Failed to update groups for device {}: {}", id, e);
+            Err(Status::InternalServerError)
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -2491,39 +2578,7 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
         disks
     };
 
-    let thermal_fut = async {
-        let thermal_celsius: f64 = if cfg!(target_os = "macos") {
-            let osx_temp = Command::new("osx-cpu-temp").output().await;
-            if let Ok(out) = osx_temp {
-                let s = String::from_utf8_lossy(&out.stdout);
-                s.trim()
-                    .trim_end_matches('C')
-                    .trim_end_matches('°')
-                    .trim()
-                    .parse()
-                    .unwrap_or(0.0)
-            } else {
-                0.0
-            }
-        } else {
-            tokio::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
-                .await
-                .ok()
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .map(|v| v / 1000.0)
-                .unwrap_or(0.0)
-        };
-        let thermal_status = if thermal_celsius == 0.0 {
-            "N/A (install osx-cpu-temp)".to_string()
-        } else if thermal_celsius < 50.0 {
-            "Optimal".to_string()
-        } else if thermal_celsius < 80.0 {
-            "Warm".to_string()
-        } else {
-            "Hot".to_string()
-        };
-        (thermal_celsius, thermal_status)
-    };
+    let thermal_fut = host_probe::collect_host_thermal();
 
     let ifaces_fut = async {
         let mut ifaces: Vec<serde_json::Value> = vec![];
@@ -2608,7 +2663,7 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
         (cpu_brand, cpu_cores, cpu_percent),
         (ram_total_mb, ram_used_mb),
         disks,
-        (thermal_celsius, thermal_status),
+        thermal,
         ifaces_filtered,
         uptime_str,
     ) = tokio::join!(
@@ -2638,8 +2693,11 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
         "cpu_brand": cpu_brand,
         "cpu_cores": cpu_cores,
         "cpu_percent": (cpu_percent * 10.0).round() / 10.0,
-        "thermal_celsius": thermal_celsius,
-        "thermal_status": thermal_status,
+        "thermal_celsius": thermal.celsius,
+        "thermal_peak_celsius": thermal.peak_celsius,
+        "thermal_status": thermal.status,
+        "thermal_pressure": thermal.pressure,
+        "thermal_sensors": thermal.sensors,
         "ram_total_gb": (ram_total_gb * 100.0).round() / 100.0,
         "ram_used_gb": (ram_used_gb * 100.0).round() / 100.0,
         "ram_percent": ram_percent,
@@ -2649,26 +2707,46 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
     }))
 }
 
-/// Cross-platform helper to detect local /24 subnet prefix (e.g., "192.168.1.")
-fn detect_local_subnet_prefix() -> String {
+/// Cross-platform helper to detect local /24 subnet prefix (e.g., "10.21.0.")
+fn detect_local_subnet_prefix_sync() -> Option<String> {
     if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
             if let Ok(std::net::SocketAddr::V4(addr)) = sock.local_addr() {
                 let octets = addr.ip().octets();
                 if octets[0] != 127 {
-                    return format!("{}.{}.{}.", octets[0], octets[1], octets[2]);
+                    return Some(format!("{}.{}.{}.", octets[0], octets[1], octets[2]));
                 }
             }
+        }
+    }
+    None
+}
+
+async fn detect_local_subnet_prefix_async() -> String {
+    if let Some(p) = detect_local_subnet_prefix_sync() {
+        return p;
+    }
+    let ifaces = host_probe::collect_local_interfaces().await;
+    if let Some(primary) = host_probe::pick_primary_lan_interface(&ifaces) {
+        if let Ok(v4) = primary.ip.parse::<std::net::Ipv4Addr>() {
+            let o = v4.octets();
+            return format!("{}.{}.{}.", o[0], o[1], o[2]);
         }
     }
     "192.168.1.".to_string()
 }
 
-/// GET /detect_subnet — returns detected local /24 CIDR
+/// GET /detect_subnet — returns detected local /24 CIDR and host summary
 #[get("/detect_subnet")]
 async fn detect_subnet(_auth: ManageDevices) -> Json<serde_json::Value> {
-    let prefix = detect_local_subnet_prefix();
-    Json(json!({ "subnet": format!("{}0/24", prefix) }))
+    let (prefix, local_host) = tokio::join!(
+        detect_local_subnet_prefix_async(),
+        host_probe::detect_local_host_summary(),
+    );
+    Json(json!({
+        "subnet": format!("{}0/24", prefix),
+        "local_host": local_host
+    }))
 }
 
 static ACTIVE_SCAN_CANCEL: std::sync::OnceLock<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>> =
@@ -2698,9 +2776,15 @@ async fn scan_network(
 ) -> (Status, Json<serde_json::Value>) {
     use tokio::process::Command;
 
+    let autodetect_needed = subnet.as_deref().unwrap_or("").trim().is_empty();
+    let autodetect_prefix = if autodetect_needed {
+        detect_local_subnet_prefix_async().await
+    } else {
+        String::new()
+    };
     let scope = match discovery_cidr::parse_discovery_scope(
         subnet,
-        detect_local_subnet_prefix,
+        move || autodetect_prefix,
         discovery_cidr::DEFAULT_MAX_CIDR_HOSTS,
     ) {
         Ok(s) => s,
@@ -2718,74 +2802,93 @@ async fn scan_network(
         *guard = Some(cancel_flag.clone());
     }
 
-    // Collect ARP table for MAC addresses (cross-platform)
-    let mut arp_macs: HashMap<String, String> = HashMap::new();
-    if let Ok(Ok(arp_out)) = tokio::time::timeout(
-        tokio::time::Duration::from_secs(2),
-        Command::new("arp").arg("-a").output(),
-    )
-    .await
-    {
-        let arp_text = String::from_utf8_lossy(&arp_out.stdout);
-        for line in arp_text.lines() {
-            let mut found_ip: Option<String> = None;
-            let mut found_mac: Option<String> = None;
-            for tok in line.split_whitespace() {
-                let cleaned = tok.trim_matches(|c| c == '(' || c == ')');
-                if cleaned.split('.').count() == 4 && cleaned.parse::<std::net::Ipv4Addr>().is_ok()
-                {
-                    found_ip = Some(cleaned.to_string());
-                } else {
-                    let norm = cleaned.replace('-', ":");
-                    let mac_parts: Vec<&str> = norm.split(':').collect();
-                    if mac_parts.len() == 6
-                        && mac_parts.iter().all(|p| {
-                            !p.is_empty()
-                                && p.len() <= 2
-                                && p.chars().all(|c| c.is_ascii_hexdigit())
-                        })
-                    {
-                        let formatted: Vec<String> = mac_parts
-                            .iter()
-                            .map(|p| format!("{:0>2}", p.to_uppercase()))
-                            .collect();
-                        let mac = formatted.join(":");
-                        if mac != "FF:FF:FF:FF:FF:FF" {
-                            found_mac = Some(mac);
-                        }
-                    }
-                }
-            }
-            if let (Some(ip), Some(mac)) = (found_ip, found_mac) {
-                arp_macs.insert(ip, mac);
-            }
+    // Collect ARP table + local host interfaces/identity concurrently
+    let arp_fut = async {
+        let mut map = HashMap::new();
+        if let Ok(Ok(arp_out)) = tokio::time::timeout(
+            tokio::time::Duration::from_secs(2),
+            Command::new("arp").arg("-a").output(),
+        )
+        .await
+        {
+            let arp_text = String::from_utf8_lossy(&arp_out.stdout);
+            map = host_probe::parse_arp_table(&arp_text);
+        }
+        map
+    };
+    let (mut arp_macs, local_ifaces, local_host) = tokio::join!(
+        arp_fut,
+        host_probe::collect_local_interfaces(),
+        host_probe::detect_local_host_summary(),
+    );
+
+    let mut local_ips: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for iface in &local_ifaces {
+        local_ips.insert(iface.ip.clone());
+        if iface.mac != "—" {
+            arp_macs.entry(iface.ip.clone()).or_insert_with(|| iface.mac.clone());
         }
     }
+    let local_hostname = local_host.hostname.clone();
+    let local_ips_arc = Arc::new(local_ips);
+    let arp_known_ips_arc: Arc<std::collections::HashSet<String>> =
+        Arc::new(arp_macs.keys().cloned().collect());
 
+    let local_ips_probe = local_ips_arc.clone();
+    let arp_ips_probe = arp_known_ips_arc.clone();
     let (exec_res, alive_enriched) = discovery_cidr::scan_scope_with_prober(
         scope.clone(),
         64,
         Some(cancel_flag.clone()),
         &arp_macs,
-        |ip| async move {
-            let start = std::time::Instant::now();
-            let mut cmd = Command::new("ping");
-            if cfg!(target_os = "windows") {
-                cmd.args(["-n", "1", "-w", "700", &ip]);
-            } else if cfg!(target_os = "macos") {
-                cmd.args(["-c", "1", "-W", "700", &ip]);
-            } else {
-                cmd.args(["-c", "1", "-W", "1", &ip]);
+        move |ip| {
+            let local_ips_inner = local_ips_probe.clone();
+            let arp_ips_inner = arp_ips_probe.clone();
+            async move {
+                let start = std::time::Instant::now();
+                if local_ips_inner.contains(&ip) {
+                    return Some(1);
+                }
+                let mut cmd = Command::new("ping");
+                if cfg!(target_os = "windows") {
+                    cmd.args(["-n", "1", "-w", "700", &ip]);
+                } else if cfg!(target_os = "macos") {
+                    cmd.args(["-c", "1", "-W", "700", &ip]);
+                } else {
+                    cmd.args(["-c", "1", "-W", "1", &ip]);
+                }
+                let out = tokio::time::timeout(
+                    tokio::time::Duration::from_millis(1200),
+                    cmd.kill_on_drop(true).output(),
+                )
+                .await;
+                if out
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some_and(|o| o.status.success())
+                {
+                    return Some(start.elapsed().as_millis().max(1));
+                }
+                // Hosts on the local L2 LAN with ICMP firewalling still resolve in ARP or accept TCP SYN.
+                if arp_ips_inner.contains(&ip) {
+                    return Some(start.elapsed().as_millis().max(1));
+                }
+                for port in [80u16, 443, 22, 445, 3389, 8000] {
+                    let addr = format!("{ip}:{port}");
+                    if tokio::time::timeout(
+                        tokio::time::Duration::from_millis(220),
+                        tokio::net::TcpStream::connect(&addr),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some()
+                    {
+                        return Some(start.elapsed().as_millis().max(1));
+                    }
+                }
+                None
             }
-            let out = tokio::time::timeout(
-                tokio::time::Duration::from_millis(1200),
-                cmd.kill_on_drop(true).output(),
-            )
-            .await;
-            out.ok()
-                .and_then(|r| r.ok())
-                .filter(|o| o.status.success())
-                .map(|_| start.elapsed().as_millis().max(1))
         },
     )
     .await;
@@ -2807,67 +2910,78 @@ async fn scan_network(
             .get(&ip)
             .cloned()
             .unwrap_or_else(|| "—".to_string());
+        let is_local = local_ips_arc.contains(&ip);
+        let host_name_override = if is_local {
+            Some(local_hostname.clone())
+        } else {
+            None
+        };
         let sem = port_sem.clone();
         detail_handles.push(tokio::spawn(async move {
             let _permit = sem.acquire_owned().await.ok();
 
-            // Cross-platform reverse lookup via nslookup/getent/host
-            let ip_for_dns = ip.clone();
-            let hostname = tokio::task::spawn_blocking(move || {
-                if let Ok(ip_addr) = ip_for_dns.parse::<std::net::IpAddr>() {
-                    // Try standard reverse lookup via nslookup / host
-                    let output = if cfg!(target_os = "windows") {
-                        std::process::Command::new("nslookup")
-                            .arg(&ip_for_dns)
-                            .output()
-                            .ok()
-                    } else {
-                        std::process::Command::new("host")
-                            .arg(&ip_for_dns)
-                            .output()
-                            .ok()
-                            .or_else(|| {
-                                std::process::Command::new("getent")
-                                    .args(["hosts", &ip_for_dns])
-                                    .output()
-                                    .ok()
-                            })
-                    };
-                    if let Some(out) = output {
-                        let text = String::from_utf8_lossy(&out.stdout);
-                        for line in text.lines() {
-                            if line.contains("domain name pointer") {
-                                if let Some(name) = line.split_whitespace().last() {
-                                    let h = name.trim_end_matches('.').to_string();
-                                    if !h.is_empty() {
-                                        return h;
+            // Use known OS hostname for local host; reverse-lookup remote IPs
+            let hostname = if let Some(h) = host_name_override {
+                h
+            } else {
+                let ip_for_dns = ip.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(ip_addr) = ip_for_dns.parse::<std::net::IpAddr>() {
+                        // Try standard reverse lookup via nslookup / host
+                        let output = if cfg!(target_os = "windows") {
+                            std::process::Command::new("nslookup")
+                                .arg(&ip_for_dns)
+                                .output()
+                                .ok()
+                        } else {
+                            std::process::Command::new("host")
+                                .arg(&ip_for_dns)
+                                .output()
+                                .ok()
+                                .or_else(|| {
+                                    std::process::Command::new("getent")
+                                        .args(["hosts", &ip_for_dns])
+                                        .output()
+                                        .ok()
+                                })
+                        };
+                        if let Some(out) = output {
+                            let text = String::from_utf8_lossy(&out.stdout);
+                            for line in text.lines() {
+                                if line.contains("domain name pointer") {
+                                    if let Some(name) = line.split_whitespace().last() {
+                                        let h = name.trim_end_matches('.').to_string();
+                                        if !h.is_empty() {
+                                            return h;
+                                        }
                                     }
-                                }
-                            } else if line.trim_start().starts_with("Name:") {
-                                if let Some(name) = line.split(':').nth(1) {
-                                    let h = name.trim().trim_end_matches('.').to_string();
-                                    if !h.is_empty() {
-                                        return h;
+                                } else if line.trim_start().starts_with("Name:") {
+                                    if let Some(name) = line.split(':').nth(1) {
+                                        let h = name.trim().trim_end_matches('.').to_string();
+                                        if !h.is_empty() {
+                                            return h;
+                                        }
                                     }
-                                }
-                            } else if line.starts_with(&ip_addr.to_string()) {
-                                if let Some(name) = line.split_whitespace().nth(1) {
-                                    if !name.is_empty() {
-                                        return name.to_string();
+                                } else if line.starts_with(&ip_addr.to_string()) {
+                                    if let Some(name) = line.split_whitespace().nth(1) {
+                                        if !name.is_empty() {
+                                            return name.to_string();
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                ip_for_dns
-            })
-            .await
-            .unwrap_or_else(|_| ip.clone());
+                    ip_for_dns
+                })
+                .await
+                .unwrap_or_else(|_| ip.clone())
+            };
 
             let common_ports: &[(u16, &str)] = &[
                 (80, "HTTP/80"),
                 (443, "HTTPS/443"),
+                (8000, "HTTP/8000"),
                 (22, "SSH/22"),
                 (21, "FTP/21"),
                 (25, "SMTP/25"),
@@ -2908,6 +3022,7 @@ async fn scan_network(
                 "hostname": hostname,
                 "mac": mac,
                 "ports": ports,
+                "is_local_host": is_local,
                 "latency": format!("{} ms", rtt_ms)
             })
         }));
@@ -2920,7 +3035,7 @@ async fn scan_network(
         }
     }
 
-    // Sort by IP address
+    // Sort by IP address (with local host cleanly tagged)
     found.sort_by_key(|v| {
         v["ip"]
             .as_str()
@@ -2936,6 +3051,7 @@ async fn scan_network(
             "total": found.len(),
             "subnet": exec_res.scope.normalized_cidr,
             "scope": exec_res.scope,
+            "local_host": local_host,
             "cancelled": exec_res.cancelled,
             "probed_count": exec_res.probed_count,
             "ipv6_supported": false,
@@ -5660,7 +5776,7 @@ fn render_dashboard_widget_body(
             let filtered: Vec<&ModelDevice> = devices
                 .iter()
                 .filter(|d| {
-                    cat_filter.is_none_or(|c| d.category.eq_ignore_ascii_case(c))
+                    cat_filter.is_none_or(|c| d.in_group(c))
                 })
                 .take(8)
                 .collect();
@@ -7208,6 +7324,7 @@ fn build_rocket_with_scheduler(
                 add_web_device,
                 delete_web_device,
                 update_device,
+                update_device_groups_api,
                 attach_device_sensor,
                 update_device_sensor,
                 remove_device_sensor,
@@ -8414,6 +8531,7 @@ mod audit_tests {
             (Method::Get, "/scan_network"),
             (Method::Post, "/devices"),
             (Method::Put, "/devices/0"),
+            (Method::Put, "/devices/0/groups"),
             (Method::Delete, "/devices/0"),
             (Method::Post, "/api/users"),
             (Method::Put, "/api/users/missing"),
@@ -9136,6 +9254,38 @@ mod audit_tests {
             updated["health_status"]
         );
         assert!(updated["sensor_readings"]["core:Ping"].as_str().is_some());
+
+        // 6. Updating multi-group membership preserves live health_status & sensor_readings and updates SQLite DB
+        let grp_res = client
+            .put(format!("/devices/{dev_id}/groups"))
+            .json(&json!({
+                "category": "Edge",
+                "groups": ["Edge", "Core"]
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(grp_res.status(), Status::Ok);
+        let grp_body: serde_json::Value = grp_res.into_json().await.unwrap();
+        assert_eq!(grp_body["category"], "Edge");
+        assert_eq!(grp_body["groups"], json!(["Edge", "Core"]));
+        assert_eq!(grp_body["health_status"], updated["health_status"]);
+        assert_eq!(
+            grp_body["sensor_readings"]["core:Ping"],
+            updated["sensor_readings"]["core:Ping"]
+        );
+        let db = client.rocket().state::<Database>().unwrap();
+        let db_dev = db.get_devices().unwrap().into_iter().find(|d| d.id.as_deref() == Some(&dev_id)).unwrap();
+        assert_eq!(db_dev.category, "Edge");
+        assert_eq!(db_dev.groups, vec!["Edge".to_string(), "Core".to_string()]);
+        assert_eq!(db_dev.health_status, updated["health_status"].as_str().map(|s| s.to_string()));
+
+        // 7. /detect_subnet exposes local_host and /system_info exposes thermal telemetry structure
+        let sub_res: serde_json::Value = client.get("/detect_subnet").dispatch().await.into_json().await.unwrap();
+        assert!(sub_res["subnet"].as_str().is_some());
+        assert_eq!(sub_res["local_host"]["is_local_host"], true);
+        let sys_res: serde_json::Value = client.get("/system_info").dispatch().await.into_json().await.unwrap();
+        assert!(sys_res.get("thermal_status").is_some());
+        assert!(sys_res.get("thermal_sensors").is_some());
     }
 
     #[rocket::async_test]

@@ -62,7 +62,7 @@ pub fn resolve_device_owner(device: &ModelDevice, probes: &[RemoteProbe]) -> Str
                         && p.status.eq_ignore_ascii_case("online")
                         && p.assigned_groups
                             .iter()
-                            .any(|g| g.trim().eq_ignore_ascii_case(device.category.trim()))
+                            .any(|g| device.in_group(g))
                 })
                 .min_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)))
                 .map(|p| p.id.clone())
@@ -77,7 +77,7 @@ pub fn resolve_device_owner(device: &ModelDevice, probes: &[RemoteProbe]) -> Str
             p.status.eq_ignore_ascii_case("online")
                 && p.assigned_groups
                     .iter()
-                    .any(|g| g.trim().eq_ignore_ascii_case(device.category.trim()))
+                    .any(|g| device.in_group(g))
         })
         .min_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)))
     {
@@ -90,7 +90,7 @@ pub fn resolve_device_owner(device: &ModelDevice, probes: &[RemoteProbe]) -> Str
             .filter(|p| {
                 p.assigned_groups
                     .iter()
-                    .any(|g| g.trim().eq_ignore_ascii_case(device.category.trim()))
+                    .any(|g| device.in_group(g))
             })
             .min_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)))
         {

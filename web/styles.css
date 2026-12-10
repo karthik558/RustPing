@@ -1147,6 +1147,71 @@ input[type="checkbox"],input[type="radio"]{accent-color:var(--brand-green);curso
   grid-template-columns: 1.3fr 1.1fr 1.2fr 1.8fr .8fr 110px !important;
   gap: 12px !important;
 }
+.discovery-local-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+}
+.discovery-local-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.discovery-local-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.host-self-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  font: 700 9px "DM Mono", monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-style: normal;
+  background: var(--accent-soft);
+  color: var(--green-text);
+  border: 1px solid var(--accent-border);
+}
+.thermal-sensor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.thermal-sensor-tile {
+  border: 1px solid var(--line);
+  background: var(--surface-nav);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.thermal-sensor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+}
+.thermal-sensor-head span {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thermal-sensor-head b {
+  font-family: "DM Mono", monospace;
+  font-size: 12px;
+}
 
 .theme-light .view-switch-bar {
   background: var(--surface);
@@ -2589,6 +2654,72 @@ input[type="checkbox"],input[type="radio"]{accent-color:var(--brand-green);curso
 }
 .prtg-device-head:hover {
   background: rgba(148, 163, 184, 0.06);
+}
+.prtg-tree-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-nav);
+  font-size: 11px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.prtg-tree-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.prtg-group-node.drop-target {
+  border-color: var(--brand-green);
+  background: var(--accent-soft);
+}
+.prtg-device-node[draggable="true"] .prtg-drag-handle {
+  color: var(--muted);
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.prtg-device-node.is-dragging {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.prtg-device-group-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  font: 600 9px "DM Mono", monospace;
+  background: var(--accent-soft);
+  color: var(--green-text);
+  border: 1px solid var(--accent-border);
+  vertical-align: middle;
+}
+.group-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.group-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-nav);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.group-chip-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--green-text);
+  font-weight: 600;
 }
 .prtg-device-meta {
   min-width: 0;

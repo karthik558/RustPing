@@ -94,6 +94,8 @@ pub struct Device {
     pub name: String,
     pub ip: String,
     pub category: String,
+    #[serde(default)]
+    pub groups: Vec<String>,
     pub sensors: Vec<SensorType>,
     #[serde(default)]
     pub prtg_sensors: Vec<String>,
@@ -184,6 +186,39 @@ pub struct Device {
 }
 
 impl Device {
+    pub fn normalize_groups_list(primary_category: &str, raw_groups: &[String]) -> (String, Vec<String>) {
+        let mut ordered = Vec::new();
+        let cat = primary_category.trim();
+        if !cat.is_empty() {
+            ordered.push(cat.to_string());
+        }
+        for g in raw_groups {
+            let trimmed = g.trim();
+            if !trimmed.is_empty() && !ordered.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+                ordered.push(trimmed.to_string());
+            }
+        }
+        if ordered.is_empty() {
+            ordered.push("Network".to_string());
+        }
+        let primary = ordered[0].clone();
+        (primary, ordered)
+    }
+
+    pub fn effective_groups(&self) -> Vec<String> {
+        Self::normalize_groups_list(&self.category, &self.groups).1
+    }
+
+    pub fn in_group(&self, group: &str) -> bool {
+        let target = group.trim();
+        if target.is_empty() {
+            return false;
+        }
+        self.effective_groups()
+            .iter()
+            .any(|g| g.eq_ignore_ascii_case(target))
+    }
+
     pub fn has_sensor(&self, key: &str) -> bool {
         self.sensor_instances.iter().any(|att| att.id == key)
             || self

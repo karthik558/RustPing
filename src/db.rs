@@ -471,6 +471,7 @@ impl Database {
             ("devices", "ws_url", "TEXT"),
             ("devices", "disk_path", "TEXT"),
             ("devices", "sensor_instances", "TEXT NOT NULL DEFAULT '[]'"),
+            ("devices", "groups", "TEXT NOT NULL DEFAULT '[]'"),
             ("tickets", "device_id", "TEXT"),
             ("channel_samples", "device_id", "TEXT"),
             ("channel_samples", "attachment_id", "TEXT"),
@@ -1192,7 +1193,7 @@ impl Database {
 
     pub fn get_devices(&self) -> Result<Vec<Device>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]'), COALESCE(paused, 0), port_status, health_status, sensor_settings, sensor_readings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, COALESCE(insecure_tls, 0), probe_id, COALESCE(sensor_instances, '[]'), ws_url, disk_path, probe_policy, last_observing_probe, observing_site FROM devices")?;
+        let mut stmt = conn.prepare("SELECT id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, ping_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, COALESCE(prtg_sensors, '[]'), COALESCE(paused, 0), port_status, health_status, sensor_settings, sensor_readings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, COALESCE(insecure_tls, 0), probe_id, COALESCE(sensor_instances, '[]'), ws_url, disk_path, probe_policy, last_observing_probe, observing_site, COALESCE(groups, '[]') FROM devices")?;
 
         let device_rows = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
@@ -1231,11 +1232,17 @@ impl Database {
                 serde_json::from_str(&row.get::<_, String>(43).unwrap_or_else(|_| "[]".into()))
                     .unwrap_or_default();
 
+            let raw_groups: Vec<String> =
+                serde_json::from_str(&row.get::<_, String>(49).unwrap_or_else(|_| "[]".into()))
+                    .unwrap_or_default();
+            let (norm_category, norm_groups) = Device::normalize_groups_list(&category, &raw_groups);
+
             Ok(Device {
                 id: Some(id),
                 name,
                 ip,
-                category,
+                category: norm_category,
+                groups: norm_groups,
                 sensors,
                 prtg_sensors,
                 sensor_instances,
@@ -1306,6 +1313,8 @@ impl Database {
         let sensors_json = serde_json::to_string(&device.sensors).unwrap_or_default();
         let prtg_json = serde_json::to_string(&device.prtg_sensors).unwrap_or_else(|_| "[]".to_string());
         let instances_json = serde_json::to_string(&device.sensor_instances).unwrap_or_else(|_| "[]".to_string());
+        let (norm_category, norm_groups) = Device::normalize_groups_list(&device.category, &device.groups);
+        let groups_json = serde_json::to_string(&norm_groups).unwrap_or_else(|_| "[]".to_string());
 
         let paused_int: i64 = if device.paused { 1 } else { 0 };
         let insecure_tls_int: i64 = if device.insecure_tls { 1 } else { 0 };
@@ -1314,12 +1323,13 @@ impl Database {
             [&id],
         )?;
         conn.execute(
-            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors, paused, sensor_settings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, insecure_tls, probe_id, sensor_instances, ws_url, disk_path, probe_policy, last_observing_probe, observing_site)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
+            "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, port, snmp_community, parent_device, prtg_sensors, paused, sensor_settings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, insecure_tls, probe_id, sensor_instances, ws_url, disk_path, probe_policy, last_observing_probe, observing_site, groups)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
              ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,
                 ip=excluded.ip,
                 category=excluded.category,
+                groups=excluded.groups,
                 sensors=excluded.sensors,
                 http_path=excluded.http_path,
                 port=excluded.port,
@@ -1355,7 +1365,7 @@ impl Database {
                 ws_id,
                 device.name,
                 device.ip,
-                device.category,
+                norm_category,
                 sensors_json,
                 device.http_path,
                 device.port,
@@ -1381,7 +1391,8 @@ impl Database {
                 device.disk_path,
                 device.probe_policy.as_deref().unwrap_or("allow_central_fallback"),
                 device.last_observing_probe,
-                device.observing_site
+                device.observing_site,
+                groups_json
             ],
         )?;
         let _ = conn.execute("UPDATE remote_probes SET config_version = config_version + 1", []);
@@ -1389,6 +1400,27 @@ impl Database {
 
         conn.commit()?;
         Ok(id)
+    }
+
+    pub fn update_device_groups_by_id(
+        &self,
+        id: &str,
+        category: &str,
+        groups: &[String],
+    ) -> Result<Option<(String, Vec<String>)>> {
+        let (norm_cat, norm_groups) = Device::normalize_groups_list(category, groups);
+        let groups_json = serde_json::to_string(&norm_groups).unwrap_or_else(|_| "[]".into());
+        let conn = self.conn.lock().unwrap();
+        let updated = conn.execute(
+            "UPDATE devices SET category=?1, groups=?2 WHERE id=?3",
+            params![norm_cat, groups_json, id],
+        )?;
+        if updated == 0 {
+            return Ok(None);
+        }
+        let _ = conn.execute("UPDATE remote_probes SET config_version = config_version + 1", []);
+        Self::bump_config_version_conn(&conn);
+        Ok(Some((norm_cat, norm_groups)))
     }
 
     pub fn update_device_statuses(
@@ -3158,14 +3190,36 @@ impl Database {
              ON CONFLICT(name) DO UPDATE SET description=excluded.description, parent_group=excluded.parent_group",
             params![id, name, description, parent_group, now],
         )?;
+        let stored = conn.query_row(
+            "SELECT id, name, description, parent_group, created_at FROM device_groups WHERE name=?1",
+            params![name],
+            |row| {
+                Ok(DeviceGroup {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    parent_group: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            },
+        )?;
         Self::bump_config_version_conn(&conn);
-        Ok(DeviceGroup {
-            id,
-            name: name.to_string(),
-            description: description.to_string(),
-            parent_group: parent_group.map(|s| s.to_string()),
-            created_at: now,
-        })
+        Ok(stored)
+    }
+
+    pub fn ensure_device_group(&self, name: &str) -> Result<()> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO device_groups (id, name, description, parent_group, created_at) VALUES (?1,?2,'',NULL,?3)",
+            params![id, trimmed, now],
+        )?;
+        Ok(())
     }
 
     pub fn delete_device_group(&self, id: &str) -> Result<()> {
@@ -4572,11 +4626,13 @@ impl Database {
             let inst_json = serde_json::to_string(&dev.sensor_instances).unwrap_or_else(|_| "[]".into());
             let sset_json = serde_json::to_string(&dev.sensor_settings).unwrap_or_else(|_| "{}".into());
             let sread_json = serde_json::to_string(&dev.sensor_readings).unwrap_or_else(|_| "{}".into());
+            let (norm_cat, norm_groups) = Device::normalize_groups_list(&dev.category, &dev.groups);
+            let groups_json = serde_json::to_string(&norm_groups).unwrap_or_else(|_| "[]".into());
             tx.execute(
-                "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, ws_url, disk_path, port, snmp_community, parent_device, prtg_sensors, paused, sensor_settings, sensor_readings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, insecure_tls, probe_id, probe_policy, sensor_instances, health_status, ping_status, port_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,?42,?43,?44,?45,?46,?47,?48)
+                "INSERT INTO devices (id, workspace_id, name, ip, category, sensors, http_path, ws_url, disk_path, port, snmp_community, parent_device, prtg_sensors, paused, sensor_settings, sensor_readings, snmp_version, snmp_username, snmp_security_level, snmp_auth_protocol, snmp_auth_password, snmp_priv_protocol, snmp_priv_password, credential_username, credential_password, cloud_region, insecure_tls, probe_id, probe_policy, sensor_instances, health_status, ping_status, port_status, http_status, bandwidth_usage, ssl_status, dns_status, db_status, ssh_status, smtp_status, ntp_status, ftp_status, jitter_status, http_latency, packet_loss, cpu_load, disk_space, ws_status, groups)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36,?37,?38,?39,?40,?41,?42,?43,?44,?45,?46,?47,?48,?49)
                  ON CONFLICT(id) DO UPDATE SET
-                   name=excluded.name, ip=excluded.ip, category=excluded.category, sensors=excluded.sensors,
+                   name=excluded.name, ip=excluded.ip, category=excluded.category, groups=excluded.groups, sensors=excluded.sensors,
                    http_path=excluded.http_path, ws_url=excluded.ws_url, disk_path=excluded.disk_path,
                    port=excluded.port, snmp_community=excluded.snmp_community,
                    parent_device=excluded.parent_device, prtg_sensors=excluded.prtg_sensors, paused=excluded.paused,
@@ -4595,7 +4651,7 @@ impl Database {
                    jitter_status=excluded.jitter_status, http_latency=excluded.http_latency, packet_loss=excluded.packet_loss,
                    cpu_load=excluded.cpu_load, disk_space=excluded.disk_space, ws_status=excluded.ws_status",
                 params![
-                    did, ws_id, dev.name, dev.ip, dev.category, sensors_json, dev.http_path, dev.ws_url, dev.disk_path,
+                    did, ws_id, dev.name, dev.ip, norm_cat, sensors_json, dev.http_path, dev.ws_url, dev.disk_path,
                     dev.port, dev.snmp_community, dev.parent_device, prtg_json, dev.paused as i64, sset_json, sread_json,
                     dev.snmp_version, dev.snmp_username, dev.snmp_security_level, dev.snmp_auth_protocol,
                     dev.snmp_auth_password, dev.snmp_priv_protocol, dev.snmp_priv_password,
@@ -4604,7 +4660,7 @@ impl Database {
                     inst_json, dev.health_status, dev.ping_status,
                     dev.port_status, dev.http_status, dev.bandwidth_usage, dev.ssl_status, dev.dns_status,
                     dev.db_status, dev.ssh_status, dev.smtp_status, dev.ntp_status, dev.ftp_status,
-                    dev.jitter_status, dev.http_latency, dev.packet_loss, dev.cpu_load, dev.disk_space, dev.ws_status
+                    dev.jitter_status, dev.http_latency, dev.packet_loss, dev.cpu_load, dev.disk_space, dev.ws_status, groups_json
                 ],
             )?;
         }

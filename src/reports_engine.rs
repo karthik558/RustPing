@@ -372,7 +372,7 @@ pub fn generate_report_for_dates_with_tz(
             let cat_ok = cat_filters.is_empty()
                 || cat_filters
                     .iter()
-                    .any(|c| d.category.eq_ignore_ascii_case(c));
+                    .any(|c| d.in_group(c));
             let dev_ok = dev_filters.is_empty()
                 || dev_filters.iter().any(|fid| {
                     d.id.as_deref() == Some(fid.as_str()) || d.name == *fid
