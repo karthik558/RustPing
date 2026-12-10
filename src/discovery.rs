@@ -248,6 +248,7 @@ pub async fn run_deep_discovery(
         req.snmp_priv_protocol.as_deref(),
         req.snmp_priv_password.as_deref(),
     );
+    let mut snmp_resolved_name = false;
     if req.snmp_username.as_deref().is_some_and(|s| !s.is_empty())
         || req.community.as_deref().is_some_and(|s| !s.is_empty())
         || req.snmp_version.is_some()
@@ -261,6 +262,7 @@ pub async fn run_deep_discovery(
             protocols_detected.push(snmp_version_used.clone());
             if !inv.sys_name.is_empty() {
                 hostname = inv.sys_name;
+                snmp_resolved_name = true;
             }
             if !inv.sys_descr.is_empty() {
                 sys_descr = inv.sys_descr;
@@ -306,8 +308,12 @@ pub async fn run_deep_discovery(
 
     if is_local {
         let inventory = host_probe::collect_host_inventory().await;
-        hostname = inventory.identity.hostname.clone();
-        os_info = inventory.identity.os.clone();
+        if !snmp_resolved_name && !inventory.identity.hostname.is_empty() {
+            hostname = inventory.identity.hostname.clone();
+        }
+        if os_info.is_empty() && !inventory.identity.os.is_empty() {
+            os_info = inventory.identity.os.clone();
+        }
         protocols_detected.push("Native host telemetry".into());
         objects.extend(discover_host_hardware(&inventory));
     }
@@ -685,7 +691,24 @@ mod tests {
         .await;
 
         assert_eq!(result.hostname, "dist-sw-01");
+        assert_eq!(result.os_info, "Cisco IOS-XE Core Switch");
         assert!(result.objects.iter().any(|o| o.kind == "interface" && o.name.contains("Gi0/0/1-WAN")));
         assert!(result.objects.iter().any(|o| o.kind == "container" && o.name.contains("api-gateway")));
+    }
+
+    #[tokio::test]
+    async fn deep_discovery_populates_local_identity_without_snmp_override() {
+        let local = run_deep_discovery(
+            &DeepDiscoveryRequest {
+                target: "127.0.0.1".into(),
+                ..Default::default()
+            },
+            &[],
+        )
+        .await;
+        assert_eq!(local.os_info, host_probe::local_os());
+        assert!(!local.hostname.is_empty());
+        assert_ne!(local.hostname, "127.0.0.1");
+        assert!(local.protocols_detected.iter().any(|p| p == "Native host telemetry"));
     }
 }
