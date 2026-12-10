@@ -1605,36 +1605,41 @@ pub async fn deliver_generated_report_with_outcome(
         report.email_status = "disabled".to_string();
         report.email_error = None;
     } else if do_email {
-        report.email_attempted_at = Some(now_iso.clone());
-        let to_addrs: Vec<String> = sched
-            .recipients
-            .split([',', ';'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.contains('@'))
-            .map(ToOwned::to_owned)
-            .collect();
-        if !sched.recipients.trim().is_empty() && to_addrs.is_empty() {
-            report.email_status = "failed".to_string();
-            report.email_error = Some("No valid recipient email addresses configured".to_string());
+        if !email_service.is_enabled().await {
+            report.email_status = "disabled".to_string();
+            report.email_error = Some("SMTP email sending is disabled in Settings".to_string());
         } else {
-            let subject = format!(
-                "RustPing | {} Report: {} ({} to {})",
-                report.team, report.template_name, report.period_start, report.period_end
-            );
-            match email_service
-                .send_custom_html(&to_addrs, &subject, &report.rendered_html)
-                .await
-            {
-                Ok(()) => {
-                    report.email_status = "sent".to_string();
-                    report.email_error = None;
-                    if !to_addrs.is_empty() {
-                        report.recipients_notified = to_addrs.join(", ");
+            report.email_attempted_at = Some(now_iso.clone());
+            let to_addrs: Vec<String> = sched
+                .recipients
+                .split([',', ';'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.contains('@'))
+                .map(ToOwned::to_owned)
+                .collect();
+            if !sched.recipients.trim().is_empty() && to_addrs.is_empty() {
+                report.email_status = "failed".to_string();
+                report.email_error = Some("No valid recipient email addresses configured".to_string());
+            } else {
+                let subject = format!(
+                    "RustPing | {} Report: {} ({} to {})",
+                    report.team, report.template_name, report.period_start, report.period_end
+                );
+                match email_service
+                    .send_custom_html(&to_addrs, &subject, &report.rendered_html)
+                    .await
+                {
+                    Ok(()) => {
+                        report.email_status = "sent".to_string();
+                        report.email_error = None;
+                        if !to_addrs.is_empty() {
+                            report.recipients_notified = to_addrs.join(", ");
+                        }
                     }
-                }
-                Err(e) => {
-                    report.email_status = "failed".to_string();
-                    report.email_error = Some(sanitize_delivery_error(&e.to_string()));
+                    Err(e) => {
+                        report.email_status = "failed".to_string();
+                        report.email_error = Some(sanitize_delivery_error(&e.to_string()));
+                    }
                 }
             }
         }

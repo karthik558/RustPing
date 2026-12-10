@@ -431,6 +431,8 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 .theme-light .status-pill i{background:#16a34a;box-shadow:none}
 .theme-light .status-pill.offline{color:#dc2626!important}
 .theme-light .status-pill.offline i{background:#dc2626}
+.theme-light .status-pill.warning,.theme-light .status-pill.unreachable{color:#b45309!important}
+.theme-light .status-pill.warning i,.theme-light .status-pill.unreachable i{background:#d97706}
 .theme-light .event-list>div>span{color:#15803d;background:#ecfdf5;border:1px solid #bbf7d0}
 .theme-light .event-list>div>span.error{color:#dc2626;background:#fef2f2;border-color:#fecaca}
 .theme-light .table-tools{background:#ffffff;border-color:#e2e8f0}

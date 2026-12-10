@@ -1690,9 +1690,11 @@ function hideGraphHover() {
 
 const changePasswordForm = reactive({ old_password: '', new_password: '', confirm_password: '' })
 const emailForm = reactive({
+  enabled: true,
   smtp_server: '', smtp_port: '587', smtp_username: '', smtp_password: '',
-  from_email: '', to_email: '', test_email: ''
+  from_email: '', to_email: '', test_email: '', password_configured: false
 })
+const emailToggleBusy = ref(false)
 const defaultSettings = {
   theme: 'Light',
   graphStyle: 'Area',
@@ -1753,6 +1755,19 @@ async function saveSettingsUpdate(fields) {
     body: JSON.stringify(fields)
   })
   if (!response.ok) throw new Error('Settings update failed')
+}
+
+async function loadSiteSettings() {
+  try {
+    const response = await fetch('/api/settings', { cache: 'no-store' })
+    if (!response.ok) return
+    const data = await response.json()
+    if (data.graph_style) userSettings.graphStyle = data.graph_style
+    if (data.density) userSettings.density = data.density
+    if (Number(data.refresh_rate) >= 1000) userSettings.refreshRate = Number(data.refresh_rate)
+    if (data.time_format) userSettings.timeFormat = data.time_format
+    syncDraftFromActive()
+  } catch { /* ignore */ }
 }
 
 function formatClockTime(ts) {
@@ -2786,6 +2801,10 @@ async function logout() {
   devices.value = []
   logs.value = []
   systemLogs.value = []
+  Object.assign(emailForm, {
+    enabled: true, smtp_server: '', smtp_port: '587', smtp_username: '', smtp_password: '',
+    from_email: '', to_email: '', test_email: '', password_configured: false
+  })
   go('home')
 }
 
@@ -3043,15 +3062,58 @@ async function changeUserPassword() {
 }
 
 async function loadEmailConfig() {
+  if (!currentUser.value?.permissions?.manage_settings) return
   try {
-    const response = await fetch('/api/email/config')
-    if (response.ok) Object.assign(emailForm, await response.json())
+    const response = await fetch('/api/email/config', { cache: 'no-store' })
+    if (!response.ok) return
+    const data = await response.json()
+    emailForm.enabled = data.enabled !== false
+    emailForm.smtp_server = data.smtp_server || ''
+    emailForm.smtp_port = String(data.smtp_port || '587')
+    emailForm.smtp_username = data.smtp_username || ''
+    emailForm.smtp_password = ''
+    emailForm.from_email = data.from_email || ''
+    emailForm.to_email = data.to_email || ''
+    emailForm.password_configured = Boolean(data.password_configured)
   } catch { /* disconnected state */ }
+}
+
+async function toggleEmailEnabled(nextEnabled = !emailForm.enabled) {
+  if (emailToggleBusy.value) return
+  emailToggleBusy.value = true
+  try {
+    const response = await fetch('/api/email/config/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: Boolean(nextEnabled) })
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      flash(data.error || 'Could not update SMTP delivery state.')
+      return
+    }
+    emailForm.enabled = Boolean(data.enabled)
+    flash(data.message || (emailForm.enabled ? 'SMTP mail delivery enabled.' : 'SMTP mail delivery paused; saved configuration preserved.'))
+  } catch {
+    flash('Start the Rust service to update SMTP delivery state.')
+  } finally {
+    emailToggleBusy.value = false
+  }
 }
 
 async function saveEmailConfig(test = false) {
   const endpoint = test ? '/api/email/config/test' : '/api/email/config'
-  const payload = test ? { test_email: emailForm.test_email || emailForm.to_email } : emailForm
+  const payload = test
+    ? { test_email: emailForm.test_email || emailForm.to_email }
+    : {
+        enabled: Boolean(emailForm.enabled),
+        smtp_server: emailForm.smtp_server,
+        smtp_port: emailForm.smtp_port,
+        smtp_username: emailForm.smtp_username,
+        smtp_password: emailForm.smtp_password,
+        from_email: emailForm.from_email,
+        to_email: emailForm.to_email
+      }
   try {
     const response = await fetch(endpoint, {
       method: test ? 'POST' : 'PUT',
@@ -3063,6 +3125,7 @@ async function saveEmailConfig(test = false) {
       flash(data.error || 'Failed to update alert settings.')
       return
     }
+    if (!test) await loadEmailConfig()
     flash(test ? (data.message || 'Test alert email sent.') : 'SMTP alert configuration saved.')
   } catch {
     flash('Start the Rust service to update alert settings.')
@@ -3070,6 +3133,7 @@ async function saveEmailConfig(test = false) {
 }
 
 async function loadWebhookConfig() {
+  if (!currentUser.value?.permissions?.manage_settings) return
   try {
     const response = await fetch('/api/settings/integrations')
     if (!response.ok) throw new Error()
@@ -3168,21 +3232,26 @@ async function refreshData() {
   if (route.value === 'integrations' || route.value === 'ha_cluster') await loadRemoteProbes()
 }
 
-watch(route, async next => {
-  if (!appRoutes.includes(next)) return
-  await loadDevices()
-  await loadNotifications()
+async function loadRouteData(next) {
+  if (!appRoutes.includes(next) || !isAuthenticated.value) return
   if (next === 'dashboard') { await loadHostTraffic(); await loadLogs(); await loadTickets(); await loadChannelBaselines(); await loadDashboardExtras(); await loadRemoteProbes(); updateChartMetrics() }
   if (next === 'logs') { await loadLogs(); await loadTickets(); await loadSystemLogs() }
   if (next === 'system_health') await loadSystemInfo()
   if (next === 'reports' && currentUser.value?.permissions?.view_logs) { await loadReportData(); await loadChannelBaselines(); await loadDeviceGroups() }
   if (next === 'sensors') await loadSensorCatalog()
   if (next === 'devices') { await loadDeviceGroups(); await loadRemoteProbes(); await loadDashboardExtras(); await loadSensorCatalog(); await loadDeviceTemplates(); await loadLogs(); await loadChannelBaselines() }
-  if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig()])
+  if (next === 'integrations') await Promise.all([loadRemoteProbes(), loadWebhookConfig(), loadEmailConfig()])
   if (next === 'boards' || next === 'alerts') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
-  if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages()]); syncDraftFromActive() }
+  if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages(), loadSiteSettings()]); syncDraftFromActive() }
   if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
+}
+
+watch(route, async next => {
+  if (!appRoutes.includes(next)) return
+  await loadDevices()
+  await loadNotifications()
+  await loadRouteData(next)
 })
 
 watch(userSettings, (val) => {
@@ -3211,8 +3280,8 @@ onMounted(async () => {
     loadNotifications()
     loadSystemInfo()
     loadDashboardExtras()
-    if (route.value === 'dashboard') loadHostTraffic()
-    if (route.value === 'sensors') loadSensorCatalog()
+    loadSiteSettings()
+    loadRouteData(route.value)
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
 })
@@ -4912,10 +4981,18 @@ onBeforeUnmount(() => {
                 <article class="panel full-width">
                   <div class="panel-title">
                     <div><small>EMAIL TRANSPORT</small><h2>SMTP Email Alerts</h2></div>
-                    <button class="outline-button compact" @click="go('settings'); settingsSection = 'smtp'">Open SMTP Configuration</button>
+                    <div class="panel-actions" style="display:flex;align-items:center;gap:10px;">
+                      <span :class="['status-pill', { unreachable: !emailForm.enabled }]"><i></i>{{ emailForm.enabled ? 'Enabled' : 'Paused' }}</span>
+                      <button class="outline-button compact" @click="go('settings'); settingsSection = 'smtp'">Open SMTP Configuration</button>
+                    </div>
                   </div>
                   <p style="margin:0;font-size:12px;color:var(--muted)">
-                    {{ emailForm.smtp_server ? `Active Gateway: ${emailForm.smtp_server}:${emailForm.smtp_port}` : 'Configure your SMTP server in Settings to enable instant email alerts.' }}
+                    <template v-if="!emailForm.enabled">
+                      SMTP mail sending is paused{{ emailForm.smtp_server ? ` (saved gateway preserved: ${emailForm.smtp_server}:${emailForm.smtp_port})` : '' }}. Turn it back on in Settings when ready to resume sending.
+                    </template>
+                    <template v-else>
+                      {{ emailForm.smtp_server ? `Active Gateway: ${emailForm.smtp_server}:${emailForm.smtp_port}` : 'Configure your SMTP server in Settings to enable instant email alerts.' }}
+                    </template>
                   </p>
                 </article>
                 <article class="panel full-width">
@@ -5160,24 +5237,50 @@ onBeforeUnmount(() => {
                 </article>
                 <!-- Email Alerts (SMTP) -->
                 <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel">
-                  <div class="panel-title"><div><small>MAIL RELAY</small><h2>SMTP Gateway</h2></div></div>
+                  <div class="panel-title">
+                    <div><small>MAIL RELAY</small><h2>SMTP Gateway</h2></div>
+                    <div style="display:flex;align-items:center;gap:10px;">
+                      <span :class="['status-pill', { unreachable: !emailForm.enabled }]"><i></i>{{ emailForm.enabled ? 'Active' : 'Paused' }}</span>
+                      <div class="view-switch-bar" role="group" aria-label="SMTP mail delivery toggle">
+                        <button type="button" :class="{active: emailForm.enabled}" :disabled="emailToggleBusy" @click="toggleEmailEnabled(true)">On</button>
+                        <button type="button" :class="{active: !emailForm.enabled}" :disabled="emailToggleBusy" @click="toggleEmailEnabled(false)">Off</button>
+                      </div>
+                    </div>
+                  </div>
+                  <p style="margin:0 0 12px;font-size:12px;color:var(--muted);">
+                    <template v-if="emailForm.enabled">
+                      SMTP delivery is enabled for incident alerts and scheduled reports.
+                    </template>
+                    <template v-else>
+                      SMTP sending is turned off to conserve mail quota. All saved server details and credentials remain preserved.
+                    </template>
+                  </p>
                   <div class="field-grid">
                     <label>SMTP server<input v-model="emailForm.smtp_server" placeholder="smtp.gmail.com" /></label>
                     <label>Port<input v-model="emailForm.smtp_port" inputmode="numeric" placeholder="587" /></label>
                     <label>Username<input v-model="emailForm.smtp_username" autocomplete="username" placeholder="alerts@gmail.com" /></label>
-                    <label>App Password<input v-model="emailForm.smtp_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
+                    <label>App Password<input v-model="emailForm.smtp_password" type="password" autocomplete="new-password" :placeholder="emailForm.password_configured ? 'Saved (leave blank to keep)' : 'Enter app password'" /></label>
                   </div>
-                  <div style="margin-top: 16px; display:flex; justify-content:flex-end;">
+                  <div style="margin-top: 16px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+                    <span style="font-size:11px;color:var(--muted);">{{ emailForm.password_configured ? 'Password encrypted & saved' : 'No password saved yet' }}</span>
                     <button class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP Settings</button>
                   </div>
                 </article>
                 <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel">
-                  <div class="panel-title"><div><small>DISPATCH RULES</small><h2>Alert Delivery Route</h2></div></div>
+                  <div class="panel-title">
+                    <div><small>DISPATCH RULES</small><h2>Alert Delivery Route</h2></div>
+                    <div style="display:flex;align-items:center;">
+                      <span :class="['status-pill', { unreachable: !emailForm.enabled }]"><i></i>{{ emailForm.enabled ? 'Ready' : 'Mail Off' }}</span>
+                    </div>
+                  </div>
                   <div class="field-grid one">
                     <label>From address<input v-model="emailForm.from_email" type="email" placeholder="alerts@gmail.com" /></label>
                     <label>Alert recipient(s)<input v-model="emailForm.to_email" type="email" placeholder="you@example.com, team@example.com" /></label>
                     <label>Test recipient<input v-model="emailForm.test_email" type="email" placeholder="you@example.com" /></label>
-                    <div><button class="outline-button compact" @click="saveEmailConfig(true)">Send test alert email</button></div>
+                    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                      <button class="outline-button compact" @click="saveEmailConfig(true)">Send test alert email</button>
+                      <span v-if="!emailForm.enabled" style="font-size:11px;color:var(--muted);">Turn SMTP On above to send test or alert mail.</span>
+                    </div>
                   </div>
                 </article>
 

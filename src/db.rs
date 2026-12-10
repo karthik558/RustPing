@@ -4883,7 +4883,7 @@ impl Database {
             });
         }
 
-        let alerts_suppressed: bool = {
+        let (alerts_suppressed, dev_category): (bool, String) = {
             let obs_dt = crate::tz::parse_observation_utc(&obs_utc_iso).unwrap_or_else(Utc::now);
             let dev_meta: Option<Device> = tx
                 .query_row(
@@ -4904,6 +4904,11 @@ impl Database {
                 )
                 .optional()
                 .unwrap_or(None);
+            let dev_cat = dev_meta
+                .as_ref()
+                .map(|d| d.category.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| "Infrastructure".to_string());
             let mut st = tx.prepare(
                 "SELECT id, workspace_id, title, start_time, end_time, suppress_alerts, COALESCE(scope_type, 'global'), scope_value, recurrence_rule, COALESCE(timezone, 'UTC')
                  FROM maintenance_windows WHERE suppress_alerts = 1",
@@ -4925,8 +4930,10 @@ impl Database {
                 })?
                 .filter_map(|r| r.ok())
                 .collect::<Vec<_>>();
-            wins.iter()
-                .any(|w| crate::sla::maintenance_window_active_at(w, dev_meta.as_ref(), obs_dt))
+            let suppressed = wins
+                .iter()
+                .any(|w| crate::sla::maintenance_window_active_at(w, dev_meta.as_ref(), obs_dt));
+            (suppressed, dev_cat)
         };
 
         let health = res.health_status.as_str();
@@ -5024,11 +5031,23 @@ impl Database {
                  VALUES (?1,?2,?3,?4,?5,?6,0,?7)",
                 params![nid, device_name, res.device_ip, title, msg, sev, sample_ts],
             );
+            let ping_txt = res
+                .ping_status
+                .as_deref()
+                .unwrap_or(if is_down { "Down" } else { "Up" });
+            let http_txt = res.http_status.as_deref().unwrap_or("N/A");
+            let bw_txt = res
+                .bandwidth_usage
+                .map_or_else(|| "—".to_string(), |b| format!("{b:.2} Mbps"));
             let payload = serde_json::json!({
                 "kind": "device_state",
                 "device_id": res.device_id,
                 "device_name": device_name,
                 "device_ip": res.device_ip,
+                "category": dev_category,
+                "ping_status": ping_txt,
+                "http_status": http_txt,
+                "bandwidth": bw_txt,
                 "is_down": is_down,
                 "title": title,
                 "message": msg,
@@ -5116,6 +5135,17 @@ impl Database {
             )?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn latest_outbox_for_device(&self, device_id: &str) -> Option<(String, String)> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT payload_json, status FROM notification_outbox WHERE device_id=?1 ORDER BY created_at_utc DESC LIMIT 1",
+            params![device_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
     }
 
     pub fn touch_remote_probe_metrics(
@@ -6806,10 +6836,15 @@ impl Database {
                     "source_kind": ev.source_kind,
                     "exporter_ip": ev.exporter_ip,
                     "device_id": dev_id,
+                    "device_name": dev_name.clone().unwrap_or_else(|| ev.exporter_ip.clone()),
+                    "device_ip": ev.exporter_ip,
+                    "category": format!("{} / {}", ev.source_kind, ev.app_name),
                     "severity": ev.severity_label,
                     "trap_oid": ev.trap_oid,
                     "message": ev.message,
                     "observed_at_utc": obs_iso,
+                    "notify_email": rule.notify_email,
+                    "notify_webhook": rule.notify_webhook,
                 })
                 .to_string();
                 let _ = self.enqueue_notification_outbox(
@@ -7041,9 +7076,13 @@ impl Database {
             "ticket_id": ticket.id,
             "device_id": ticket.device_id,
             "device_name": ticket.device_name,
+            "device_ip": ticket.device_ip,
+            "category": "Incident Escalation",
             "escalation_level": ticket.escalation_level,
             "escalation_target": ticket.escalation_target,
             "severity": ticket.severity,
+            "notify_email": true,
+            "notify_webhook": true,
         })
         .to_string();
         let _ = self.enqueue_notification_outbox(

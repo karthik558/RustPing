@@ -35,6 +35,8 @@ const LOG_COLLECTION_PERIOD: Duration = Duration::from_secs(1800);
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct EmailConfig {
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     pub smtp_server: String,
     pub smtp_port: u16,
     #[serde(default)]
@@ -48,6 +50,10 @@ pub struct EmailConfig {
     pub email_body: String,
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
 fn default_subject() -> String {
     "RustPing Alert | Host Unreachable: {device_name}".to_string()
 }
@@ -59,6 +65,7 @@ fn default_body() -> String {
 impl Default for EmailConfig {
     fn default() -> Self {
         Self {
+            enabled: true,
             smtp_server: "smtp.gmail.com".to_string(),
             smtp_port: 587,
             smtp_username: String::new(),
@@ -172,13 +179,29 @@ pub(crate) fn build_rustping_alert_html(
     };
 
     let logo_uri = rustping_logo_data_uri();
+    let badge_trimmed = badge_text.trim();
+    let badge_block = if badge_trimmed.is_empty() {
+        String::new()
+    } else {
+        let badge_bd = if badge_fg.eq_ignore_ascii_case("#dc2626") {
+            "#fecaca"
+        } else if badge_fg.eq_ignore_ascii_case("#b45309") || badge_fg.eq_ignore_ascii_case("#92400e") {
+            "#fde68a"
+        } else {
+            "#86efac"
+        };
+        format!(
+            r#"<div style="margin-bottom:10px;"><span style="display:inline-block;padding:4px 10px;border-radius:2px;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;background-color:{badge_bg};color:{badge_fg};border:1px solid {badge_bd};">&#9679;&nbsp;{}</span></div>"#,
+            html_escape(badge_trimmed)
+        )
+    };
 
     let console_cta = std::env::var("RUSTPING_PUBLIC_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(|base| format!(
-            r#"<tr><td style="padding:0 24px 22px 24px;"><a href="{}/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:10px 18px;border:1px solid #15803d;">Open Devices in Console</a></td></tr>"#,
+            r#"<tr><td class="rp-alert-cta" style="padding:0 24px 22px 24px;"><a href="{}/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:10px 18px;border:1px solid #15803d;">Open Devices in Console</a></td></tr>"#,
             html_escape(&base)
         ))
         .unwrap_or_default();
@@ -190,19 +213,27 @@ pub(crate) fn build_rustping_alert_html(
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{headline}</title>
+<style>
+  @media only screen and (max-width: 680px) {{
+    html, body {{ overflow-x: hidden !important; width: 100% !important; }}
+    .rp-alert-wrap {{ padding: 0 !important; }}
+    .rp-alert-card {{ width: 100% !important; max-width: 100% !important; border-left: 0 !important; border-right: 0 !important; }}
+    .rp-alert-pad, .rp-alert-cta {{ padding-left: 16px !important; padding-right: 16px !important; }}
+  }}
+</style>
 </head>
 <body style="margin:0;padding:0;background-color:#f5f7fa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f5f7fa;padding:28px 16px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="rp-alert-wrap" style="background-color:#f5f7fa;padding:28px 16px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="max-width:640px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;">
+        <table role="presentation" width="640" cellspacing="0" cellpadding="0" class="rp-alert-card" style="max-width:640px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;">
           <!-- Website-Matched Top Bar -->
           <tr>
-            <td style="background-color:#ffffff;padding:16px 24px;border-bottom:1px solid #e2e8f0;">
+            <td class="rp-alert-pad" style="background-color:#ffffff;padding:16px 24px;border-bottom:1px solid #e2e8f0;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <img src="{logo_uri}" width="24" height="24" alt="RustPing" style="display:inline-block;width:24px;height:24px;vertical-align:middle;margin-right:10px;border:0;" />
+                    <img src="{logo_uri}" width="26" height="26" alt="RustPing" style="display:inline-block;width:26px;height:26px;vertical-align:middle;margin-right:10px;border:0;" />
                     <span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:700;letter-spacing:0.14em;color:#0f172a;vertical-align:middle;">RUST</span><span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:500;letter-spacing:0.14em;color:#64748b;vertical-align:middle;">PING</span>
                   </td>
                   <td align="right" style="vertical-align:middle;">
@@ -215,16 +246,16 @@ pub(crate) fn build_rustping_alert_html(
 
           <!-- Status Banner -->
           <tr>
-            <td style="padding:24px 24px 16px 24px;">
-              <span style="display:inline-block;padding:4px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;background-color:{badge_bg};color:{badge_fg};border:1px solid {badge_fg};">{badge_text}</span>
-              <h1 style="margin:12px 0 6px 0;font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">{headline}</h1>
+            <td class="rp-alert-pad" style="padding:24px 24px 16px 24px;">
+              {badge_block}
+              <h1 style="margin:0 0 6px 0;font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">{headline}</h1>
               <p style="margin:0;font-size:13px;line-height:1.6;color:#64748b;">{subtext}</p>
             </td>
           </tr>
 
           <!-- Host Detail Panel Card -->
           <tr>
-            <td style="padding:4px 24px 20px 24px;">
+            <td class="rp-alert-pad" style="padding:4px 24px 20px 24px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;background-color:#ffffff;">
                 <tr>
                   <td colspan="2" style="padding:10px 14px;background-color:#f8fafc;border-bottom:1px solid #e2e8f0;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Monitored Target Telemetry</td>
@@ -287,9 +318,7 @@ pub(crate) fn build_rustping_alert_html(
 </body>
 </html>"#,
         logo_uri = logo_uri,
-        badge_text = html_escape(badge_text),
-        badge_bg = badge_bg,
-        badge_fg = badge_fg,
+        badge_block = badge_block,
         headline = html_escape(headline),
         subtext = html_escape(subtext),
         device_name = html_escape(device_name),
@@ -705,8 +734,33 @@ impl EmailService {
         self.config.read().await.clone()
     }
 
+    pub async fn is_enabled(&self) -> bool {
+        self.config.read().await.enabled
+    }
+
+    pub async fn set_enabled(&self, enabled: bool) -> Result<bool> {
+        let mut mailer = self.mailer.write().await;
+        let mut config = self.config.write().await;
+        let mut updated = config.clone();
+        updated.enabled = enabled;
+        if let Some(ref path) = self.config_path {
+            Self::write_encrypted_config_at(path, &updated)?;
+        }
+        *config = updated;
+        *mailer = None;
+        info!(
+            "SMTP email delivery {}",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        Ok(enabled)
+    }
+
     async fn create_mailer(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
         let config = self.config.read().await.clone();
+
+        if !config.enabled {
+            return Err(anyhow::anyhow!("SMTP email sending is disabled"));
+        }
 
         if config.sender_email.is_empty()
             || config.sender_password.is_empty()
@@ -823,6 +877,9 @@ impl EmailService {
         }
 
         let config = self.config.read().await.clone();
+        if !config.enabled {
+            return Ok(());
+        }
         let now = Utc::now();
         let date = now.format("%Y-%m-%d %H:%M:%S").to_string();
 
@@ -906,6 +963,10 @@ impl EmailService {
 
     pub async fn send_email(&self, device_name: &str, log_data: &LogData) -> Result<()> {
         let config = self.config.read().await.clone();
+
+        if !config.enabled {
+            return Err(anyhow::anyhow!("SMTP email sending is disabled"));
+        }
 
         if config.recipients.is_empty() {
             return Err(anyhow::anyhow!("No recipients configured"));
@@ -992,6 +1053,7 @@ impl EmailService {
                 Ok(())
             }
             Ok(Err(e)) => {
+                *self.mailer.write().await = None;
                 error!("Failed to send alert email: {}", e);
                 if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>())
                 {
@@ -1009,6 +1071,12 @@ impl EmailService {
     pub async fn send_test_email(&self, test_email: &str) -> Result<()> {
         let config = self.config.read().await.clone();
 
+        if !config.enabled {
+            return Err(anyhow::anyhow!(
+                "SMTP mail delivery is turned off. Enable SMTP sending in Settings to send a test email."
+            ));
+        }
+
         if config.sender_email.is_empty() || config.sender_password.is_empty() {
             return Err(anyhow::anyhow!("Sender email or password not configured"));
         }
@@ -1019,8 +1087,8 @@ impl EmailService {
 
         let now = chrono::Local::now();
         let html_body = build_rustping_alert_html(
-            "SMTP VERIFIED",
-            "#ecfdf5",
+            "",
+            "",
             "#15803d",
             "SMTP Configuration Verified",
             "Your SMTP gateway credentials and TLS transport were verified successfully. Scheduled SLA reports and host incident notifications will be delivered from this console using this format.",
@@ -1050,6 +1118,7 @@ impl EmailService {
                 Ok(())
             }
             Ok(Err(e)) => {
+                *self.mailer.write().await = None;
                 error!("Failed to send test email: {}", e);
                 if let Some(io_error) = e.source().and_then(|s| s.downcast_ref::<std::io::Error>())
                 {
@@ -1071,11 +1140,21 @@ impl EmailService {
         html_body: &str,
     ) -> Result<()> {
         let config = self.config.read().await.clone();
-        let targets: Vec<String> = if recipients.is_empty() {
-            config.recipients.clone()
+        if !config.enabled {
+            return Err(anyhow::anyhow!("SMTP email sending is disabled"));
+        }
+        let raw_targets = if recipients.is_empty() {
+            &config.recipients
         } else {
-            recipients.to_vec()
+            recipients
         };
+        let targets: Vec<String> = raw_targets
+            .iter()
+            .flat_map(|r| r.split([',', ';']))
+            .map(str::trim)
+            .filter(|r| !r.is_empty() && r.contains('@'))
+            .map(ToOwned::to_owned)
+            .collect();
         if targets.is_empty() {
             return Err(anyhow::anyhow!("No email recipients configured"));
         }
@@ -1088,9 +1167,17 @@ impl EmailService {
                     .subject(subject),
                 html_body,
             )?;
-            timeout(SMTP_TIMEOUT, mailer.send(email))
-                .await
-                .map_err(|_| anyhow::anyhow!("Email send timed out"))??;
+            match timeout(SMTP_TIMEOUT, mailer.send(email)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    *self.mailer.write().await = None;
+                    return Err(anyhow::anyhow!("Failed to send email: {err}"));
+                }
+                Err(_) => {
+                    *self.mailer.write().await = None;
+                    return Err(anyhow::anyhow!("Email send timed out"));
+                }
+            }
         }
         Ok(())
     }
@@ -1157,6 +1244,7 @@ mod tests {
         let svc = EmailService::new_with_path(cfg_path.clone());
 
         let updated = EmailConfig {
+            enabled: true,
             smtp_server: "smtp.example.net".into(),
             smtp_port: 587,
             smtp_username: "alerts@example.net".into(),
@@ -1276,30 +1364,51 @@ mod tests {
 
     #[test]
     fn mime_embeds_inline_rustping_logo_cid_for_smtp_clients() {
-        let html = build_rustping_alert_html(
-            "SMTP VERIFIED",
-            "#ecfdf5",
+        let test_html = build_rustping_alert_html(
+            "",
+            "",
             "#15803d",
             "SMTP Configuration Verified",
             "Verified relay.",
+            "RustPing Gateway Check",
+            "SMTP Relay",
+            "Notifications / SMTP",
+            "2026-12-10",
+            "12:00:00",
+            "Up",
+            "N/A",
+            "—",
+        );
+        assert!(!test_html.contains("SMTP VERIFIED"));
+        assert!(test_html.contains("SMTP Configuration Verified"));
+        assert!(test_html.contains(&rustping_logo_data_uri()));
+        assert!(test_html.contains("© 2026 RustPing. All rights reserved.") || test_html.contains("&copy; 2026 RustPing. All rights reserved."));
+
+        let alert_html = build_rustping_alert_html(
+            "HOST DOWN",
+            "#fef2f2",
+            "#dc2626",
+            "Host Down: Core Gateway (10.0.0.1)",
+            "Target failed ICMP probe.",
             "Core Gateway",
             "10.0.0.1",
             "Network",
             "2026-12-10",
             "12:00:00",
-            "Up",
-            "Up",
+            "Down",
+            "N/A",
             "10.00 Mbps",
         );
-        assert!(html.contains(&rustping_logo_data_uri()));
-        assert!(html.contains("© 2026 RustPing. All rights reserved.") || html.contains("&copy; 2026 RustPing. All rights reserved."));
+        assert!(alert_html.contains("HOST DOWN"));
+        assert!(alert_html.contains("#f5f7fa"));
+        assert!(alert_html.contains("Core Gateway"));
 
         let msg = build_html_email_message(
             Message::builder()
                 .from("sender@example.com".parse().unwrap())
                 .to("ops@example.com".parse().unwrap())
                 .subject("RustPing | SMTP Delivery Verification"),
-            &html,
+            &test_html,
         )
         .unwrap();
         let raw = String::from_utf8_lossy(&msg.formatted()).to_string();
@@ -1307,5 +1416,51 @@ mod tests {
         assert!(raw.contains("Content-ID: <rustping-logo@rustping.local>"));
         assert!(raw.contains("cid:rustping-logo@rustping.local"));
         assert!(!raw.contains(&rustping_logo_data_uri()));
+    }
+
+    #[tokio::test]
+    async fn toggle_smtp_enabled_preserves_saved_credentials_and_blocks_sends() {
+        let dir = temp_test_dir("rp_email_toggle");
+        let cfg_path = dir.join("email_config.json");
+        let svc = EmailService::new_with_path(cfg_path.clone());
+
+        let initial = EmailConfig {
+            enabled: true,
+            smtp_server: "smtp.toggle.test".into(),
+            smtp_port: 587,
+            smtp_username: "relay@toggle.test".into(),
+            sender_email: "relay@toggle.test".into(),
+            sender_password: "secret-app-password".into(),
+            recipients: vec!["noc@toggle.test".into()],
+            ..EmailConfig::default()
+        };
+        svc.update_config(initial.clone()).await.unwrap();
+        assert!(svc.is_enabled().await);
+
+        // Turn SMTP off without erasing credentials
+        assert!(!svc.set_enabled(false).await.unwrap());
+        assert!(!svc.is_enabled().await);
+
+        let err = svc.send_custom_html(&[], "Alert", "<p>Down</p>").await.unwrap_err();
+        assert!(err.to_string().contains("disabled"));
+        let test_err = svc.send_test_email("noc@toggle.test").await.unwrap_err();
+        assert!(test_err.to_string().contains("turned off"));
+
+        // Reload from disk and verify disabled state and all saved SMTP fields persisted
+        let reloaded = EmailService::new_with_path(cfg_path.clone());
+        let got = reloaded.get_config().await;
+        assert!(!got.enabled);
+        assert_eq!(got.smtp_server, initial.smtp_server);
+        assert_eq!(got.smtp_port, initial.smtp_port);
+        assert_eq!(got.smtp_username, initial.smtp_username);
+        assert_eq!(got.sender_email, initial.sender_email);
+        assert_eq!(got.sender_password, initial.sender_password);
+        assert_eq!(got.recipients, initial.recipients);
+
+        // Turn back on
+        assert!(reloaded.set_enabled(true).await.unwrap());
+        assert!(reloaded.get_config().await.enabled);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

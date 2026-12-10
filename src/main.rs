@@ -42,7 +42,7 @@ mod traffic;
 mod tz;
 
 use db::Database;
-use log::{debug, error, info};
+use log::{error, info, warn};
 use models::{
     AlertRule, AuditLog, ChannelReadingReport, ClusterNode, CustomDashboard, Device as ModelDevice,
     DeviceAlertState, DeviceGroup, DeviceTemplate, DiscoveredObject, GeneratedReport,
@@ -1901,6 +1901,13 @@ struct EmailConfigInput {
     email_subject: Option<String>,
     #[serde(default)]
     email_body: Option<String>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct EmailToggleInput {
+    enabled: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -1930,11 +1937,14 @@ fn parse_email_input(input: EmailConfigInput, existing: &email::EmailConfig) -> 
         .filter(|s| !s.is_empty())
         .or_else(|| input.sender_password.filter(|s| !s.is_empty()))
         .unwrap_or_else(|| existing.sender_password.clone());
-    let recipients = if let Some(recs) = input.recipients.filter(|r| !r.is_empty()) {
-        recs
-    } else if let Some(to) = input.to_email.filter(|s| !s.trim().is_empty()) {
-        to.split(',')
+    let recipients = if let Some(to) = input.to_email.filter(|s| !s.trim().is_empty()) {
+        to.split([',', ';'])
             .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else if let Some(recs) = input.recipients.filter(|r| !r.is_empty()) {
+        recs.into_iter()
+            .flat_map(|r| r.split([',', ';']).map(|s| s.trim().to_string()).collect::<Vec<_>>())
             .filter(|s| !s.is_empty())
             .collect()
     } else {
@@ -1942,6 +1952,7 @@ fn parse_email_input(input: EmailConfigInput, existing: &email::EmailConfig) -> 
     };
 
     email::EmailConfig {
+        enabled: input.enabled.unwrap_or(existing.enabled),
         smtp_server: input.smtp_server.trim().to_string(),
         smtp_port: port,
         smtp_username,
@@ -1969,6 +1980,7 @@ async fn get_email_config(
         config.smtp_username.clone()
     };
     Json(json!({
+        "enabled": config.enabled,
         "smtp_server": config.smtp_server,
         "smtp_port": config.smtp_port.to_string(),
         "smtp_username": username,
@@ -2022,6 +2034,35 @@ async fn update_email_config_put(
             error!("Failed to update email config: {}", e);
             (
                 Status::BadRequest,
+                Json(json!({ "ok": false, "error": e.to_string() })),
+            )
+        }
+    }
+}
+
+#[post("/api/email/config/toggle", data = "<req>")]
+async fn toggle_email_config(
+    _auth: ManageSettings,
+    req: Json<EmailToggleInput>,
+    email_service: &State<EmailService>,
+) -> (Status, Json<serde_json::Value>) {
+    match email_service.set_enabled(req.enabled).await {
+        Ok(enabled) => (
+            Status::Ok,
+            Json(json!({
+                "ok": true,
+                "enabled": enabled,
+                "message": if enabled {
+                    "SMTP mail delivery enabled"
+                } else {
+                    "SMTP mail delivery paused; saved configuration preserved"
+                }
+            })),
+        ),
+        Err(e) => {
+            error!("Failed to toggle SMTP config: {}", e);
+            (
+                Status::InternalServerError,
                 Json(json!({ "ok": false, "error": e.to_string() })),
             )
         }
@@ -4221,7 +4262,7 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
     }
     let site_cfg = db.get_site_settings().unwrap_or_default();
     let webhook_target = site_cfg.webhook_url.clone().filter(|u| !u.trim().is_empty());
-    let email_enabled = site_cfg.alert_emails_enabled;
+    let email_enabled = site_cfg.alert_emails_enabled && email_service.is_enabled().await;
 
     for item in items {
         let parsed: serde_json::Value =
@@ -4308,7 +4349,7 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
             if let Err(ref e) = email_res {
                 let lower = e.to_string().to_ascii_lowercase();
                 if !lower.contains("not configured") && !lower.contains("disabled") {
-                    debug!("Outbox alert email failed for {}: {}", item.id, e);
+                    warn!("Outbox alert email failed for {}: {}", item.id, e);
                     all_ok = false;
                 }
             }
@@ -4608,11 +4649,16 @@ async fn apply_probe_results_pipeline_detailed(
                 let _ = db.open_incident_ticket_for_device(Some(&tr.device_id), &tr.device_name, &tr.device_ip, &title, &msg, sev);
             }
             let outbox_id = format!("rule:{}:{}:{}:{}", tr.rule.id, tr.target_key, eval_utc.timestamp(), verb);
+            let dev_ctx = in_order_devices.iter().find(|d| d.id.as_deref() == Some(tr.device_id.as_str()));
             let payload = json!({
                 "kind": "alert_rule",
                 "rule": tr.rule.name,
                 "device_name": tr.device_name,
                 "device_ip": tr.device_ip,
+                "category": dev_ctx.map(|d| d.category.as_str()).unwrap_or("Infrastructure"),
+                "ping_status": dev_ctx.and_then(|d| d.ping_status.as_deref()).unwrap_or(if tr.recovered { "Up" } else { "Down" }),
+                "http_status": dev_ctx.and_then(|d| d.http_status.as_deref()).unwrap_or("N/A"),
+                "bandwidth": dev_ctx.and_then(|d| d.bandwidth_usage).map_or_else(|| "—".to_string(), |b| format!("{b:.2} Mbps")),
                 "recovered": tr.recovered,
                 "measured": tr.measured_value,
                 "notify_webhook": tr.rule.notify_webhook,
@@ -6869,6 +6915,7 @@ fn build_rocket_with_scheduler(
                 get_email_config,
                 update_email_config_post,
                 update_email_config_put,
+                toggle_email_config,
                 send_test_email,
                 get_users,
                 create_user,
@@ -7201,6 +7248,10 @@ pub(crate) async fn run_central_poll_cycle(
         }
         let mut sh = sched_health.write().await;
         sh.queued_ingest_items = sh.queued_ingest_items.saturating_sub(1);
+    }
+
+    if !any_success {
+        dispatch_pending_outbox(db, email_service).await;
     }
 
     let finished_utc = chrono::Utc::now();
@@ -8069,6 +8120,7 @@ mod audit_tests {
             (Method::Post, "/api/sensors/packet/sample"),
             (Method::Post, "/api/email/config"),
             (Method::Put, "/api/email/config"),
+            (Method::Post, "/api/email/config/toggle"),
             (Method::Post, "/api/email/config/test"),
             (Method::Post, "/api/status-pages"),
             (Method::Post, "/api/maintenance"),
@@ -8341,6 +8393,179 @@ mod audit_tests {
             client.get("/status/published").dispatch().await.status(),
             Status::NotFound
         );
+    }
+
+    #[rocket::async_test]
+    async fn smtp_config_toggle_preserves_settings_and_alert_outbox_has_telemetry() {
+        let client = client().await;
+        client
+            .post("/api/login")
+            .json(&json!({"username":"admin","password_hash":db::TEST_LOGIN}))
+            .dispatch()
+            .await;
+
+        // 1. Save initial SMTP config, then verify updating `to_email` overrides stale `recipients`
+        let save1 = client
+            .put("/api/email/config")
+            .json(&json!({
+                "enabled": true,
+                "smtp_server": "smtp.relay.example",
+                "smtp_port": "587",
+                "smtp_username": "alerts@relay.example",
+                "smtp_password": "app-secret-password",
+                "from_email": "alerts@relay.example",
+                "to_email": "first@relay.example"
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(save1.status(), Status::Ok);
+
+        let save2 = client
+            .put("/api/email/config")
+            .json(&json!({
+                "enabled": true,
+                "smtp_server": "smtp.relay.example",
+                "smtp_port": "587",
+                "smtp_username": "alerts@relay.example",
+                "smtp_password": "",
+                "from_email": "alerts@relay.example",
+                "to_email": "second@relay.example, third@relay.example",
+                "recipients": ["first@relay.example"]
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(save2.status(), Status::Ok);
+
+        // 2. Toggle SMTP off via dedicated toggle endpoint without losing saved credentials
+        let toggle_off = client
+            .post("/api/email/config/toggle")
+            .json(&json!({ "enabled": false }))
+            .dispatch()
+            .await;
+        assert_eq!(toggle_off.status(), Status::Ok);
+        let toggle_off_json: serde_json::Value = toggle_off.into_json().await.unwrap();
+        assert_eq!(toggle_off_json["enabled"], false);
+
+        let fetched: serde_json::Value = client
+            .get("/api/email/config")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(fetched["enabled"], false);
+        assert_eq!(fetched["smtp_server"], "smtp.relay.example");
+        assert_eq!(fetched["smtp_port"], "587");
+        assert_eq!(fetched["from_email"], "alerts@relay.example");
+        assert_eq!(fetched["to_email"], "second@relay.example, third@relay.example");
+        assert_eq!(fetched["password_configured"], true);
+
+        // Test email endpoint refuses cleanly when SMTP is turned off
+        let test_blocked = client
+            .post("/api/email/config/test")
+            .json(&json!({ "test_email": "second@relay.example" }))
+            .dispatch()
+            .await;
+        assert_eq!(test_blocked.status(), Status::BadRequest);
+        let test_err: serde_json::Value = test_blocked.into_json().await.unwrap();
+        assert!(test_err["error"].as_str().unwrap_or("").contains("turned off"));
+
+        // Scheduled report email delivery marks disabled when SMTP is toggled off
+        let db = client.rocket().state::<Database>().unwrap();
+        let email_svc = client.rocket().state::<EmailService>().unwrap();
+        let mut rep = GeneratedReport {
+            id: "rep-disabled-test".into(),
+            schedule_id: Some("sched-disabled".into()),
+            template_id: "tpl".into(),
+            template_name: "Ops Report".into(),
+            team: "Ops".into(),
+            period_start: "2026-12-09".into(),
+            period_end: "2026-12-09".into(),
+            format: "html".into(),
+            summary_json: json!({}),
+            rendered_html: "<html></html>".into(),
+            rendered_csv: String::new(),
+            sla_met: true,
+            recipients_notified: String::new(),
+            email_status: "pending".into(),
+            email_error: None,
+            email_attempted_at: None,
+            webhook_status: "disabled".into(),
+            webhook_error: None,
+            webhook_attempted_at: None,
+            delivery_attempts: 0,
+            delivery_state: "pending".into(),
+            generated_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let sched = models::ReportSchedule {
+            deliver_email: true,
+            recipients: "second@relay.example".into(),
+            ..Default::default()
+        };
+        reports_engine::deliver_generated_report_with_outcome(db, &mut rep, &sched, email_svc, None, false).await;
+        assert_eq!(rep.email_status, "disabled");
+
+        // 3. Probe Down transition records live telemetry in outbox and dispatch skips gracefully while SMTP is disabled
+        assert_eq!(
+            client
+                .post("/devices")
+                .json(&json!({"name":"Edge-Core","ip":"10.10.1.5","category":"Network","sensors":["Ping","Http"]}))
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
+        let dev = db.get_devices().unwrap().into_iter().find(|d| d.name == "Edge-Core").unwrap();
+        let did = dev.id.clone().unwrap();
+        let devices_arc = client.rocket().state::<SharedDevices>().unwrap();
+        let ack = apply_probe_results_pipeline_detailed(
+            vec![ProbeDeviceResult {
+                result_id: Some("res-alert-telemetry-1".into()),
+                device_id: did.clone(),
+                device_name: "Edge-Core".into(),
+                device_ip: "10.10.1.5".into(),
+                ping_status: Some("Down (Timeout)".into()),
+                http_status: Some("503 Service Unavailable".into()),
+                bandwidth_usage: Some(42.5),
+                health_status: "Down".into(),
+                checked_at_utc: chrono::Utc::now().to_rfc3339(),
+                ..Default::default()
+            }],
+            "local",
+            db,
+            devices_arc,
+            email_svc,
+            5,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(ack.applied, 1);
+        let (outbox_payload_str, outbox_status) = db.latest_outbox_for_device(&did).unwrap();
+        let ob_json: serde_json::Value = serde_json::from_str(&outbox_payload_str).unwrap();
+        assert_eq!(outbox_status, "sent");
+        assert_eq!(ob_json["category"], "Network");
+        assert_eq!(ob_json["ping_status"], "Down (Timeout)");
+        assert_eq!(ob_json["http_status"], "503 Service Unavailable");
+        assert_eq!(ob_json["bandwidth"], "42.50 Mbps");
+
+        // Toggle back on preserves all settings
+        let toggle_on = client
+            .post("/api/email/config/toggle")
+            .json(&json!({ "enabled": true }))
+            .dispatch()
+            .await;
+        assert_eq!(toggle_on.status(), Status::Ok);
+        let fetched_on: serde_json::Value = client
+            .get("/api/email/config")
+            .dispatch()
+            .await
+            .into_json()
+            .await
+            .unwrap();
+        assert_eq!(fetched_on["enabled"], true);
+        assert_eq!(fetched_on["smtp_server"], "smtp.relay.example");
+        assert_eq!(fetched_on["password_configured"], true);
     }
 
     #[rocket::async_test]
