@@ -203,6 +203,69 @@ pub fn evaluate_alert_rules(
     evaluate_alert_rules_with_channels(db, devices, rtt_by_device_id, &empty_channels, suppressed, now_utc)
 }
 
+#[derive(Default)]
+pub struct StartupAlerts(std::sync::Mutex<StartupAlertState>);
+
+#[derive(Default)]
+struct StartupAlertState {
+    until: Option<std::time::Instant>,
+    held: std::collections::HashSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StartupDisposition {
+    Normal,
+    Hold,
+    Recovered,
+}
+
+impl StartupAlerts {
+    pub fn begin(&self, duration: std::time::Duration) {
+        let mut state = self.0.lock().unwrap();
+        state.until = Some(std::time::Instant::now() + duration);
+        state.held.clear();
+    }
+
+    pub fn remaining_seconds(&self) -> u64 {
+        self.0.lock().unwrap().until.map_or(0, |until| {
+            let remaining = until.saturating_duration_since(std::time::Instant::now());
+            remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+        })
+    }
+
+    pub fn observe(&self, key: &str, breached: bool, healthy: bool) -> StartupDisposition {
+        let mut state = self.0.lock().unwrap();
+        let warming = state.until.is_some_and(|until| until > std::time::Instant::now());
+        if warming {
+            if breached {
+                state.held.insert(key.to_owned());
+            }
+            StartupDisposition::Hold
+        } else if state.held.contains(key) {
+            if healthy {
+                StartupDisposition::Recovered
+            } else {
+                StartupDisposition::Hold
+            }
+        } else {
+            StartupDisposition::Normal
+        }
+    }
+
+    pub fn complete(&self, key: &str) {
+        self.0.lock().unwrap().held.remove(key);
+    }
+
+    #[cfg(test)]
+    pub fn end_grace(&self) {
+        self.0.lock().unwrap().until = Some(std::time::Instant::now());
+    }
+
+    pub fn is_held(&self, key: &str) -> bool {
+        self.0.lock().unwrap().held.contains(key)
+    }
+}
+
 pub fn evaluate_alert_rules_with_channels(
     db: &Database,
     devices: &[ModelDevice],
@@ -484,6 +547,17 @@ pub fn evaluate_alert_rules_with_channels(
                     disp_val,
                 } => (breached, recovered_eligible, numeric_val, disp_val),
             };
+            let startup_key = format!("rule:{}:{target_key}:", rule.id);
+            let startup_healthy = !breached && recovered_eligible
+                && matches!(dev.health_status.as_deref(), Some("Up" | "Warning" | "Down"));
+            let startup = db.startup_alerts.observe(&startup_key, breached, startup_healthy);
+            if startup == StartupDisposition::Hold {
+                if db.startup_alerts.is_held(&startup_key) {
+                    let _ = db.supersede_rule_startup_failures(&startup_key);
+                }
+                continue;
+            }
+
             st.last_value = numeric_val;
             st.last_message = disp_val.clone();
 
@@ -531,7 +605,7 @@ pub fn evaluate_alert_rules_with_channels(
                     }
                 }
             } else if recovered_eligible {
-                if st.active_alert {
+                if st.active_alert || startup == StartupDisposition::Recovered {
                     transitions.push(AlertTransition {
                         rule: rule.clone(),
                         device_id: dev_id.clone(),
@@ -547,7 +621,9 @@ pub fn evaluate_alert_rules_with_channels(
                 st.active_alert = false;
             }
 
-            let _ = db.upsert_alert_rule_state(&st);
+            if db.upsert_alert_rule_state(&st).is_ok() && startup == StartupDisposition::Recovered {
+                db.startup_alerts.complete(&startup_key);
+            }
         }
     }
 
@@ -558,6 +634,46 @@ pub fn evaluate_alert_rules_with_channels(
 mod tests {
     use super::*;
     use crate::models::{Device, SensorType};
+
+    #[test]
+    fn reboot_holds_a_sensor_breach_until_a_fresh_recovery() {
+        let db = Database::new(":memory:").unwrap();
+        let mut dev = Device {
+            id: Some("reboot-host".into()),
+            name: "Reboot host".into(),
+            health_status: Some("Up".into()),
+            ..Default::default()
+        };
+        db.save_alert_rule(&AlertRule {
+            name: "CPU health".into(),
+            enabled: true,
+            sensor_key: Some("core:HostCpu".into()),
+            metric: "sensor_status".into(),
+            threshold_text: Some("Warning or Down".into()),
+            consecutive_breaches: 1,
+            ..Default::default()
+        }).unwrap();
+        db.startup_alerts.begin(std::time::Duration::from_secs(60));
+        let now = Utc::now();
+        for (tick, reading, recovery) in [
+            (0, "Warning · high CPU", None),
+            (1, "Up · CPU normal", None),
+            (2, "Down · CPU check failed", None),
+            (3, "Up · CPU normal", Some(true)),
+            (4, "Warning · high CPU", Some(false)),
+        ] {
+            if tick == 2 {
+                db.startup_alerts.end_grace();
+            }
+            dev.sensor_readings.insert("core:HostCpu".into(), reading.into());
+            let events = evaluate_alert_rules(
+                &db, std::slice::from_ref(&dev), &HashMap::new(), false,
+                now + ChronoDuration::minutes(tick * 30),
+            );
+            assert_eq!(events.len(), usize::from(recovery.is_some()), "{reading}");
+            assert_eq!(events.first().map(|event| event.recovered), recovery, "{reading}");
+        }
+    }
 
     #[test]
     fn sensor_attention_rule_fires_once_and_recovers_on_healthy_reading() {

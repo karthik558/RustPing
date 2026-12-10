@@ -47,6 +47,7 @@ pub const TEST_LOGIN: &str = "test-only-login";
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
+    pub startup_alerts: Arc<crate::alerts::StartupAlerts>,
 }
 
 impl Database {
@@ -55,6 +56,7 @@ impl Database {
         conn.pragma_update(None, "foreign_keys", true)?;
         let db = Database {
             conn: Arc::new(Mutex::new(conn)),
+            startup_alerts: Arc::default(),
         };
         db.init_schema()?;
         db.seed_defaults()?;
@@ -5220,18 +5222,27 @@ impl Database {
         let mut new_alerted = prev_alerted;
         let mut alert_transition: Option<bool> = None;
 
+        use crate::alerts::StartupDisposition;
+        let startup_key = format!("device:{}", res.device_id);
+        let startup = self.startup_alerts.observe(&startup_key, health == "Down", health == "Up");
+        if startup != StartupDisposition::Normal && self.startup_alerts.is_held(&startup_key) {
+            // Old, unsent failures for this outage must not be delivered after the grace period.
+            tx.execute(
+                "UPDATE notification_outbox SET status='superseded'
+                 WHERE device_id=?1 AND status IN ('pending', 'failed') AND id LIKE 'obs:%:down'",
+                params![res.device_id],
+            )?;
+        }
         match health {
-            "Down" => {
-                if !alerts_suppressed && !prev_alerted {
-                    alert_transition = Some(true);
-                    new_alerted = true;
-                }
+            "Down" if startup == StartupDisposition::Normal && !alerts_suppressed && !prev_alerted => {
+                alert_transition = Some(true);
+                new_alerted = true;
             }
-            "Up" => {
-                if prev_alerted {
-                    if !alerts_suppressed {
-                        alert_transition = Some(false);
-                    }
+            "Up" if startup != StartupDisposition::Hold => {
+                if !alerts_suppressed && (prev_alerted || startup == StartupDisposition::Recovered) {
+                    alert_transition = Some(false);
+                }
+                if !alerts_suppressed || startup == StartupDisposition::Normal {
                     new_alerted = false;
                 }
             }
@@ -5346,6 +5357,9 @@ impl Database {
         }
 
         tx.commit()?;
+        if startup == StartupDisposition::Recovered && alert_transition == Some(false) {
+            self.startup_alerts.complete(&startup_key);
+        }
         Ok(ObsCommitOutcome::Committed {
             applied: true,
             out_of_order: false,
@@ -5369,6 +5383,16 @@ impl Database {
             "INSERT OR IGNORE INTO notification_outbox (id, device_id, title, message, severity, payload_json, status, attempts, created_at_utc, sent_at_utc)
              VALUES (?1,?2,?3,?4,?5,?6,'pending',0,?7,NULL)",
             params![id, device_id, title, message, severity, payload_json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn supersede_rule_startup_failures(&self, prefix: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE notification_outbox SET status='superseded'
+             WHERE substr(id, 1, length(?1))=?1 AND id LIKE '%:TRIGGERED' AND status IN ('pending', 'failed')",
+            params![prefix],
         )?;
         Ok(())
     }
@@ -5397,6 +5421,15 @@ impl Database {
             })
         })?;
         Ok(rows.filter_map(|x| x.ok()).collect())
+    }
+
+    pub fn supersede_pending_outbox(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE notification_outbox SET status='superseded' WHERE id=?1 AND status IN ('pending', 'failed')",
+            params![id],
+        )?;
+        Ok(())
     }
 
     pub fn mark_outbox_result(&self, id: &str, sent: bool) -> Result<()> {
@@ -7005,9 +7038,8 @@ impl Database {
             d.ip == ev.exporter_ip
                 || (!ev.hostname.is_empty() && d.name.eq_ignore_ascii_case(&ev.hostname))
         });
-        let suppressed = self
-            .alerts_suppressed_for_device(matched_dev, &obs_iso)
-            .unwrap_or(false);
+        let suppressed = self.startup_alerts.remaining_seconds() > 0
+            || self.alerts_suppressed_for_device(matched_dev, &obs_iso).unwrap_or(false);
         let dev_id = matched_dev.and_then(|d| d.id.clone());
         let dev_name = matched_dev.map(|d| d.name.clone());
         let dev_cat = matched_dev.map(|d| d.category.as_str()).unwrap_or("");
@@ -7423,9 +7455,15 @@ impl Database {
         max_unacked_secs: i64,
         default_target: &str,
     ) -> Result<Vec<IncidentTicket>> {
+        if self.startup_alerts.remaining_seconds() > 0 {
+            return Ok(Vec::new());
+        }
         let tickets = self.get_tickets()?;
         let mut escalated = Vec::new();
         for t in tickets {
+            if t.device_id.as_ref().is_some_and(|id| self.startup_alerts.is_held(&format!("device:{id}"))) {
+                continue;
+            }
             if t.status != "open" || t.acknowledged_at.is_some() || t.escalation_level > 0 {
                 continue;
             }

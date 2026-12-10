@@ -231,4 +231,8 @@ echo "[4/4] Starting RustPing server..."
     fi
 ) &
 
-exec "$BINARY"
+# Stage the supervisor outside target so a clean can remove only the build cache.
+SUPERVISOR_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rustping-launcher.XXXXXXXX")" || exit 1
+trap 'rm -f "$SUPERVISOR_DIR/RustPing" "$SUPERVISOR_DIR/previous"; rmdir "$SUPERVISOR_DIR"' EXIT
+cp "$BINARY" "$SUPERVISOR_DIR/RustPing" || exit 1
+"$SUPERVISOR_DIR/RustPing" --supervise "$BINARY"

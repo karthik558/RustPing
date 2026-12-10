@@ -229,8 +229,17 @@ REM 6. Open browser once server is ready, then start RustPing
 echo [4/4] Starting RustPing server...
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & echo. & echo ------------------------------------------------------------------------ & echo   [READY] Live website loaded: %URL% & echo ------------------------------------------------------------------------ & start "" "%URL%""
 
-"%BINARY%"
+REM Stage the supervisor outside target so Windows can replace the server executable.
+setlocal disabledelayedexpansion
+set "SUPERVISOR_DIR="
+for /f "delims=" %%i in ('powershell.exe -NoProfile -NonInteractive -Command "Join-Path ([IO.Path]::GetTempPath()) ('rustping-launcher-' + [guid]::NewGuid().ToString('N'))"') do set "SUPERVISOR_DIR=%%i"
+if not defined SUPERVISOR_DIR exit /b 1
+mkdir "%SUPERVISOR_DIR%" || exit /b 1
+copy /y "%BINARY%" "%SUPERVISOR_DIR%\RustPing.exe" >nul || exit /b 1
+"%SUPERVISOR_DIR%\RustPing.exe" --supervise "%BINARY%"
 set "EXIT_CODE=%errorlevel%"
+del /q "%SUPERVISOR_DIR%\RustPing.exe" "%SUPERVISOR_DIR%\previous.exe" 2>nul
+rmdir "%SUPERVISOR_DIR%" 2>nul
 if %EXIT_CODE% neq 0 (
     echo.
     echo RustPing exited with code %EXIT_CODE%.

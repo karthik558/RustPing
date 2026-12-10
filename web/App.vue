@@ -16,6 +16,7 @@ import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
 import HostMetricChart from './HostMetricChart.vue'
 import CustomBoardsView from './CustomBoardsView.vue'
 import AlertRulesView from './AlertRulesView.vue'
+import RestartPanel from './RestartPanel.vue'
 import ScheduledReportsPanel from './ScheduledReportsPanel.vue'
 import ClusterProbesView from './ClusterProbesView.vue'
 import InterfacesLinksView from './InterfacesLinksView.vue'
@@ -3183,6 +3184,9 @@ function canOpenPage(page) {
   return true
 }
 
+const canReboot = computed(() => ['Owner', 'Admin'].includes(currentUser.value?.role)
+  && Boolean(currentUser.value?.permissions?.manage_settings) && canOpenPage('settings'))
+
 const canManageAlerts = computed(() => Boolean(
   currentUser.value?.permissions?.manage_alerts ?? currentUser.value?.permissions?.manage_settings
 ))
@@ -6082,7 +6086,7 @@ onBeforeUnmount(() => {
 
             <template v-else-if="route === 'enterprise_admin'">
               <EnterpriseAdminView
-                :can-manage-identity-providers="!currentUserHasCustomPages && Boolean(currentUser?.permissions?.manage_users)"
+                :can-manage-identity-providers="!currentUserHasCustomPages && ['Owner', 'Admin'].includes(currentUser?.role) && Boolean(currentUser?.permissions?.manage_users)"
                 :can-manage-users="Boolean(currentUser?.permissions?.manage_users)"
                 :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
                 :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
@@ -6185,8 +6189,10 @@ onBeforeUnmount(() => {
                 <button :class="{active: settingsSection === 'smtp'}" @click="settingsSection = 'smtp'">SMTP &amp; Email Alerts</button>
                 <button :class="{active: settingsSection === 'appearance'}" @click="settingsSection = 'appearance'">Appearance &amp; Polling</button>
                 <button v-if="currentUser?.permissions?.manage_settings" :class="{active: settingsSection === 'status-pages'}" @click="settingsSection = 'status-pages'">Status Pages</button>
+                <button v-if="canReboot" :class="{active: settingsSection === 'reboot'}" @click="settingsSection = 'reboot'">Reboot</button>
               </div>
               <section class="settings-grid">
+                <RestartPanel v-if="canReboot && settingsSection === 'reboot'" />
                 <article v-if="settingsSection === 'status-pages' && currentUser?.permissions?.manage_settings" class="panel full-width">
                   <div class="panel-title">
                     <div><small>PUBLIC PUBLISHING</small><h2>Status Pages</h2></div>

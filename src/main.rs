@@ -17,6 +17,7 @@ mod infra_extensions;
 mod interfaces;
 mod models;
 mod page_access;
+mod restart;
 mod netflow;
 mod sla;
 mod probe_agent;
@@ -1614,6 +1615,9 @@ async fn create_user(
         return Err(Status::Forbidden);
     }
     let role = UserRole::from_str(&user_req.role);
+    if role.is_admin() && !_auth.0.role.is_admin() {
+        return Err(Status::Forbidden);
+    }
     match db.add_user_with_sites(
         &user_req.username,
         &user_req.email,
@@ -1686,6 +1690,9 @@ async fn update_user_api(
         return Err(Status::Conflict);
     }
     let role = UserRole::from_str(&req.role);
+    if role.is_admin() && !auth.0.role.is_admin() {
+        return Err(Status::Forbidden);
+    }
     match db.update_user_details(
         username,
         &email,
@@ -1719,14 +1726,12 @@ fn can_delegate_sites(actor: &User, target_sites: &[String]) -> bool {
 }
 
 fn can_manage_account(actor: &User, target: &User) -> bool {
-    page_access::can_delegate(&actor.permissions, &target.permissions)
+    (!target.role.is_admin() || actor.role.is_admin())
+        && page_access::can_delegate(&actor.permissions, &target.permissions)
         && can_delegate_sites(actor, &target.allowed_sites)
 }
 
 fn check_user_target(actor: &User, username: &str, db: &Database) -> Result<(), Status> {
-    if actor.permissions.pages.is_none() {
-        return Ok(());
-    }
     let target = db.get_users().map_err(|_| Status::InternalServerError)?
         .into_iter().find(|u| u.username == username).ok_or(Status::NotFound)?;
     if !can_manage_account(actor, &target) {
@@ -3988,6 +3993,9 @@ async fn save_oidc_provider_api(
     req: Json<SaveOidcProviderReq>,
     db: &State<Database>,
 ) -> Result<Json<models::OidcProviderConfig>, (Status, Json<serde_json::Value>)> {
+    if !auth.0.role.is_admin() {
+        return Err((Status::Forbidden, Json(json!({"error": "Administrator role required"}))));
+    }
     let body = req.into_inner();
     if body.name.trim().is_empty() || body.authorization_endpoint.trim().is_empty() || body.token_endpoint.trim().is_empty() || body.client_id.trim().is_empty() {
         return Err((Status::BadRequest, Json(json!({ "error": "name, endpoints, and client_id are required" }))));
@@ -4016,6 +4024,9 @@ async fn save_oidc_provider_api(
 
 #[delete("/api/sso/oidc/providers/<id>")]
 async fn delete_oidc_provider_api(auth: ManageUsers, id: &str, db: &State<Database>) -> Status {
+    if !auth.0.role.is_admin() {
+        return Status::Forbidden;
+    }
     match db.delete_oidc_provider(id) {
         Ok(0) => Status::NotFound,
         Ok(_) => {
@@ -4331,6 +4342,9 @@ async fn run_benchmark_api(
 /// Dispatches durable post-commit alert notifications from `notification_outbox`
 /// without holding the `devices` mutex or SQLite transaction lock during network I/O.
 async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
+    if db.startup_alerts.remaining_seconds() > 0 {
+        return;
+    }
     let items = db.get_pending_outbox_items(32).unwrap_or_default();
     if items.is_empty() {
         return;
@@ -4342,6 +4356,12 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
     for item in items {
         let parsed: serde_json::Value =
             serde_json::from_str(&item.payload_json).unwrap_or_else(|_| json!({}));
+        if (parsed["is_down"].as_bool() == Some(true) || parsed["kind"] == "incident_escalation")
+            && db.startup_alerts.is_held(&format!("device:{}", item.device_id))
+        {
+            let _ = db.supersede_pending_outbox(&item.id);
+            continue;
+        }
         let notify_wh = parsed["notify_webhook"].as_bool().unwrap_or(true);
         let notify_em = parsed["notify_email"].as_bool().unwrap_or(true);
         let mut all_ok = true;
@@ -7198,6 +7218,8 @@ fn build_rocket_with_scheduler(
         .manage(sensor_stores)
         .manage(HostTraffic::default())
         .manage(scheduler_health)
+        .manage(restart::RestartState::from_launcher())
+        .attach(restart::log_ready())
         .mount(
             "/",
             routes![
@@ -7209,6 +7231,8 @@ fn build_rocket_with_scheduler(
                 apple_touch_icon,
                 apple_touch_icon_precomposed,
                 get_devices,
+                restart::restart_status,
+                restart::request_restart,
                 export_log,
                 logs_json,
                 delete_logs,
@@ -7587,14 +7611,19 @@ pub(crate) async fn run_central_poll_cycle(
 }
 
 #[tokio::main]
-async fn main() {
-    init_web_logger();
+async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if let [_, mode, binary] = args.as_slice() {
+        if mode == "--supervise" {
+            return restart::supervise(std::path::Path::new(binary));
+        }
+    }
+    init_web_logger();
     if args.iter().any(|a| a == "--init-email-config") {
         match email::EmailService::ensure_default_file_initialized() {
             Ok(path) => {
                 println!("{}", path.display());
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
             Err(err) => {
                 eprintln!("Failed to initialize encrypted email configuration: {err}");
@@ -7608,7 +7637,7 @@ async fn main() {
             "{}",
             serde_json::to_string_pretty(&metrics).unwrap_or_else(|_| "{}".into())
         );
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--probe") {
         let get_arg = |flag: &str, env_k: &str, def: &str| -> String {
@@ -7624,13 +7653,21 @@ async fn main() {
         let name = get_arg("--name", "RUSTPING_PROBE_NAME", &probe_id);
         let location = get_arg("--location", "RUSTPING_PROBE_LOCATION", "Branch Site");
         probe_agent::run_remote_probe_daemon(server, probe_id, token, name, location).await;
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
 
     info!("Starting RustPing Enterprise Infrastructure Monitor...");
 
     let db = Database::new("rustping_enterprise.db").expect("Failed to initialize database engine");
     let initial_devices = db.get_devices().expect("Failed to load monitored devices");
+    db.startup_alerts.begin(Duration::from_secs(60));
+    for device in &initial_devices {
+        if !device.paused && device.health_status.as_deref() == Some("Down") {
+            if let Some(id) = &device.id {
+                db.startup_alerts.observe(&format!("device:{id}"), true, false);
+            }
+        }
+    }
     let devices: SharedDevices = Arc::new(Mutex::new(initial_devices));
     let email_service = EmailService::new_with_db(db.clone());
     let sensor_stores = sensor_lab::SensorRuntimeStores::with_db(db.clone());
@@ -7746,8 +7783,13 @@ async fn main() {
         }
     });
 
-    if let Err(e) = rocket_instance.launch().await {
-        eprintln!("Failed to launch the web server: {}", e);
+    match rocket_instance.launch().await {
+        Ok(stopped) => stopped.state::<restart::RestartState>()
+            .expect("managed restart state").exit_code(),
+        Err(error) => {
+            eprintln!("Failed to launch the web server: {error}");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 
@@ -7776,6 +7818,65 @@ mod e2e_tests {
             .dispatch()
             .await;
         assert_eq!(response.status(), Status::Ok);
+    }
+
+    #[rocket::async_test]
+    async fn reboot_requires_an_admin_session_and_a_managed_launcher() {
+        let client = create_test_client().await;
+        login_test_admin(&client).await;
+        let response = client.get("/api/system/reboot").dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let status: serde_json::Value = response.into_json().await.unwrap();
+        assert_eq!(status["managed"], false);
+        assert_eq!(client.post("/api/system/reboot").json(&json!({"clean": true}))
+            .dispatch().await.status(), Status::ServiceUnavailable);
+        let credentials = json!({
+            "username": "settings-operator", "email": "settings@rustping.local",
+            "password": "test-settings-operator-password", "role": "Operator",
+            "permissions": {"manage_devices":false,"view_logs":false,"manage_settings":true,"manage_users":true}
+        });
+        assert_eq!(client.post("/api/users").json(&credentials).dispatch().await.status(), Status::Ok);
+        assert_eq!(client.post("/api/login").json(&credentials).dispatch().await.status(), Status::Ok);
+        assert_eq!(client.get("/api/system/reboot").dispatch().await.status(), Status::Forbidden);
+        assert_eq!(client.post("/api/system/reboot").json(&json!({"clean":false}))
+            .dispatch().await.status(), Status::Forbidden);
+        let mut escalation = credentials;
+        escalation["username"] = json!("operator-created-admin");
+        escalation["role"] = json!("Admin");
+        assert_eq!(client.post("/api/users").json(&escalation).dispatch().await.status(), Status::Forbidden);
+    }
+
+    #[test]
+    fn reboot_holds_startup_device_outages_and_supersedes_pending_failure() {
+        let db = Database::new(":memory:").unwrap();
+        let id = db.save_device(&ModelDevice {
+            name: "Reboot host".into(), ip: "192.0.2.33".into(), ..Default::default()
+        }).unwrap();
+        db.enqueue_notification_outbox(
+            "obs:old:down", &id, "Offline", "Old result", "critical", "{}"
+        ).unwrap();
+        db.startup_alerts.begin(Duration::from_secs(60));
+        let now = chrono::Utc::now();
+        for (i, health, expected) in [
+            (0, "Down", None), (1, "Up", None), (2, "Down", None),
+            (3, "Up", Some(false)), (4, "Down", Some(true)),
+        ] {
+            if i == 2 { db.startup_alerts.end_grace(); }
+            let observed = now + chrono::Duration::seconds(i);
+            let result = ProbeDeviceResult {
+                device_id: id.clone(), device_ip: "192.0.2.33".into(), health_status: health.into(),
+                ..Default::default()
+            };
+            let outcome = db.commit_probe_observation_tx(
+                &result, "Reboot host", &format!("reboot-test-{i}"), "local",
+                observed, &observed.to_rfc3339(), &observed.to_rfc3339(), None, false
+            ).unwrap();
+            assert!(matches!(outcome, db::ObsCommitOutcome::Committed {
+                applied: true, alert_transition, .. } if alert_transition == expected), "{outcome:?}");
+            let pending = db.get_pending_outbox_items(10).unwrap();
+            assert!(!pending.iter().any(|item| item.id == "obs:old:down"));
+            if i < 3 { assert!(pending.is_empty()); }
+        }
     }
 
     #[rocket::async_test]

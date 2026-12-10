@@ -171,6 +171,7 @@ pub fn authorizes(permissions: &UserPermissions, path: &str, read: bool) -> bool
         }
         p if under("/api/email") || p == "/api/settings/integrations" => &["integrations"],
         "/api/settings" => &["settings", "integrations"],
+        "/api/system/reboot" => &["settings"],
         _ if under("/api/status-pages") => &["settings"],
         p if under("/api/users") => {
             if p.ends_with("/sites") || (p == "/api/users" && read) {

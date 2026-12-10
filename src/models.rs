@@ -346,6 +346,11 @@ pub enum UserRole {
 }
 
 impl UserRole {
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Self::Owner | Self::Admin)
+    }
+
+
     pub fn as_str(&self) -> &'static str {
         match self {
             UserRole::Owner => "Owner",
