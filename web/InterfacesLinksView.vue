@@ -89,7 +89,7 @@ onMounted(loadAll)
         <p>Durable IF-MIB interface identity across index shifts, bidirectional counters, errors/discards, physical LLDP links, and site-aware transitive suppression.</p>
       </div>
       <div class="panel-actions" style="gap:8px;flex-wrap:wrap">
-        <CustomSelect v-model="selectedDeviceId" min-width="220px" :options="deviceOptions" />
+        <CustomSelect v-model="selectedDeviceId" compact min-width="220px" :options="deviceOptions" />
         <button v-if="canManageDevices && selectedDeviceId !== 'all'" class="signal-button compact" :disabled="pollingId === selectedDeviceId" @click="pollDevice(selectedDeviceId)">
           {{ pollingId ? 'Polling...' : 'Poll SNMP & LLDP' }}
         </button>

@@ -70,6 +70,13 @@ const verifyingSession = ref(
 const sidebarStateKey = 'rustping-sidebar-collapsed'
 const sidebarCollapsed = ref(window.sessionStorage?.getItem(sidebarStateKey) === 'true')
 const sidebarLogo = ref(null)
+const sidebarScrolling = ref(false)
+let sidebarScrollTimer = null
+function onSidebarScroll() {
+  sidebarScrolling.value = true
+  if (sidebarScrollTimer) window.clearTimeout(sidebarScrollTimer)
+  sidebarScrollTimer = window.setTimeout(() => { sidebarScrolling.value = false }, 850)
+}
 function resolveInitialTheme() {
   const stored = localStorage.getItem('rustping-theme')
   if (stored === 'dark' || stored === 'light') return stored
@@ -3370,30 +3377,30 @@ onBeforeUnmount(() => {
             </button>
           </div>
           
-          <nav aria-label="Console">
+          <nav aria-label="Console" :class="{ scrolling: sidebarScrolling }" @scroll="onSidebarScroll">
             <div class="nav-primary" role="group" aria-label="Monitoring">
               <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
               <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed && devices.length > 0" class="nav-count">{{ devices.length }}</b></button>
+              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed && monitoredSensorCounts.all > 0" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
+              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
+              <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
+              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
+              <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
+              <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
               <button :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
               <button :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
               <button :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
               <button :class="{active: route === 'wireless'}" title="Wireless Controllers" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless</span></button>
               <button :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
-              <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
-              <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
-              <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
-              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed && monitoredSensorCounts.all > 0" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
-              <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
-              <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
             </div>
             <div class="nav-secondary" role="group" aria-label="System and administration">
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
+              <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
               <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
               <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
               <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
-              <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
             </div>
           </nav>
           <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
@@ -4411,11 +4418,11 @@ onBeforeUnmount(() => {
                   </label>
                   <div class="sensor-directory-field">
                     <span>Category</span>
-                    <CustomSelect v-model="sensorCategoryFilter" label="Category" min-width="0" :options="[{ label: 'All categories', value: 'all' }, ...deviceSensorCategoryOptions]" />
+                    <CustomSelect v-model="sensorCategoryFilter" compact label="Category" min-width="0" :options="[{ label: 'All categories', value: 'all' }, ...deviceSensorCategoryOptions]" />
                   </div>
                   <div class="sensor-directory-field">
                     <span>Support level</span>
-                    <CustomSelect v-model="sensorLifecycleFilter" label="Support level" min-width="0" :options="sensorLifecycleOptions" />
+                    <CustomSelect v-model="sensorLifecycleFilter" compact label="Support level" min-width="0" :options="sensorLifecycleOptions" />
                   </div>
                 </div>
                 <div v-if="sensorCatalogError || !sensorCatalog.length" class="panel sensor-catalog-notice" role="status">
@@ -4529,7 +4536,7 @@ onBeforeUnmount(() => {
                 <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.0.2.8/30 — leave blank to auto-detect)" /></label>
                 <div style="display:flex;gap:8px">
                   <button class="active" :disabled="scanningNetwork" @click="runNetworkScan">{{ scanningNetwork ? 'Scanning...' : 'Run Scan' }}</button>
-                  <button v-if="scanningNetwork" class="outline-button" @click="cancelNetworkScan">Cancel Scan</button>
+                  <button v-if="scanningNetwork" class="outline-button compact" @click="cancelNetworkScan">Cancel Scan</button>
                 </div>
               </section>
               <div v-if="scanScopeInfo || scanError" style="margin:6px 0 10px;padding:8px 12px;border:1px solid var(--line);font-size:12px">
@@ -4622,9 +4629,9 @@ onBeforeUnmount(() => {
                   <h1>Network Map</h1>
                   <p>{{ mappedTopologyNodes.logicalViewLabel || 'Logical Inventory Views derived from inventory tags — not physical cabling.' }}</p>
                 </div>
-                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <div class="topo-toolbar-actions">
                   <div class="topo-search-box">
-                    <Search :size="14" />
+                    <Search :size="15" />
                     <input v-model="topoSearch" placeholder="Highlight host or IP..." />
                   </div>
                   <div class="view-switch-bar">
