@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Network, RefreshCw, Activity, GitBranch, AlertTriangle, CheckCircle2, Play } from 'lucide-vue-next'
+import { Network, Activity, GitBranch, AlertTriangle, CheckCircle2 } from 'lucide-vue-next'
 
 const props = defineProps({
   devices: { type: Array, default: () => [] },
@@ -91,10 +91,10 @@ onMounted(loadAll)
       <div class="panel-actions" style="gap:8px;flex-wrap:wrap">
         <CustomSelect v-model="selectedDeviceId" min-width="220px" :options="deviceOptions" />
         <button v-if="canManageDevices && selectedDeviceId !== 'all'" class="signal-button compact" :disabled="pollingId === selectedDeviceId" @click="pollDevice(selectedDeviceId)">
-          <Play :size="13" /> {{ pollingId ? 'Polling...' : 'Poll SNMP & LLDP' }}
+          {{ pollingId ? 'Polling...' : 'Poll SNMP & LLDP' }}
         </button>
         <button class="outline-button compact" :disabled="loading" @click="loadAll">
-          <RefreshCw :class="{ spin: loading }" :size="14" /> Refresh
+          {{ loading ? 'Refreshing...' : 'Refresh' }}
         </button>
       </div>
     </div>

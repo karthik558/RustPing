@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Map as MapIcon, Plus, Trash2, ExternalLink, Save, Globe, Lock, Eye, Edit3, RefreshCw } from 'lucide-vue-next'
+import { askConfirm } from './confirmDialog.js'
 
 const props = defineProps({
   devices: { type: Array, default: () => [] },
@@ -210,7 +210,7 @@ async function saveBoard() {
 }
 
 async function deleteBoard(id) {
-  if (!id || !window.confirm('Delete this custom dashboard/map?')) return
+  if (!id || !(await askConfirm({ title: 'Delete Custom Board', message: 'Remove this custom dashboard/map?', confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     if (activeBoard.value?.id === id) activeBoard.value = null
@@ -322,13 +322,13 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
       </div>
       <div class="panel-actions">
         <button v-if="canManage" class="outline-button compact" @click="createNewBoard('dashboard')">
-          <Plus :size="14" /> New Dashboard
+          New Dashboard
         </button>
         <button v-if="canManage" class="outline-button compact" @click="createNewBoard('map')">
-          <MapIcon :size="14" /> New Map
+          New Map
         </button>
         <button v-if="activeBoard?.id" class="outline-button compact" @click="refreshLiveData()">
-          <RefreshCw :class="{ spin: loading }" :size="14" /> Refresh Data
+          {{ loading ? 'Refreshing...' : 'Refresh Data' }}
         </button>
       </div>
     </div>
@@ -367,17 +367,17 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
           </div>
           <div class="panel-actions">
             <div class="view-switch-bar">
-              <button :class="{ active: mode === 'preview' }" @click="mode = 'preview'"><Eye :size="13" /> Live View</button>
-              <button v-if="canManage" :class="{ active: mode === 'builder' }" @click="mode = 'builder'"><Edit3 :size="13" /> Builder</button>
+              <button :class="{ active: mode === 'preview' }" @click="mode = 'preview'">Live View</button>
+              <button v-if="canManage" :class="{ active: mode === 'builder' }" @click="mode = 'builder'">Builder</button>
             </div>
             <a v-if="activeBoard.id && activeBoard.is_public" :href="`/dashboard/${encodeURIComponent(activeBoard.slug)}`" target="_blank" rel="noopener" class="outline-button compact">
-              <ExternalLink :size="13" /> Open Published
+              Open Published
             </a>
             <button v-if="canManage" class="signal-button compact" :disabled="saving" @click="saveBoard">
-              <Save :size="13" /> {{ saving ? 'Saving...' : 'Save Board' }}
+              {{ saving ? 'Saving...' : 'Save Board' }}
             </button>
-            <button v-if="canManage && activeBoard.id" class="outline-button compact danger-button" aria-label="Delete board" @click="deleteBoard(activeBoard.id)">
-              <Trash2 :size="13" />
+            <button v-if="canManage && activeBoard.id" class="outline-button compact danger-button" @click="deleteBoard(activeBoard.id)">
+              Remove
             </button>
           </div>
         </div>
@@ -394,8 +394,6 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
             <div style="display:flex;align-items:flex-end">
               <label class="rp-toggle-box" style="width:100%">
                 <input type="checkbox" v-model="activeBoard.is_public" />
-                <Globe v-if="activeBoard.is_public" :size="14" style="color:var(--lime)" />
-                <Lock v-else :size="14" />
                 <span>Publish Publicly (IP/Secrets Redacted)</span>
               </label>
             </div>
@@ -442,10 +440,10 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
                 <label>Image Preview URL (Optional) <input v-model="w.image_url" placeholder="https://..." /></label>
                 <label>Notes <input v-model="w.notes" placeholder="Runbook or label" /></label>
               </template>
-              <div style="display:flex;gap:6px;align-items:flex-end">
-                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" style="height:40px" :disabled="idx === 0" @click="moveWidget(idx, -1)">Up</button>
-                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" style="height:40px" :disabled="idx === activeBoard.widgets.length - 1" @click="moveWidget(idx, 1)">Down</button>
-                <button type="button" class="outline-button compact danger-button" style="height:40px" @click="removeWidget(w.id)"><Trash2 :size="13" /> Remove</button>
+              <div class="widget-config-actions">
+                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" :disabled="idx === 0" @click="moveWidget(idx, -1)">Move Up</button>
+                <button v-if="activeBoard.kind === 'dashboard'" type="button" class="outline-button compact" :disabled="idx === activeBoard.widgets.length - 1" @click="moveWidget(idx, 1)">Move Down</button>
+                <button type="button" class="outline-button compact danger-button" @click="removeWidget(w.id)">Remove</button>
               </div>
             </div>
           </div>
@@ -463,7 +461,7 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
               <label>Style
                 <CustomSelect v-model="newConn.style" min-width="100%" :options="connStyleOptions" />
               </label>
-              <button type="button" class="outline-button compact" style="height:40px" @click="addConnection"><Plus :size="13" /> Connect</button>
+              <button type="button" class="outline-button compact" style="height:40px" @click="addConnection">Connect</button>
             </div>
             <div v-if="activeBoard.connections.length" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
               <span v-for="c in activeBoard.connections" :key="c.id" class="rp-toggle-box" style="min-height:30px;padding:0 10px">
@@ -590,7 +588,7 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
               <img v-if="safeBoardUrl(w.image_url, true)" :src="safeBoardUrl(w.image_url, true)" alt="" style="max-width:100%;max-height:140px;margin-bottom:8px;display:block" />
               <p v-if="w.notes" style="margin:0 0 8px;color:var(--muted)">{{ w.notes }}</p>
               <a v-if="safeBoardUrl(w.external_url, false)" :href="safeBoardUrl(w.external_url, false)" target="_blank" rel="noopener noreferrer" class="outline-button compact">
-                <ExternalLink :size="13" /> Open External Object
+                Open External Object
               </a>
             </div>
           </article>

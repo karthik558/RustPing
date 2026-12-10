@@ -1,5 +1,4 @@
 <script setup>
-import { ArrowRight } from 'lucide-vue-next'
 import licenseText from '../LICENSE.md?raw'
 
 defineProps({
@@ -59,7 +58,7 @@ const pages = [
 
     <div class="info-actions">
       <button type="button" class="signal-button compact" @click="$emit('navigate', signedIn ? 'dashboard' : 'login')">
-        {{ signedIn ? 'Overview' : 'Sign in' }} <ArrowRight :size="14" />
+        {{ signedIn ? 'Overview' : 'Sign in' }}
       </button>
       <nav class="footer-links" aria-label="RustPing information">
         <a v-for="entry in pages" :key="entry.id" :href="'/#/' + entry.id" :aria-current="page === entry.id ? 'page' : undefined">{{ entry.label }}</a>

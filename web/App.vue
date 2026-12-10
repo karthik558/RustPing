@@ -5,13 +5,13 @@ import InfoPage from './InfoPage.vue'
 import CustomMultiSelect from './CustomMultiSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
 import {
-  Activity, ArrowRight, ChevronsLeft, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
-  CloudCog, Database, Download, Eye, EyeOff, FileClock, FolderPlus, Gauge, History, Info, LayoutDashboard, Lock, LogOut,
-  Menu, Mail, Moon, Network, Pause, Play, Plus, Radio, RefreshCw, Router, Search, Server, ShieldCheck,
-  Signal, Sun, TerminalSquare, Trash2, X, Zap, Settings, Sliders, Layout, Clock,
-  PieChart, Wifi, Users, Pencil, Map as MapIcon, BarChart2, Webhook, Eraser, Cpu, HardDrive, Thermometer, Folder,
-  ZoomIn, ZoomOut, Maximize2, Calendar, LayoutGrid
+  Activity, ArrowRight, BarChart2, Calendar, ChevronsLeft, Bell, Check, ChevronDown, ChevronRight, CircleGauge,
+  CloudCog, Database, Eraser, Eye, EyeOff, FolderPlus, History, Info, LayoutDashboard, LayoutGrid, LogOut,
+  Map as MapIcon, Menu, Moon, Network, Pause, Pencil, Plus, RefreshCw, Router, Search, Server, Settings, ShieldCheck,
+  Signal, Sun, TerminalSquare, Trash2, Users, Webhook, Wifi, X,
+  Cpu, HardDrive, Thermometer, Folder, ZoomIn, ZoomOut, Maximize2
 } from 'lucide-vue-next'
+import { confirmState, askConfirm, askPrompt, submitDialog, cancelDialog } from './confirmDialog.js'
 import DeepDiscoveryPanel from './DeepDiscoveryPanel.vue'
 import CustomBoardsView from './CustomBoardsView.vue'
 import AlertRulesView from './AlertRulesView.vue'
@@ -317,7 +317,6 @@ const dashboardWidgets = reactive([
 
 const logSearch = ref('')
 const logStatusFilter = ref('all')
-const faqOpen = ref(0)
 const mobileMenu = ref(false)
 
 function toggleMobileMenu() {
@@ -340,8 +339,12 @@ function handleGlobalKeydown(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     toggleCmdPalette()
-  } else if (e.key === 'Escape' && showCmdPalette.value) {
-    showCmdPalette.value = false
+  } else if (e.key === 'Escape') {
+    if (confirmState.open) {
+      cancelDialog()
+    } else if (showCmdPalette.value) {
+      showCmdPalette.value = false
+    }
   }
 }
 
@@ -740,8 +743,15 @@ async function createDeviceGroup() {
 
 async function deleteDeviceGroup(group) {
   const inUse = devices.value.some(d => (d.category || 'Uncategorized') === group.name)
-  if (inUse && !window.confirm(`Group "${group.name}" still contains devices. Remove the group record anyway?`)) return
-  if (!inUse && !window.confirm(`Delete group "${group.name}"?`)) return
+  const confirmed = await askConfirm({
+    title: 'Remove Device Group',
+    message: inUse
+      ? `Group "${group.name}" still contains devices. Remove the group record anyway?`
+      : `Delete group "${group.name}"?`,
+    confirmText: 'Remove',
+    danger: true
+  })
+  if (!confirmed) return
   try {
     const res = await fetch(`/api/groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
     if (!res.ok) throw new Error()
@@ -1002,6 +1012,13 @@ const systemTelemetry = reactive({
   disks: [],
   network_interfaces: []
 })
+
+const visibleSystemDisks = computed(() => {
+  const list = Array.isArray(systemTelemetry.disks) ? systemTelemetry.disks : []
+  return list.filter(d => d.mount !== '/dev')
+})
+
+const configuredPollSeconds = computed(() => Math.max(5, Math.round((userSettings.refreshRate || 5000) / 1000)))
 
 async function loadSystemInfo() {
   try {
@@ -1376,15 +1393,6 @@ const filteredSystemLogs = computed(() => {
   })
 })
 const remoteProbes = ref([])
-const flowToplists = reactive({
-  total_packets: 0,
-  total_bytes: 0,
-  listener_ports: {},
-  top_talkers: [],
-  top_destinations: [],
-  top_protocols: [],
-  recent_records: []
-})
 const channelBaselines = ref([])
 
 const openTicketsCount = computed(() => incidentTickets.value.filter(t => t.status !== 'resolved').length)
@@ -1408,7 +1416,13 @@ function applyDeviceTemplate(tplId) {
 
 async function saveCurrentAsTemplate() {
   const defaultName = deviceForm.name ? `${deviceForm.name} Template` : `${deviceForm.category} Template`
-  const name = window.prompt('Save template name:', defaultName)
+  const name = await askPrompt({
+    title: 'Save Device Template',
+    message: 'Enter a reusable name for this sensor and configuration preset.',
+    defaultValue: defaultName,
+    placeholder: 'e.g. Core Switch Template',
+    confirmText: 'Save Template'
+  })
   if (!name || !name.trim()) return
   try {
     const res = await fetch('/api/templates', {
@@ -1461,13 +1475,6 @@ async function updateTicketStatus(ticket, nextStatus) {
   } catch {
     flash('Failed to update ticket.')
   }
-}
-
-async function loadFlowToplists() {
-  try {
-    const res = await fetch('/api/flows/toplists')
-    if (res.ok) Object.assign(flowToplists, await res.json())
-  } catch { /* ignore */ }
 }
 
 async function loadChannelBaselines() {
@@ -1985,30 +1992,6 @@ const sensorInventory = computed(() => {
 
 let refreshTimer
 
-const sampleDevices = [
-  { name: 'Core Gateway', ip: '10.0.0.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 84.2 },
-  { name: 'Production API', ip: '10.0.1.22', category: 'Services', sensors: ['Ping', 'Https'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 61.8 },
-  { name: 'Primary NAS', ip: '10.0.2.14', category: 'Storage', sensors: ['Ping'], ping_status: 'Up', http_status: null, bandwidth_usage: 46.4 },
-  { name: 'Office Gateway', ip: '10.0.3.1', category: 'Network', sensors: ['Ping', 'Http'], ping_status: 'Down', http_status: 'Down', bandwidth_usage: 12.1 },
-  { name: 'Cloudflare DNS', ip: '1.1.1.1', category: 'External', sensors: ['Ping', 'Https'], ping_status: 'Up', http_status: 'Up', bandwidth_usage: 32.8 },
-]
-
-const features = [
-  { icon: Zap, label: 'Async-native engine', tag: 'CORE', copy: 'Concurrent checks with minimal overhead.' },
-  { icon: FileClock, label: 'Live event stream', tag: 'REAL TIME', copy: 'Status changes without page refreshes.' },
-  { icon: ShieldCheck, label: 'Protected access', tag: 'SECURITY', copy: 'Operational controls stay behind login.' },
-  { icon: Database, label: 'Exportable history', tag: 'DATA', copy: 'Filtered evidence in CSV or TXT.' },
-  { icon: Bell, label: 'Email alerts', tag: 'ALERTS', copy: 'Failures reach the people who can act.' },
-  { icon: Radio, label: 'TCP · UDP probes', tag: 'SOON', copy: 'More sensors as your network evolves.' },
-]
-
-const faqs = [
-  ['What can RustPing monitor?', 'Any reachable device or service using ICMP Ping, HTTP, and HTTPS checks, with more sensor types planned.'],
-  ['Which systems can run it?', 'RustPing is self-hosted and runs on Linux, macOS, and Windows wherever the Rust toolchain is supported.'],
-  ['Does it require a hosted account?', 'No. Your device data, credentials, and monitoring history stay in infrastructure you control.'],
-  ['Can I export monitoring history?', 'Yes. Filter logs by device and date, then export TXT or CSV files for analysis.'],
-]
-
 const isAuthenticated = computed(() => Boolean(currentUser.value))
 const isApp = computed(() => appRoutes.includes(route.value))
 const onlineCount = computed(() => devices.value.filter(d => !d.paused && d.health_status === 'Up').length)
@@ -2206,7 +2189,7 @@ async function changeSelectedSensor(remove = false) {
   try {
     const latest = await refreshSensorDevice(device, sensor)
     if (!latest || selectedDevice.value?.id !== device.id || selectedSensorObj.value?.uid !== sensor.uid) return
-    if (remove && !window.confirm(`Remove the sensor “${sensor.name}” from ${latest.name}?`)) return
+    if (remove && !(await askConfirm({ title: 'Remove Sensor', message: `Remove the sensor “${sensor.name}” from ${latest.name}?`, confirmText: 'Remove', danger: true }))) return
     const response = await fetch(`/devices/${encodeURIComponent(device.id)}/sensors/${encodeURIComponent(sensor.uid)}`, remove
       ? { method: 'DELETE' }
       : { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -2705,7 +2688,7 @@ async function loadLogs() {
 }
 
 async function clearLogs() {
-  if (!window.confirm("Are you sure you want to clear the entire event stream?")) return;
+  if (!(await askConfirm({ title: 'Clear Event Stream', message: 'Clear the entire monitoring event stream history?', confirmText: 'Clear Logs', danger: true }))) return;
   try {
     const response = await fetch('/logs', { method: 'DELETE' });
     if (response.ok) {
@@ -2727,6 +2710,7 @@ async function loadSystemLogs() {
 }
 
 async function clearSystemLogs() {
+  if (!(await askConfirm({ title: 'Clear System Logs', message: 'Clear captured backend runtime & error logs?', confirmText: 'Clear', danger: true }))) return;
   try {
     const res = await fetch('/api/system-logs', { method: 'DELETE' })
     if (res.ok) {
@@ -2819,7 +2803,7 @@ function extractHostname(input) {
 }
 
 async function addDevice() {
-  // Smart auto-resolution of target IP/Hostname & default fields
+  // Auto-resolve target IP/Hostname and default fields
   if (!deviceForm.ip && deviceForm.http_path) {
     deviceForm.ip = extractHostname(deviceForm.http_path)
   }
@@ -2956,7 +2940,8 @@ function closeDeviceModal() {
 }
 
 async function deleteDevice(device) {
-  if (selectedSensorObj.value || !device.id || !window.confirm(`Delete the device profile for ${device.name} and remove all its attached sensors?`)) return
+  if (selectedSensorObj.value || !device.id) return
+  if (!(await askConfirm({ title: 'Delete Device', message: `Delete the device profile for ${device.name} and remove all its attached sensors?`, confirmText: 'Delete Device', danger: true }))) return
   try {
     const response = await fetch(`/devices/${encodeURIComponent(device.id)}`, { method: 'DELETE' })
     if (!response.ok) throw new Error()
@@ -3012,7 +2997,7 @@ async function deleteUser(index) {
     flash('Cannot delete the primary admin user.')
     return
   }
-  if (!window.confirm(`Delete operator ${user.username}?`)) return
+  if (!(await askConfirm({ title: 'Delete Operator', message: `Remove operator "${user.username}"?`, confirmText: 'Delete', danger: true }))) return
 
   try {
     const response = await fetch(`/api/users/${encodeURIComponent(user.username)}`, { method: 'DELETE' })
@@ -3197,7 +3182,6 @@ watch(route, async next => {
   if (next === 'boards' || next === 'alerts') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'ha_cluster') { await loadDeviceGroups(); await loadRemoteProbes() }
   if (next === 'settings') { await Promise.all([loadEmailConfig(), loadStatusPages()]); syncDraftFromActive() }
-  if (['discovery', 'settings'].includes(next)) await loadFlowToplists()
   if (next === 'discovery') { await detectLocalSubnet(); await loadRemoteProbes(); await loadDeviceGroups() }
 })
 
@@ -3229,7 +3213,6 @@ onMounted(async () => {
     loadDashboardExtras()
     if (route.value === 'dashboard') loadHostTraffic()
     if (route.value === 'sensors') loadSensorCatalog()
-    if (['discovery', 'settings'].includes(route.value)) loadFlowToplists()
   }
   refreshTimer = window.setInterval(() => isApp.value && isAuthenticated.value && refreshData(), userSettings.refreshRate)
 })
@@ -3244,7 +3227,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[(isApp || informationRoutes.includes(route) || route === 'login') ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
+  <div class="site" :class="[`theme-${theme.toLowerCase()}`, `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>
@@ -3253,118 +3236,9 @@ onBeforeUnmount(() => {
     </div>
     <Transition name="toast"><div v-if="notice" class="toast" role="status"><Signal :size="15" />{{ notice }}</div></Transition>
 
-    <template v-if="route === 'home'">
-      <header class="site-nav shell">
-        <button class="brand brand-lockup" aria-label="RustPing home" @click="go('home')">
-          <img class="brand-mark" :src="brandIcon" alt="" />
-          <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
-        </button>
-        <nav class="desktop-nav" aria-label="Primary navigation">
-          <a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a>
-        </nav>
-        <button class="signal-button compact" @click="go(isAuthenticated ? 'dashboard' : 'login')">{{ isAuthenticated ? 'Open console' : 'Deploy' }} <ArrowRight :size="14" /></button>
-      </header>
+    <InfoPage v-if="informationRoutes.includes(route)" :page="route" :signed-in="isAuthenticated" @navigate="go" />
 
-      <main>
-        <section class="hero shell">
-          <div class="eyebrow"><span></span> Network observability / self-hosted</div>
-          <div class="hero-grid">
-            <div>
-              <h1>Know your<br />network.<br /><em>Before it<br />knows you.</em></h1>
-              <p>RustPing turns high-speed infrastructure telemetry into a calm, precise view of what is alive, what is slow, and what needs you now.</p>
-              <div class="hero-actions">
-                <button class="signal-button" @click="go(isAuthenticated ? 'dashboard' : 'login')">Start monitoring <ArrowRight :size="16" /></button>
-                <a href="#system" class="text-link">See how it works <ChevronRight :size="14" /></a>
-              </div>
-              <div class="build-meta">
-                <div><small>ENGINE</small><strong>Rust + Tokio</strong></div>
-                <div><small>CHECKS</small><strong>Ping · HTTP · HTTPS</strong></div>
-                <div><small>DEPLOYMENT</small><strong>Self-hosted</strong></div>
-              </div>
-            </div>
-            <div class="hero-console">
-              <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-              <div class="console-card">
-                <div class="console-bar"><span class="live-dot"></span><small>LIVE / NETWORK</small><span class="console-actions">•••</span></div>
-                <div class="console-heading"><div><small>ACTIVE DEVICES</small><strong>12 devices online</strong></div><div class="health-ring">99<sup>%</sup></div></div>
-                <div class="bars" aria-label="Network throughput chart"><span v-for="height in [22,34,29,48,42,61,53,68,59,72,64,81]" :key="height" :style="{height: `${height}%`}"></span></div>
-                <div class="axis"><span>00:00</span><span>08:00</span><span>16:00</span><span>NOW</span></div>
-              </div>
-              <div class="mini-panel panel-top"><small>UPTIME</small><strong>99.99%</strong></div>
-              <div class="mini-panel panel-bottom"><span class="live-dot"></span><strong>Zero incidents</strong></div>
-            </div>
-          </div>
-        </section>
-
-        <div class="trust-strip"><div class="shell"><span><Zap :size="13" /> Async-native core</span><span><ShieldCheck :size="13" /> Runs on your network</span><span><Gauge :size="13" /> 5-second refresh</span></div></div>
-
-        <section id="system" class="section shell">
-          <div class="section-kicker">01 / The system</div>
-          <div class="section-head"><h2>Speed where it matters.<br /><span>Clarity everywhere else.</span></h2><p>From a single gateway to a multi-subnet estate, every signal arrives in one decisive operational view.</p></div>
-          <div class="value-grid">
-            <article><Zap :size="18" /><div><h3>Fast by design</h3><p>Async monitoring keeps every probe moving without unnecessary overhead.</p></div><div class="metric-line"><strong>00.2</strong><span></span></div></article>
-            <article><Activity :size="18" /><div><h3>Live state, no noise</h3><p>At-a-glance status turns raw checks into a calm, scannable signal.</p></div><div class="micro-bars"><i v-for="n in [26,38,32,55,49,68,61,83]" :key="n" :style="{height:`${n}%`}"></i></div></article>
-            <article><Network :size="18" /><div><h3>One view, every target</h3><p>Keep local devices, public endpoints, and HTTP services together.</p></div><div class="node-map"><i></i><i></i><i></i><i></i><span></span></div></article>
-            <article><CloudCog :size="18" /><div><h3>Evidence on demand</h3><p>Filter and export event history for incident reviews and reporting.</p></div><div class="toggle-demo"><b>LIVE</b><span>24H</span><span>7D</span></div></article>
-          </div>
-        </section>
-
-        <section id="interface" class="section interface-section shell">
-          <div class="section-kicker">02 / One view</div>
-          <div class="section-head"><h2>Your entire network.<br /><span>One decisive glance.</span></h2><p>A real operational interface—not a wall of charts. The most important states stay closest to your attention.</p></div>
-          <div class="product-frame">
-            <div class="mock-sidebar"><img :src="brandIcon" alt="" /><i class="active"></i><i></i><i></i><i></i><i></i></div>
-            <div class="mock-main">
-              <div class="mock-top"><strong>Network overview</strong><span>Last update · now</span></div>
-              <div class="mock-stats"><span><small>DEVICES</small><b>12</b></span><span><small>ONLINE</small><b>11</b></span><span><small>UPTIME</small><b>99.9%</b></span><span><small>ALERTS</small><b class="lime">01</b></span></div>
-              <div class="mock-table">
-                <div class="mock-row head"><span>DEVICE</span><span>ADDRESS</span><span>SENSORS</span><span>STATE</span></div>
-                <div class="mock-row" v-for="device in sampleDevices.slice(0,4)" :key="device.name"><span><i :class="{bad: device.ping_status === 'Down'}"></i>{{ device.name }}</span><span>{{ device.ip }}</span><span>{{ device.sensors.join(' · ') }}</span><span :class="{danger: device.ping_status === 'Down'}">{{ device.ping_status === 'Up' ? 'Operational' : 'Offline' }}</span></div>
-              </div>
-              <div class="mock-bottom"><div><small>THROUGHPUT</small><div class="soft-bars"><i v-for="n in [40,70,52,85,62,44,76,58]" :style="{height:`${n}%`}" :key="n"></i></div></div><div><small>SENSOR MIX</small><div class="donut"></div></div></div>
-            </div>
-          </div>
-          <div class="interface-notes"><span><b>ICMP + HTTP</b>Multiple probe types in one table.</span><span><b>Live event stream</b>Status changes without refresh.</span><span><b>Exportable history</b>Operational evidence when needed.</span></div>
-        </section>
-
-        <section id="features" class="feature-section">
-          <div class="shell">
-            <div class="section-kicker dark-kicker">03 / Product surface</div>
-            <div class="section-head dark-copy"><h2>Built in public.<br /><span>Driven by operations.</span></h2><p>Every release makes RustPing faster, easier to deploy, and more useful when something goes wrong.</p></div>
-            <div class="feature-list"><article v-for="(feature, index) in features" :key="feature.label"><small>0{{ index + 1 }}</small><component :is="feature.icon" :size="17" /><strong>{{ feature.label }}</strong><span>{{ feature.copy }}</span><b>{{ feature.tag }}</b><Plus :size="15" /></article></div>
-          </div>
-        </section>
-
-        <section class="section steps-section shell">
-          <div><div class="section-kicker">04 / Deployment</div><h2>From zero to<br />signal<br />in three steps.</h2><ol><li><b>Build</b><span>Compile the optimized service.</span></li><li><b>Launch</b><span>Run it inside your network.</span></li><li><b>Observe</b><span>Open the console and act.</span></li></ol></div>
-          <div class="terminal-card"><div class="terminal-top"><span></span><span></span><span></span><small>rustping / deploy</small></div><code><i>$</i> git clone https://github.com/karthik558/Rust-Ping<br /><i>$</i> npm install && npm run build<br /><i>$</i> cargo run</code><div class="terminal-status"><span class="live-dot"></span> NETWORK MONITOR READY <b>127.0.0.1:8000</b></div></div>
-        </section>
-
-        <section id="faq" class="section faq-section shell">
-          <div class="section-kicker">05 / Common ground</div><h2>Common questions.</h2>
-          <div class="faq-list"><article v-for="(item, index) in faqs" :key="item[0]" :class="{open: faqOpen === index}"><button @click="faqOpen = faqOpen === index ? -1 : index"><small>0{{ index + 1 }}</small><span>{{ item[0] }}</span><ChevronDown :size="15" /></button><p>{{ item[1] }}</p></article></div>
-        </section>
-
-        <section class="cta-section"><div class="shell"><div><small>READY TO GO LIVE?</small><h2>Put your network<br />on speaking terms.</h2></div><button class="dark-button" @click="go(isAuthenticated ? 'dashboard' : 'login')">Deploy RustPing <ArrowRight :size="15" /></button></div></section>
-      </main>
-      <footer class="site-footer shell">
-        <span class="brand-lockup">
-          <img class="brand-mark" :src="brandIcon" alt="" />
-          <span class="brand-wordmark"><b>RUST</b><em>PING</em></span>
-        </span>
-        <div><a href="#system">System</a><a href="#interface">Interface</a><a href="#features">Features</a><a href="#faq">Questions</a></div>
-        <nav class="footer-links" aria-label="RustPing information">
-            <a href="/#/terms">Terms &amp; conditions</a>
-            <a href="/#/privacy">Privacy</a>
-            <a href="/#/help">Help &amp; license</a>
-          </nav>
-        <small>© 2026 RustPing. All rights reserved.</small>
-      </footer>
-    </template>
-
-    <InfoPage v-else-if="informationRoutes.includes(route)" :page="route" :signed-in="isAuthenticated" @navigate="go" />
-
-    <template v-else-if="route === 'login'">
+    <template v-else-if="route === 'login' || (!isAuthenticated && route === 'home')">
       <main v-if="verifyingSession" class="auth-page" aria-busy="true"></main>
       <main v-else class="auth-page">
         <div class="auth-center">
@@ -3430,28 +3304,27 @@ onBeforeUnmount(() => {
           <nav aria-label="Console">
             <div class="nav-primary" role="group" aria-label="Monitoring">
               <button :class="{active: route === 'dashboard'}" title="Overview" @click="go('dashboard')"><LayoutDashboard :size="18" /><span v-if="!sidebarCollapsed">Overview</span></button>
-              <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ devices.length }}</b></button>
+              <button :class="{active: route === 'devices'}" title="Devices" @click="go('devices')"><Server :size="18" /><span v-if="!sidebarCollapsed">Devices</span> <b v-if="!sidebarCollapsed && devices.length > 0" class="nav-count">{{ devices.length }}</b></button>
               <button :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
               <button :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
               <button :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
               <button :class="{active: route === 'wireless'}" title="Wireless Controllers" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless</span></button>
               <button :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
-              <button :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><Users :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
               <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'logs'}" title="Event Stream" @click="go('logs')"><TerminalSquare :size="18" /><span v-if="!sidebarCollapsed">Event Stream</span></button>
               <button v-if="currentUser?.permissions?.view_logs" :class="{active: route === 'reports'}" title="Reports" @click="go('reports')"><BarChart2 :size="18" /><span v-if="!sidebarCollapsed">Reports</span></button>
               <button :class="{active: route === 'boards'}" title="Custom Boards & Maps" @click="go('boards')"><LayoutGrid :size="18" /><span v-if="!sidebarCollapsed">Custom Boards</span></button>
-              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
+              <button :class="{active: route === 'sensors'}" title="Sensors" @click="go('sensors')"><CircleGauge :size="18" /><span v-if="!sidebarCollapsed">Sensors</span> <b v-if="!sidebarCollapsed && monitoredSensorCounts.all > 0" class="nav-count">{{ monitoredSensorCounts.all }}</b></button>
               <button :class="{active: route === 'discovery'}" title="Auto Discovery" @click="go('discovery')"><Search :size="18" /><span v-if="!sidebarCollapsed">Auto Discovery</span></button>
               <button :class="{active: route === 'alerts'}" title="Alert Rules & Volume" @click="go('alerts')"><Bell :size="18" /><span v-if="!sidebarCollapsed">Alert Rules</span></button>
             </div>
             <div class="nav-secondary" role="group" aria-label="System and administration">
               <button :class="{active: route === 'ha_cluster'}" title="HA Cluster & Probes" @click="go('ha_cluster')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">HA &amp; Probes</span></button>
               <button :class="{active: route === 'system_health'}" title="Host System" @click="go('system_health')"><Cpu :size="18" /><span v-if="!sidebarCollapsed">Host System</span></button>
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection === 'smtp'}" title="SMTP Alerts" @click="settingsSection = 'smtp'; go('settings')"><Mail :size="18" /><span v-if="!sidebarCollapsed">SMTP Alerts</span></button>
               <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'integrations'}" title="Integrations" @click="go('integrations')"><Webhook :size="18" /><span v-if="!sidebarCollapsed">Integrations</span></button>
+              <button v-if="currentUser?.permissions?.manage_users || currentUser?.permissions?.manage_settings || currentUser?.permissions?.view_logs" :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
               <button v-if="currentUser?.permissions?.manage_users" :class="{active: route === 'users'}" title="Operators" @click="go('users')"><Users :size="18" /><span v-if="!sidebarCollapsed">Operators</span></button>
-              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings' && settingsSection !== 'smtp'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
+              <button v-if="currentUser?.permissions?.manage_settings" :class="{active: route === 'settings'}" title="Settings" @click="settingsSection = 'all'; go('settings')"><Settings :size="18" /><span v-if="!sidebarCollapsed">Settings</span></button>
             </div>
           </nav>
           <div class="side-bottom"><button :title="theme === 'dark' ? 'Light mode' : 'Dark mode'" @click="toggleTheme"><Sun v-if="theme === 'dark'" :size="17" /><Moon v-else :size="17" /><span v-if="!sidebarCollapsed">{{ theme === 'dark' ? 'Light' : 'Dark' }} mode</span></button><button title="Sign out" @click="logout"><LogOut :size="17" /><span v-if="!sidebarCollapsed">Sign out</span></button><div class="operator" :title="currentUser?.username"><span>{{ currentUser?.username?.slice(0,1).toUpperCase() }}</span><div v-if="!sidebarCollapsed"><strong>{{ currentUser?.username }}</strong><small v-if="currentUser?.role">{{ currentUser.role === 'Admin' ? 'Administrator' : currentUser.role }}</small></div></div></div>
@@ -3460,12 +3333,12 @@ onBeforeUnmount(() => {
           <svg width="0" height="0" style="position:absolute">
             <defs>
               <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.8"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/></linearGradient>
-              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#cfff33" stop-opacity="0.8"/><stop offset="100%" stop-color="#cfff33" stop-opacity="0.0"/></linearGradient>
+              <linearGradient id="latencyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#16a34a" stop-opacity="0.6"/><stop offset="100%" stop-color="#16a34a" stop-opacity="0.0"/></linearGradient>
             </defs>
           </svg>
           <header class="app-topbar">
             <button type="button" class="mobile-toggle" aria-label="Toggle navigation" :aria-expanded="mobileMenu" aria-controls="console-sidebar" @click="toggleMobileMenu"><Menu :size="20" /></button>
-            <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ route }}</b></div>
+            <div class="app-breadcrumb"><span>RUSTPING</span><ChevronRight :size="13" /><b>{{ pageTitles[route] || route }}</b></div>
             <span v-if="deviceReadError" class="status-pill offline" role="status">
               {{ lastDeviceRead ? `Stale device readings · ${lastDeviceRead.toLocaleTimeString()}` : 'Device readings unavailable' }}
             </span>
@@ -3529,7 +3402,7 @@ onBeforeUnmount(() => {
             <template v-if="route === 'dashboard'">
               <div class="page-title">
                 <div><h1>Network overview</h1><p>Every monitored signal, ordered for action.</p></div>
-                <button v-if="currentUser?.permissions?.manage_devices" type="button" class="signal-button compact" @click="openAddDeviceModal"><Plus :size="15" /> Add Device</button>
+                <button v-if="currentUser?.permissions?.manage_devices" type="button" class="signal-button compact" @click="openAddDeviceModal">Add Device</button>
               </div>
               <section class="metric-grid">
                 <article :title="`Total monitored targets: ${devices.length}`" @click="go('devices')"><div><small>TOTAL DEVICES</small><strong>{{ devices.length }}</strong></div><span><Server :size="18" /></span><p><b>{{ devices.length }}</b> active monitors</p></article>
@@ -3610,7 +3483,8 @@ onBeforeUnmount(() => {
 
                 <article class="panel span-4">
                   <div class="panel-title"><div><small>RUSTPING HOST</small><h2>Receive &amp; Send</h2></div><span>{{ hostTraffic.available && !hostTrafficError ? hostTraffic.interface : '—' }}</span></div>
-                  <div v-if="hostTraffic.available && !hostTrafficError" class="chart-box compact host-traffic-chart" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Current egress: ${readableRate(latestEgress)}`, trafficTimes)" @mouseleave="hideGraphHover">
+                  <div v-if="!hostTraffic.available || hostTrafficError" class="traffic-empty">{{ trafficStatus }}</div>
+                  <div v-else class="chart-box compact host-traffic-chart" :class="(userSettings.graphStyle || 'Area').toLowerCase()" @mousemove="handleGraphMouseMove($event, trafficIngress, 'INGRESS TRAFFIC', 'Mbps', `Current egress: ${readableRate(latestEgress)}`, trafficTimes)" @mouseleave="hideGraphHover">
                     <template v-if="userSettings.graphStyle === 'Bar'">
                       <div class="y-scale"><span>{{ trafficMax }}</span><span>{{ Number((trafficMax / 2).toPrecision(3)) }}</span><span>0</span></div>
                       <div class="bar-plot">
@@ -3643,7 +3517,7 @@ onBeforeUnmount(() => {
 
                 <article class="panel span-4" aria-labelledby="overview-sensors-title">
                   <div class="panel-title">
-                    <div><h2 id="overview-sensors-title">Sensor inventory</h2></div>
+                    <div><small>TELEMETRY</small><h2 id="overview-sensors-title">Sensor inventory</h2></div>
                     <button type="button" class="outline-button compact" @click="showSensorPage('monitored'); go('sensors')">View sensors</button>
                   </div>
                   <template v-if="lastDeviceRead">
@@ -3706,7 +3580,7 @@ onBeforeUnmount(() => {
                 </article>
 
                 <article class="panel span-4">
-                  <div class="panel-title"><div><small>PRIORITY VIEW</small><h2>Device Status</h2></div><button @click="go('devices')">View all <ArrowRight :size="13" /></button></div>
+                  <div class="panel-title"><div><small>PRIORITY VIEW</small><h2>Device Status</h2></div><button class="outline-button compact" @click="go('devices')">View all</button></div>
                   <div class="device-list">
                     <div v-for="device in devices.slice(0,5)" :key="device.name" @click="editDevice(device)">
                       <span class="device-icon"><Router :size="16" /></span>
@@ -3717,7 +3591,7 @@ onBeforeUnmount(() => {
                 </article>
 
                 <article class="panel span-4">
-                  <div class="panel-title"><div><small>ACTIVITY</small><h2>Recent Events</h2></div><button @click="go('logs')">Open stream <ArrowRight :size="13" /></button></div>
+                  <div class="panel-title"><div><small>ACTIVITY</small><h2>Recent Events</h2></div><button class="outline-button compact" @click="go('logs')">Open stream</button></div>
                   <div class="event-list">
                     <div v-for="(ev, idx) in logs.slice(0, 4)" :key="idx" @click="go('logs')">
                       <span :class="{error: ev.down}"><X v-if="ev.down" :size="14" /><Check v-else :size="14" /></span>
@@ -3731,7 +3605,7 @@ onBeforeUnmount(() => {
                 <article class="panel span-6">
                   <div class="panel-title">
                     <div><small>PER-HOST PERFORMANCE</small><h2>Device Response Latency</h2></div>
-                    <button @click="go('devices')">Inspect Devices <ArrowRight :size="13" /></button>
+                    <button class="outline-button compact" @click="go('devices')">Inspect Devices</button>
                   </div>
                   <div class="overview-latency-list">
                     <div v-for="item in deviceLatencyStats" :key="item.id || item.name" class="latency-bar-row">
@@ -3748,7 +3622,7 @@ onBeforeUnmount(() => {
                 <article class="panel span-6">
                   <div class="panel-title">
                     <div><small>ENTERPRISE OPERATIONS</small><h2>Alert Rules, Volume &amp; Boards</h2></div>
-                    <button @click="go('alerts')">Manage Rules <ArrowRight :size="13" /></button>
+                    <button class="outline-button compact" @click="go('alerts')">Manage Rules</button>
                   </div>
                   <div class="uptime-summary-strip">
                     <div><small>ACTIVE BREACHES</small><strong :class="{ danger: dashboardExtras.alertStates.filter(s => s.active_alert).length > 0 }">{{ dashboardExtras.alertStates.filter(s => s.active_alert).length }}</strong></div>
@@ -3763,7 +3637,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="overview-boards-strip">
                     <button v-for="b in dashboardExtras.boards.slice(0, 3)" :key="b.id" type="button" class="outline-button compact" @click="go('boards')">
-                      <LayoutGrid :size="12" /> {{ b.title }}
+                      {{ b.title }}
                     </button>
                     <button type="button" class="outline-button compact" @click="go('boards')">Open Custom Boards</button>
                   </div>
@@ -3779,10 +3653,10 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="panel-actions">
                   <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="showGroupForm = !showGroupForm">
-                    <FolderPlus :size="15" /> New Group
+                    New Group
                   </button>
                   <button v-if="currentUser?.permissions?.manage_devices" type="button" class="signal-button compact" @click="openAddDeviceModal">
-                    <Plus :size="15" /> Add Device
+                    Add Device
                   </button>
                 </div>
               </div>
@@ -3950,30 +3824,28 @@ onBeforeUnmount(() => {
                         <button type="button" class="outline-button compact" @click="selectedSensorKey = null">Back to Device</button>
                         <template v-if="currentUser?.permissions?.manage_devices">
                           <button type="button" class="outline-button compact" :disabled="sensorSaving" @click="editSelectedSensor">
-                            <Pencil :size="13" /> Edit Sensor
+                            Edit Sensor
                           </button>
                           <button type="button" class="outline-button compact danger-button" :disabled="sensorSaving" @click="changeSelectedSensor(true)">
-                            <Trash2 :size="14" /> Remove Sensor
+                            Remove Sensor
                           </button>
                         </template>
                       </template>
                       <template v-else-if="currentUser?.permissions?.manage_devices">
                         <button class="outline-button compact" @click="openDeviceDeepDiscovery(selectedDevice)">
-                          <Search :size="13" /> Deep Discover
+                          Deep Discover
                         </button>
                         <button class="outline-button compact" :disabled="deviceScanLoading" @click="scanDeviceNow(selectedDevice)">
-                          <RefreshCw :class="{spin: deviceScanLoading}" :size="13" /> Scan Device
+                          {{ deviceScanLoading ? 'Scanning...' : 'Scan Device' }}
                         </button>
                         <button class="outline-button compact" @click="togglePauseDevice(selectedDevice)">
-                          <Play v-if="selectedDevice.paused" :size="13" />
-                          <Pause v-else :size="13" />
                           {{ selectedDevice.paused ? 'Resume Device' : 'Pause Device' }}
                         </button>
                         <button class="outline-button compact" @click="editDevice(selectedDevice)">
-                          <Pencil :size="13" /> Edit Device
+                          Edit Device
                         </button>
                         <button class="outline-button compact danger-button" @click="deleteDevice(selectedDevice)">
-                          <Trash2 :size="14" /> Delete Device
+                          Delete Device
                         </button>
                       </template>
                     </div>
@@ -3982,7 +3854,7 @@ onBeforeUnmount(() => {
                   <!-- Last Status Message Strip -->
                   <div :class="['prtg-status-banner', {down: deviceAggregateState(selectedDevice) === 'down', paused: selectedDevice.paused}]">
                     <span>
-                      <b>Last Message:</b>
+                      <b>Last Message:</b>&nbsp;
                       <template v-if="selectedDevice.paused">Monitoring paused manually by operator.</template>
                       <template v-else-if="selectedSensorObj">{{ selectedSensorObj.label }} · Reading: {{ selectedSensorObj.reading }}</template>
                       <template v-else>
@@ -4084,22 +3956,19 @@ onBeforeUnmount(() => {
                         <div><small>GROUP</small><strong>{{ selectedDevice.category || 'Network' }}</strong></div>
                         <div><small>UPTIME SLA</small><strong>{{ selectedDeviceUptimePct }}</strong></div>
                         <div><small>ATTACHED SENSORS</small><strong>{{ selectedDeviceSensors.length }}</strong></div>
-                        <div><small>INTERVAL</small><strong>30s</strong></div>
+                        <div><small>POLL INTERVAL</small><strong>{{ configuredPollSeconds }}s</strong></div>
                         <div><small>PARENT DEPENDENCY</small><strong>{{ selectedDevice.parent_device || 'None' }}</strong></div>
-                      </div>
-
-                      <div class="device-enterprise-strip">
-                        <div class="device-enterprise-cell"><small>EXECUTION PROBE / VANTAGE</small><strong class="mono">{{ selectedDevice.observing_site || selectedDevice.probe_id || 'Central Primary' }} ({{ selectedDevice.probe_policy || 'allow_central_fallback' }})</strong></div>
-                        <div class="device-enterprise-cell"><small>SNMP MODE</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }}{{ selectedDevice.snmp_username ? ` (${selectedDevice.snmp_username})` : '' }}</strong></div>
-                        <div class="device-enterprise-cell"><small>24H TRANSFERRED VOLUME</small><strong class="mono">{{ selectedDeviceVolumeMb }} MB</strong></div>
-                        <div class="device-enterprise-cell"><small>ALERT RULE BREACHES</small><strong :style="selectedDeviceActiveAlerts ? 'color:var(--danger)' : ''">{{ selectedDeviceActiveAlerts ? `${selectedDeviceActiveAlerts} Firing` : 'Nominal' }}</strong></div>
+                        <div><small>EXECUTION PROBE</small><strong class="mono">{{ selectedDevice.observing_site || selectedDevice.probe_id || 'Central Primary' }} ({{ selectedDevice.probe_policy || 'allow_central_fallback' }})</strong></div>
+                        <div><small>SNMP MODE</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }}{{ selectedDevice.snmp_username ? ` (${selectedDevice.snmp_username})` : '' }}</strong></div>
+                        <div><small>24H TRANSFERRED</small><strong class="mono">{{ selectedDeviceVolumeMb }} MB</strong></div>
+                        <div><small>ALERT BREACHES</small><strong :style="selectedDeviceActiveAlerts ? 'color:var(--danger)' : ''">{{ selectedDeviceActiveAlerts ? `${selectedDeviceActiveAlerts} Firing` : 'Nominal' }}</strong></div>
                       </div>
 
                       <div class="panel-title" style="margin-bottom:10px">
                         <div><small>CHANNEL GAUGES</small><h2>Primary Readings</h2></div>
-                        <button @click="activeDeviceTab = 'channels'">View Channel List <ArrowRight :size="12" /></button>
+                        <button class="outline-button compact" @click="activeDeviceTab = 'channels'">View Channel List</button>
                       </div>
-                      <div class="prtg-channel-cards">
+                      <div v-if="selectedDeviceChannels.length" class="prtg-channel-cards">
                         <div v-for="ch in selectedDeviceChannels" :key="ch.name" class="prtg-channel-card">
                           <small>{{ ch.name }}</small>
                           <strong>{{ ch.display }}</strong>
@@ -4108,10 +3977,11 @@ onBeforeUnmount(() => {
                           </div>
                         </div>
                       </div>
+                      <div v-else class="empty-inline" style="margin-bottom:16px">Awaiting first sample reading from active sensors.</div>
 
                       <div class="panel-title" style="margin-bottom:10px">
                         <div><small>MAPPED PROBES</small><h2>All Attached Sensors ({{ selectedDeviceSensors.length }})</h2></div>
-                        <button v-if="currentUser?.permissions?.manage_devices" @click="editDevice(selectedDevice)">+ Add / Remove Sensors</button>
+                        <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="editDevice(selectedDevice)">Manage Sensors</button>
                       </div>
                       <div class="prtg-sensor-tiles" style="padding:0;border:0;background:transparent">
                         <button
@@ -4238,7 +4108,7 @@ onBeforeUnmount(() => {
                         <div class="prtg-info-card"><small>SNMP PROTOCOL</small><strong class="mono">{{ (selectedDevice.snmp_version || 'v2c').toUpperCase() }} {{ selectedDevice.snmp_username ? `(${selectedDevice.snmp_username})` : '' }}</strong></div>
                         <div class="prtg-info-card"><small>EXECUTION PROBE &amp; POLICY</small><strong class="mono">{{ selectedDevice.observing_site || selectedDevice.probe_id || 'Central Primary Server' }} · {{ selectedDevice.probe_policy || 'allow_central_fallback' }}</strong></div>
                         <div class="prtg-info-card"><small>ENTERPRISE AUTH / REGION</small><strong class="mono">{{ selectedDevice.credential_username || 'None' }} {{ selectedDevice.cloud_region ? `· ${selectedDevice.cloud_region}` : '' }}</strong></div>
-                        <div class="prtg-info-card"><small>MONITORING STATE</small><strong>{{ selectedDevice.paused ? 'Paused' : 'Active (30s poll)' }}</strong></div>
+                        <div class="prtg-info-card"><small>MONITORING STATE</small><strong>{{ selectedDevice.paused ? 'Paused' : `Active (${configuredPollSeconds}s poll)` }}</strong></div>
                         <div class="prtg-info-card"><small>HISTORICAL CHECKS</small><strong>{{ selectedDeviceLogs.length }} logged events shown</strong></div>
                       </div>
                     </template>
@@ -4247,7 +4117,7 @@ onBeforeUnmount(() => {
                     <template v-else-if="activeDeviceTab === 'log'">
                       <div class="panel-title">
                         <div><small>DEVICE EVENT LOG</small><h2>History for {{ selectedDevice.name }}</h2></div>
-                        <a class="outline-button compact" style="min-height:30px;padding:0 10px" :href="`/export_log?devices=${encodeURIComponent(selectedDevice.name)}&format=csv`"><Download :size="13" /> Export CSV</a>
+                        <a class="outline-button compact" :href="`/export_log?devices=${encodeURIComponent(selectedDevice.name)}&format=csv`">Export CSV</a>
                       </div>
                       <section class="terminal-log">
                         <div class="log-head"><b>DEVICE LOG STREAM</b><small>{{ selectedDeviceLogs.length }} ENTRIES</small></div>
@@ -4292,7 +4162,7 @@ onBeforeUnmount(() => {
                       <div class="panel-title">
                         <div><small>DEVICE CONFIGURATION</small><h2>Settings for {{ selectedDevice.name }}</h2></div>
                         <button v-if="currentUser?.permissions?.manage_devices" class="outline-button compact" @click="editDevice(selectedDevice)">
-                          <Sliders :size="14" /> Configure Attached Sensors ({{ selectedDeviceSensors.length }})
+                          Configure Attached Sensors ({{ selectedDeviceSensors.length }})
                         </button>
                       </div>
                       <div class="prtg-settings-form">
@@ -4360,16 +4230,16 @@ onBeforeUnmount(() => {
                           <CustomSelect v-model="inlineSettingsForm.probe_policy" min-width="100%" :options="probePolicyOptions" />
                         </label>
                         <label>TLS Verification
-                          <div class="prtg-toggle-box">
+                          <label class="rp-toggle-box">
                             <input type="checkbox" v-model="inlineSettingsForm.insecure_tls" />
                             <span>Allow self-signed vCenter / Proxmox TLS</span>
-                          </div>
+                          </label>
                         </label>
                         <label>Monitoring State
-                          <div class="prtg-toggle-box">
+                          <label class="rp-toggle-box">
                             <input type="checkbox" v-model="inlineSettingsForm.paused" />
                             <span>Pause probes for this device</span>
-                          </div>
+                          </label>
                         </label>
                       </div>
                       <div style="display:flex;gap:10px;margin-top:20px">
@@ -4566,7 +4436,7 @@ onBeforeUnmount(() => {
                 <div><h1>Auto Discovery &amp; Network Scanner</h1><p>Inspect interfaces, VMs/containers, disks, and open services, or sweep an entire subnet CIDR.</p></div>
                 <div class="panel-actions">
                   <button class="outline-button compact" :disabled="scanningNetwork" @click="runNetworkScan">
-                    <RefreshCw :class="{spin: scanningNetwork}" :size="15" /> {{ scanningNetwork ? 'Scanning Subnet...' : 'Scan Subnet CIDR' }}
+                    {{ scanningNetwork ? 'Scanning Subnet...' : 'Scan Subnet CIDR' }}
                   </button>
                 </div>
               </div>
@@ -4621,56 +4491,15 @@ onBeforeUnmount(() => {
                 <div v-else-if="!discoveredDevices.length" class="empty-state">
                   <Search :size="24" />
                   <strong>{{ hasScannedNetwork ? 'No active hosts found' : 'Ready to scan your network' }}</strong>
-                  <span>{{ hasScannedNetwork ? 'Verify the CIDR subnet (e.g. 192.168.1.0/24) and try again.' : 'Click "Scan Subnet" above to discover devices and open ports.' }}</span>
-                </div>
-              </section>
-
-              <!-- Live UDP Flow & Syslog Toplist Panel -->
-              <section class="panel" style="margin-top:20px">
-                <div class="panel-title">
-                  <div>
-                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
-                    <h2>Flow Toplists &amp; Packet Listeners</h2>
-                  </div>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <span class="mono" style="font-size:11px;color:var(--muted)">
-                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
-                    </span>
-                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
-                  </div>
-                </div>
-                <div class="dashboard-grid" style="margin-top:12px">
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
-                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No traffic records received yet.</div>
-                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ t.key }}</span>
-                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
-                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
-                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ p.key }}</span>
-                      <b>{{ p.packets }} pkts</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
-                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
-                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
-                    </div>
-                  </article>
+                  <span>{{ hasScannedNetwork ? 'Verify the CIDR subnet (e.g. 192.0.2.0/24) and try again.' : 'Click "Scan Subnet CIDR" or "Run Scan" above to discover devices and open ports.' }}</span>
                 </div>
               </section>
             </template>
 
             <template v-else-if="route === 'system_health'">
               <div class="page-title">
-                <div><h1>Host System & Telemetry</h1><p>Real-time CPU thermal state, memory utilization, and disk filesystem partitions.</p></div>
-                <button class="outline-button compact" @click="refreshData"><RefreshCw :size="14" /> Refresh Host</button>
+                <div><h1>Host System &amp; Telemetry</h1><p>Real-time CPU thermal state, memory utilization, and disk filesystem partitions.</p></div>
+                <button class="outline-button compact" @click="refreshData">Refresh Host</button>
               </div>
               <!-- OS Identity Row -->
               <section class="dashboard-grid" style="margin-top:0;margin-bottom:16px">
@@ -4686,9 +4515,9 @@ onBeforeUnmount(() => {
 
               <section class="metric-grid">
                 <article><div><small>CPU LOAD</small><strong>{{ systemTelemetry.cpu_percent }}<sup>%</sup></strong></div><span><Cpu :size="19" /></span><p><b>{{ systemTelemetry.cpu_cores }} Cores</b> · Active Load</p></article>
-                <article><div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : '—' }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div><span><Thermometer :size="19" /></span><p>Status: <b>{{ systemTelemetry.thermal_status }}</b></p></article>
+                <article><div><small>THERMAL STATE</small><strong>{{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_celsius : '—' }}<sup v-if="systemTelemetry.thermal_celsius > 0">°C</sup></strong></div><span><Thermometer :size="19" /></span><p><span style="color:var(--muted)">Status: {{ systemTelemetry.thermal_celsius > 0 ? systemTelemetry.thermal_status : 'Unavailable on this host' }}</span></p></article>
                 <article><div><small>MEMORY (RAM)</small><strong>{{ systemTelemetry.ram_used_gb.toFixed(1) }} <sup>GB used</sup></strong></div><span><Activity :size="19" /></span><p>Of <b>{{ systemTelemetry.ram_total_gb.toFixed(1) }} GB</b> ({{ systemTelemetry.ram_percent }}% used)</p></article>
-                <article v-if="systemTelemetry.disks && systemTelemetry.disks[0]"><div><small>PRIMARY DISK</small><strong>{{ systemTelemetry.disks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ systemTelemetry.disks[0].total }}</b> on <b>{{ systemTelemetry.disks[0].mount }}</b></p></article>
+                <article v-if="visibleSystemDisks.length"><div><small>PRIMARY DISK</small><strong>{{ visibleSystemDisks[0].used }}<sup> used</sup></strong></div><span><HardDrive :size="19" /></span><p>of <b>{{ visibleSystemDisks[0].total }}</b> on <b>{{ visibleSystemDisks[0].mount }}</b></p></article>
                 <article v-else><div><small>PRIMARY DISK</small><strong>—</strong></div><span><HardDrive :size="19" /></span><p>Checking volumes...</p></article>
               </section>
 
@@ -4696,8 +4525,8 @@ onBeforeUnmount(() => {
                 <article class="panel span-6">
                   <div class="panel-title"><div><small>STORAGE PARTITIONS</small><h2>Filesystems &amp; Disk Volumes</h2></div><span>LOCAL AGENT</span></div>
                   <div class="category-list" style="margin-top:12px">
-                    <div v-if="!systemTelemetry.disks || !systemTelemetry.disks.length" style="padding:20px;color:var(--muted);text-align:center">Loading disk data...</div>
-                    <div v-for="disk in systemTelemetry.disks" :key="disk.mount" style="padding: 8px 0">
+                    <div v-if="!visibleSystemDisks.length" style="padding:20px;color:var(--muted);text-align:center">No mounted filesystems available.</div>
+                    <div v-for="disk in visibleSystemDisks" :key="disk.mount" style="padding: 8px 0">
                       <div class="cat-label"><strong>{{ disk.mount }}</strong><b>{{ disk.used }} / {{ disk.total }} ({{ disk.percent }}%)</b></div>
                       <div class="cat-bar"><i :style="{width: `${disk.percent}%`, background: disk.percent > 90 ? 'var(--danger)' : disk.percent > 70 ? '#f5a623' : 'var(--lime)'}"></i></div>
                     </div>
@@ -4877,11 +4706,11 @@ onBeforeUnmount(() => {
             <template v-else-if="route === 'reports'">
               <div class="page-title">
                 <div><h1>SLA &amp; Data Reports</h1><p>Query historical uptime, check logs, and per-device availability by custom date range.</p></div>
-                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                  <button class="outline-button compact" @click="exportReportCsv"><Download :size="14" /> Export CSV</button>
-                  <button class="outline-button compact" @click="printReport"><Download :size="14" /> Export PDF</button>
+                <div class="panel-actions">
+                  <button class="outline-button compact" @click="exportReportCsv">Export CSV</button>
+                  <button class="outline-button compact" @click="printReport">Export PDF</button>
                   <button class="signal-button compact" :disabled="reportLoading" @click="generateCustomReport">
-                    <RefreshCw :class="{spin: reportLoading}" :size="14" /> {{ reportLoading ? 'Loading...' : 'Run Report' }}
+                    {{ reportLoading ? 'Loading...' : 'Run Report' }}
                   </button>
                 </div>
               </div>
@@ -5078,44 +4907,28 @@ onBeforeUnmount(() => {
             </template>
 
             <template v-else-if="route === 'integrations'">
-              <div class="page-title"><div><h1>Integrations</h1><p>Manage email alerting, webhooks, and external alert dispatching.</p></div></div>
-              <section class="settings-grid" style="margin-top: 20px">
-                <article class="panel settings-card full-width">
-                  <div class="settings-title"><span><Bell :size="19" /></span><div><h2>SMTP Email Alerts</h2><p>Receive RustPing-styled HTML down alerts directly in your inbox when any monitored host goes offline.</p></div></div>
-                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-                    <span class="mono" style="font-size:12px;">{{ emailForm.smtp_server ? `Gateway: ${emailForm.smtp_server}:${emailForm.smtp_port}` : 'Configure your SMTP server in Settings to enable instant email alerts.' }}</span>
-                    <button class="signal-button compact" @click="go('settings'); settingsSection = 'smtp'">Open SMTP Configuration <ArrowRight :size="14" /></button>
+              <div class="page-title"><div><h1>Integrations</h1><p>Manage external alert dispatching via webhooks and SMTP delivery.</p></div></div>
+              <section class="settings-grid" style="margin-top: 16px">
+                <article class="panel full-width">
+                  <div class="panel-title">
+                    <div><small>EMAIL TRANSPORT</small><h2>SMTP Email Alerts</h2></div>
+                    <button class="outline-button compact" @click="go('settings'); settingsSection = 'smtp'">Open SMTP Configuration</button>
                   </div>
+                  <p style="margin:0;font-size:12px;color:var(--muted)">
+                    {{ emailForm.smtp_server ? `Active Gateway: ${emailForm.smtp_server}:${emailForm.smtp_port}` : 'Configure your SMTP server in Settings to enable instant email alerts.' }}
+                  </p>
                 </article>
-                <article class="panel settings-card full-width">
-                  <div class="settings-title"><span><Webhook :size="19" /></span><div><h2>Alert Webhooks</h2><p>Send JSON payloads to external services (Slack, Teams, PagerDuty).</p></div></div>
+                <article class="panel full-width">
+                  <div class="panel-title">
+                    <div><small>OUTBOUND WEBHOOKS</small><h2>Alert Webhooks</h2></div>
+                  </div>
+                  <p style="margin:0 0 14px;font-size:12px;color:var(--muted)">Send JSON event payloads to external incident endpoints (Slack, Teams, PagerDuty).</p>
                   <div class="field-grid">
                     <label style="grid-column: span 2">Webhook URL<input v-model="webhookUrl" type="password" autocomplete="new-password" :placeholder="webhookConfigured ? 'Enter a replacement URL' : 'https://example.com/api/webhook'" /></label>
                   </div>
-                  <div style="margin-top: 20px">
+                  <div class="panel-actions" style="justify-content:flex-start;margin-top:16px">
                     <button class="signal-button compact" :disabled="!webhookUrl.trim()" @click="saveWebhookConfig()">Save webhook</button>
-                    <button v-if="webhookConfigured" class="outline-button compact" @click="saveWebhookConfig(true)">Clear webhook</button>
-                  </div>
-                </article>
-                <article class="panel settings-card full-width">
-                  <div class="settings-title"><span><Server :size="19" /></span><div><h2>Distributed &amp; Edge Probes</h2><p>Monitor remote collector heartbeats across branch offices, VPCs, or DMZ segments.</p></div></div>
-                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-                    <span class="mono" style="font-size:12px">{{ remoteProbes.length }} registered remote probes</span>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap">
-                      <button class="signal-button compact" @click="go('ha_cluster')">Manage HA Cluster &amp; Probe Tokens <ArrowRight :size="14" /></button>
-                      <button class="outline-button compact" @click="registerLocalEdgeProbe">Send Probe Heartbeat</button>
-                    </div>
-                  </div>
-                  <div v-if="remoteProbes.length" class="data-table">
-                    <div class="table-row table-head"><span>Probe Name</span><span>Location</span><span>Status</span><span>Latency</span><span>Queue</span><span>Last Seen UTC</span></div>
-                    <div v-for="pr in remoteProbes" :key="pr.id" class="table-row">
-                      <span><b>{{ pr.name }}</b></span>
-                      <span class="mono">{{ pr.location }}</span>
-                      <span><em class="status-pill"><i></i>{{ pr.status }}</em></span>
-                      <span class="mono">{{ pr.latency_ms }} ms</span>
-                      <span class="mono">{{ pr.queue_depth }}</span>
-                      <span class="mono" style="font-size:10px">{{ pr.last_seen_utc }}</span>
-                    </div>
+                    <button v-if="webhookConfigured" class="outline-button compact danger-button" @click="saveWebhookConfig(true)">Clear webhook</button>
                   </div>
                 </article>
               </section>
@@ -5203,14 +5016,14 @@ onBeforeUnmount(() => {
             <template v-else-if="route === 'logs'">
               <div class="page-title">
                 <div><h1>Live event stream &amp; Incidents</h1><p>Raw evidence from active network checks plus automated operator incident tickets.</p></div>
-                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                <div class="panel-actions">
                   <div class="view-switch-bar">
                     <button :class="{active: logsTab === 'events'}" @click="logsTab = 'events'">Event Stream</button>
                     <button :class="{active: logsTab === 'tickets'}" @click="logsTab = 'tickets'; loadTickets()">Incident Tickets ({{ openTicketsCount }})</button>
                     <button :class="{active: logsTab === 'system'}" @click="logsTab = 'system'; loadSystemLogs()">System &amp; Errors ({{ systemLogsErrorCount }})</button>
                   </div>
-                  <button v-if="currentUser?.permissions?.manage_settings" class="outline-button danger-button" style="color:var(--red);border-color:var(--red);" @click="clearLogs"><Eraser :size="15" /> Clear Logs</button>
-                  <button class="outline-button" @click="exportLogs"><Download :size="15" /> Export CSV</button>
+                  <button v-if="currentUser?.permissions?.manage_settings" class="outline-button compact danger-button" @click="clearLogs">Clear Logs</button>
+                  <button class="outline-button compact" @click="exportLogs">Export CSV</button>
                 </div>
               </div>
               <section class="metric-grid" style="margin-bottom:16px">
@@ -5220,16 +5033,16 @@ onBeforeUnmount(() => {
                 <article><div><small>OPEN TICKETS</small><strong>{{ openTicketsCount }}</strong></div><span><ShieldCheck :size="18" /></span><p>Automated incident queue</p></article>
               </section>
               <template v-if="logsTab === 'system'">
-                <div class="table-tools" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                <div class="table-tools">
                   <label style="flex: 1; min-width: 240px;"><Search :size="16" /><input v-model="systemLogSearch" placeholder="Filter system &amp; error messages..." /></label>
-                  <div style="display: flex;">
+                  <div class="view-switch-bar">
                     <button type="button" :class="{active: systemLogLevel === 'ALL'}" @click="systemLogLevel = 'ALL'">All</button>
                     <button type="button" :class="{active: systemLogLevel === 'ERROR'}" @click="systemLogLevel = 'ERROR'">Errors ({{ systemLogsErrorCount }})</button>
                     <button type="button" :class="{active: systemLogLevel === 'WARN'}" @click="systemLogLevel = 'WARN'">Warnings</button>
                     <button type="button" :class="{active: systemLogLevel === 'INFO'}" @click="systemLogLevel = 'INFO'">Info</button>
                   </div>
-                  <button type="button" class="outline-button compact" @click="loadSystemLogs"><RefreshCw :size="14" /> Refresh</button>
-                  <button v-if="currentUser?.permissions?.manage_settings" type="button" class="outline-button compact danger-button" style="color:var(--red);border-color:var(--red);" @click="clearSystemLogs"><Eraser :size="14" /> Clear</button>
+                  <button type="button" class="outline-button compact" @click="loadSystemLogs">Refresh</button>
+                  <button v-if="currentUser?.permissions?.manage_settings" type="button" class="outline-button compact danger-button" @click="clearSystemLogs">Clear</button>
                 </div>
                 <section class="terminal-log">
                   <div class="log-head"><span class="live-dot"></span><b>SYSTEM &amp; ENGINE LOGS</b><small>{{ filteredSystemLogs.length }} entries</small></div>
@@ -5268,7 +5081,7 @@ onBeforeUnmount(() => {
                 </section>
               </template>
               <template v-else>
-              <div class="table-tools" style="display: flex; gap: 12px; align-items: center;">
+              <div class="table-tools">
                 <label style="flex: 1;"><Search :size="16" /><input v-model="logSearch" placeholder="Search logs by IP, device, timestamp, or protocol..." /></label>
                 <CustomSelect
                   v-model="logSelectedDevice"
@@ -5276,7 +5089,7 @@ onBeforeUnmount(() => {
                   min-width="190px"
                   :options="[{ label: `All Devices (${devices.length})`, value: 'all' }, ...devices.map(d => ({ label: d.name, value: d.name }))]"
                 />
-                <div style="display: flex;">
+                <div class="view-switch-bar">
                   <button type="button" :aria-pressed="logStatusFilter === 'all'" :class="{active: logStatusFilter === 'all'}" @click="logStatusFilter = 'all'">All Logs</button>
                   <button type="button" :aria-pressed="logStatusFilter === 'success'" :class="{active: logStatusFilter === 'success'}" @click="logStatusFilter = 'success'">Success (OK)</button>
                   <button type="button" :aria-pressed="logStatusFilter === 'fail'" :class="{active: logStatusFilter === 'fail'}" @click="logStatusFilter = 'fail'">Failures (FAIL)</button>
@@ -5298,35 +5111,56 @@ onBeforeUnmount(() => {
                 <button :class="{active: settingsSection === 'security'}" @click="settingsSection = 'security'">Security</button>
               </div>
               <section class="settings-grid">
-                <article v-if="settingsSection === 'status-pages' && currentUser?.permissions?.manage_settings" class="panel settings-card full-width">
-                  <div class="settings-title"><div><h2>Status Pages</h2><p>Publish the names and current status of selected devices.</p></div></div>
-                  <p v-if="statusPagesError" role="alert">{{ statusPagesError }}</p>
-                  <ul v-if="statusPages.length">
-                    <li v-for="page in statusPages" :key="page.id">
-                      <button class="outline-button compact" @click="editStatusPage(page)">{{ page.title }}</button>
-                      <a :href="`/status/${encodeURIComponent(page.slug)}`" target="_blank" rel="noopener">{{ page.is_public ? 'Open public page' : 'Preview draft' }}</a>
-                    </li>
-                  </ul>
-                  <button v-if="statusPageForm.id" class="outline-button compact" @click="editStatusPage()">New status page</button>
-                  <form @submit.prevent="saveStatusPage">
-                    <div class="field-grid">
-                      <label>Title<input v-model="statusPageForm.title" required /></label>
-                      <label>URL slug<input v-model="statusPageForm.slug" pattern="[A-Za-z0-9_\-]+" required /></label>
-                      <label>Description<input v-model="statusPageForm.description" /></label>
+                <article v-if="settingsSection === 'status-pages' && currentUser?.permissions?.manage_settings" class="panel full-width">
+                  <div class="panel-title">
+                    <div><small>PUBLIC PUBLISHING</small><h2>Status Pages</h2></div>
+                    <div class="panel-actions">
+                      <button v-if="statusPageForm.id" type="button" class="outline-button compact" @click="editStatusPage()">New status page</button>
                     </div>
-                    <fieldset>
-                      <legend>Devices to display</legend>
-                      <label v-for="device in devices" :key="device.id">
-                        <input type="checkbox" v-model="statusPageForm.device_ids" :value="device.id" /> {{ device.name }}
+                  </div>
+                  <p v-if="statusPagesError" class="form-error" role="alert">{{ statusPagesError }}</p>
+                  <div v-if="statusPages.length" class="data-table" style="margin-bottom:16px">
+                    <div class="table-row table-head" style="grid-template-columns:1.2fr 1fr 0.7fr 165px">
+                      <span>Title</span><span>URL Path</span><span>Visibility</span><span style="text-align:right">Actions</span>
+                    </div>
+                    <div v-for="page in statusPages" :key="page.id" class="table-row" style="grid-template-columns:1.2fr 1fr 0.7fr 165px">
+                      <span><b>{{ page.title }}</b></span>
+                      <span class="mono">/status/{{ page.slug }}</span>
+                      <span><em :class="['status-pill', { unreachable: !page.is_public }]"><i></i>{{ page.is_public ? 'Public' : 'Draft' }}</em></span>
+                      <span class="row-action-btns">
+                        <button type="button" class="outline-button compact" @click="editStatusPage(page)">Edit</button>
+                        <a :href="`/status/${encodeURIComponent(page.slug)}`" target="_blank" rel="noopener" class="outline-button compact">Open</a>
+                      </span>
+                    </div>
+                  </div>
+                  <form @submit.prevent="saveStatusPage">
+                    <div class="field-grid" style="margin-bottom:14px">
+                      <label>Title<input v-model="statusPageForm.title" required placeholder="Production Status" /></label>
+                      <label>URL slug<input v-model="statusPageForm.slug" pattern="[A-Za-z0-9_\-]+" required placeholder="prod-status" /></label>
+                      <label style="grid-column:span 2">Description<input v-model="statusPageForm.description" placeholder="Customer-facing infrastructure status" /></label>
+                    </div>
+                    <div style="margin-bottom:14px">
+                      <span class="enterprise-kicker" style="color:var(--muted)">Devices to Display</span>
+                      <div v-if="devices.length" class="rp-toggle-row">
+                        <label v-for="device in devices" :key="device.id" class="rp-toggle-box">
+                          <input type="checkbox" v-model="statusPageForm.device_ids" :value="device.id" />
+                          <span>{{ device.name }}</span>
+                        </label>
+                      </div>
+                      <div v-else class="empty-inline">Add devices first to expose them on a status page.</div>
+                    </div>
+                    <div class="alerts-form-footer">
+                      <label class="rp-toggle-box">
+                        <input type="checkbox" v-model="statusPageForm.is_public" />
+                        <span>Publish to anyone with the link</span>
                       </label>
-                    </fieldset>
-                    <label><input type="checkbox" v-model="statusPageForm.is_public" /> Publish to anyone with the link</label>
-                    <div><button class="signal-button compact" :disabled="statusPageBusy">Save status page</button></div>
+                      <button type="submit" class="signal-button compact" :disabled="statusPageBusy">Save status page</button>
+                    </div>
                   </form>
                 </article>
                 <!-- Email Alerts (SMTP) -->
-                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel settings-card">
-                  <div class="settings-title"><span><CloudCog :size="19" /></span><div><h2>SMTP Gateway</h2><p>Mail server credentials used to send RustPing HTML down-host alerts.</p></div></div>
+                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel">
+                  <div class="panel-title"><div><small>MAIL RELAY</small><h2>SMTP Gateway</h2></div></div>
                   <div class="field-grid">
                     <label>SMTP server<input v-model="emailForm.smtp_server" placeholder="smtp.gmail.com" /></label>
                     <label>Port<input v-model="emailForm.smtp_port" inputmode="numeric" placeholder="587" /></label>
@@ -5334,28 +5168,24 @@ onBeforeUnmount(() => {
                     <label>App Password<input v-model="emailForm.smtp_password" type="password" autocomplete="new-password" placeholder="••••••••" /></label>
                   </div>
                   <div style="margin-top: 16px; display:flex; justify-content:flex-end;">
-                    <button class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP Settings <Check :size="14" /></button>
+                    <button class="signal-button compact" @click="saveEmailConfig(false)">Save SMTP Settings</button>
                   </div>
                 </article>
-                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel settings-card">
-                  <div class="settings-title"><span><Bell :size="19" /></span><div><h2>Alert Delivery Route</h2><p>Receive a RustPing-styled alert email whenever a host goes down.</p></div></div>
+                <article v-if="settingsSection === 'all' || settingsSection === 'smtp'" class="panel">
+                  <div class="panel-title"><div><small>DISPATCH RULES</small><h2>Alert Delivery Route</h2></div></div>
                   <div class="field-grid one">
                     <label>From address<input v-model="emailForm.from_email" type="email" placeholder="alerts@gmail.com" /></label>
                     <label>Alert recipient(s)<input v-model="emailForm.to_email" type="email" placeholder="you@example.com, team@example.com" /></label>
                     <label>Test recipient<input v-model="emailForm.test_email" type="email" placeholder="you@example.com" /></label>
-                    <button class="outline-button" @click="saveEmailConfig(true)">Send test alert email <ArrowRight :size="14" /></button>
+                    <div><button class="outline-button compact" @click="saveEmailConfig(true)">Send test alert email</button></div>
                   </div>
                 </article>
 
                 <!-- Appearance & Monitoring Preferences (Staged with Save Button) -->
-                <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel settings-card full-width">
-                  <div class="settings-title">
-                    <span><Sliders :size="19" /></span>
-                    <div style="flex:1">
-                      <h2>Interface, Graph Style &amp; Density</h2>
-                      <p>Applies across Overview, Device Inspector graphs, Reports, Event Stream, and Density layout after saving.</p>
-                    </div>
-                    <b v-if="hasUnsavedSettings" style="font:10px 'DM Mono',monospace;padding:4px 10px;border:1px solid #f59e0b;color:#d97706;white-space:nowrap;align-self:center">UNSAVED CHANGES</b>
+                <article v-if="settingsSection === 'all' || settingsSection === 'appearance'" class="panel full-width">
+                  <div class="panel-title">
+                    <div><small>CONSOLE INTERFACE</small><h2>Interface, Graph Style &amp; Density</h2></div>
+                    <span v-if="hasUnsavedSettings" style="border-color:#f59e0b;color:#d97706">UNSAVED CHANGES</span>
                   </div>
                   <div class="settings-row">
                     <div class="setting-item">
@@ -5380,8 +5210,6 @@ onBeforeUnmount(() => {
                         <button :class="{active: draftSettings.theme === 'Dark'}" @click="draftSettings.theme = 'Dark'">Dark Mode</button>
                       </div>
                     </div>
-                  </div>
-                  <div class="settings-row" style="margin-top:18px">
                     <div class="setting-item">
                       <label>Poll Interval</label>
                       <div class="view-switch-bar">
@@ -5399,82 +5227,41 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                   </div>
-                  <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px">
+                  <div class="alerts-form-footer" style="justify-content:flex-end">
                     <button v-if="hasUnsavedSettings" class="outline-button compact" @click="syncDraftFromActive">Reset</button>
-                    <button class="signal-button compact" @click="saveInterfaceSettings">Save Preferences <Check :size="14" /></button>
+                    <button class="signal-button compact" @click="saveInterfaceSettings">Save Preferences</button>
                   </div>
                 </article>
 
                 <!-- Change Password -->
-                <article v-if="settingsSection === 'all' || settingsSection === 'security'" class="panel settings-card full-width">
-                  <div class="settings-title"><span><ShieldCheck :size="19" /></span><div><h2>Account &amp; Password Security</h2><p>Change your operator password stored securely in SQLite database.</p></div></div>
+                <article v-if="settingsSection === 'all' || settingsSection === 'security'" class="panel full-width">
+                  <div class="panel-title"><div><small>CREDENTIALS</small><h2>Account &amp; Password Security</h2></div></div>
                   <div class="field-grid">
                     <label>Current Password<input v-model="changePasswordForm.old_password" type="password" placeholder="••••••••" /></label>
                     <label>New Password<input v-model="changePasswordForm.new_password" type="password" placeholder="••••••••" /></label>
                     <label style="grid-column: span 2">Confirm New Password<input v-model="changePasswordForm.confirm_password" type="password" placeholder="••••••••" /></label>
                   </div>
                   <div style="margin-top: 15px; display: flex; align-items: center; justify-content: flex-end;">
-                    <button class="signal-button compact" @click="changeUserPassword">Update Password <ArrowRight :size="14" /></button>
+                    <button class="signal-button compact" @click="changeUserPassword">Update Password</button>
                   </div>
                 </article>
               </section>
             </template>
 
             <template v-else-if="route === 'users'">
-              <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true"><Plus :size="15" /> Add operator</button></div>
+              <div class="page-title"><div><h1>Operators</h1><p>Manage authentication and access rights for your team.</p></div><button v-if="currentUser?.permissions?.manage_users" class="signal-button compact" @click="showUserModal = true">Add operator</button></div>
               <section class="data-table">
-                <div class="table-row table-head"><span>Operator</span><span>Role</span><span style="grid-column: span 2">Permissions</span><span></span></div>
-                <div v-for="(user, index) in appUsers" :key="user.username" class="table-row">
+                <div class="table-row table-head" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px"><span>Operator</span><span>Role</span><span>Permissions</span><span style="text-align:right">Actions</span></div>
+                <div v-for="(user, index) in appUsers" :key="user.username" class="table-row" style="grid-template-columns:1.2fr 0.9fr 1.6fr 95px">
                   <span class="device-cell"><i></i><b>{{ user.username }}</b></span>
                   <span>{{ user.role }}</span>
-                  <span class="sensor-list" style="grid-column: span 2">
+                  <span class="sensor-list">
                     <b v-if="user.permissions?.manage_devices">Manage Devices</b>
                     <b v-if="user.permissions?.view_logs">View Logs</b>
                     <b v-if="user.permissions?.manage_settings">Modify Settings</b>
                     <b v-if="user.permissions?.manage_users">Manage Users</b>
                   </span>
-                  <span><button v-if="currentUser?.permissions?.manage_users && user.username !== 'admin'" class="icon-button danger-button" @click="deleteUser(index)"><Trash2 :size="15" /></button></span>
-                </div>
-              </section>
-
-              <!-- Live UDP Flow & Syslog Toplist Panel -->
-              <section class="panel" style="margin-top:20px">
-                <div class="panel-title">
-                  <div>
-                    <small>UDP TELEMETRY ANALYZER · NETFLOW / SFLOW / SYSLOG / TRAP</small>
-                    <h2>Flow Toplists &amp; Packet Listeners</h2>
-                  </div>
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <span class="mono" style="font-size:11px;color:var(--muted)">
-                      Ports: Syslog :{{ flowToplists.listener_ports?.syslog || 5514 }} · NetFlow :{{ flowToplists.listener_ports?.netflow || 2055 }} · sFlow :{{ flowToplists.listener_ports?.sflow || 6343 }} · Trap :{{ flowToplists.listener_ports?.trap || 5162 }}
-                    </span>
-                    <button class="outline-button compact" style="min-height:28px;padding:0 10px;font-size:11px" @click="loadFlowToplists">Refresh Toplists</button>
-                  </div>
-                </div>
-                <div class="dashboard-grid" style="margin-top:12px">
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP TALKERS ({{ flowToplists.total_packets }} PKTS)</small>
-                    <div v-if="!flowToplists.top_talkers?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No traffic records received yet.</div>
-                    <div v-for="t in flowToplists.top_talkers" :key="t.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ t.key }}</span>
-                      <b>{{ t.bytes }} B ({{ t.packets }} pkts)</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">TOP PROTOCOLS &amp; PORTS</small>
-                    <div v-if="!flowToplists.top_protocols?.length" style="font-size:12px;color:var(--muted);padding:12px 0">No protocol flows recorded yet.</div>
-                    <div v-for="p in flowToplists.top_protocols" :key="p.key" style="display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <span class="mono">{{ p.key }}</span>
-                      <b>{{ p.packets }} pkts</b>
-                    </div>
-                  </article>
-                  <article class="span-4" style="border:1px solid var(--line);padding:12px">
-                    <small class="mono" style="color:var(--muted)">RECENT FLOW / SYSLOG EVENTS</small>
-                    <div v-if="!flowToplists.recent_records?.length" style="font-size:12px;color:var(--muted);padding:12px 0">Awaiting datagrams...</div>
-                    <div v-for="(rec, idx) in (flowToplists.recent_records || []).slice(0, 5)" :key="idx" style="font-size:11px;padding:5px 0;border-bottom:1px solid var(--line)">
-                      <b>{{ rec.protocol }}</b> · <span class="mono">{{ rec.summary }}</span>
-                    </div>
-                  </article>
+                  <span class="row-action-btns"><button v-if="currentUser?.permissions?.manage_users && user.username !== 'admin'" class="outline-button compact danger-button" @click="deleteUser(index)">Remove</button></span>
                 </div>
               </section>
             </template>
@@ -5502,7 +5289,7 @@ onBeforeUnmount(() => {
             <label>Device name<input v-model="deviceForm.name" placeholder="Core gateway" /></label>
             <label>IP or hostname<input v-model="deviceForm.ip" placeholder="10.0.0.1" /></label>
             <label>Category
-              <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+              <div style="display:flex;gap:6px;align-items:center;margin-top:6px">
                 <CustomSelect
                   v-if="!deviceForm.custom_category_active"
                   v-model="deviceForm.category"
@@ -5510,8 +5297,8 @@ onBeforeUnmount(() => {
                   :options="[...availableCategories.map(c => ({ label: c, value: c })), { label: '+ Add New Category...', value: '__NEW__' }]"
                   @change="val => val === '__NEW__' && (deviceForm.custom_category_active = true, deviceForm.category = '')"
                 />
-                <input v-else v-model="deviceForm.category" placeholder="Enter custom category..." style="flex:1;height:42px;margin-top:0" />
-                <button v-if="deviceForm.custom_category_active" type="button" class="outline-button" style="min-height:42px;padding:0 10px;font-size:10px" @click="deviceForm.custom_category_active = false">Existing List</button>
+                <input v-else v-model="deviceForm.category" placeholder="Enter custom category..." style="flex:1;height:40px;margin-top:0" />
+                <button v-if="deviceForm.custom_category_active" type="button" class="outline-button compact" style="height:40px" @click="deviceForm.custom_category_active = false">Existing List</button>
               </div>
             </label>
             <label>Parent Device (IP)<input v-model="deviceForm.parent_device" placeholder="Dependency IP (optional)" /></label>
@@ -5521,20 +5308,17 @@ onBeforeUnmount(() => {
             <summary>Device templates</summary>
             <div class="field-grid">
             <label>Apply Device Template
-              <div style="margin-top:8px">
-                <CustomSelect
-                  v-model="selectedTemplateId"
-                  min-width="100%"
-                  placeholder="Select template (optional)..."
-                  :options="deviceTemplates.map(t => ({ label: `${t.name} (${(t.sensors?.length || 0) + (t.prtg_sensors?.length || 0)} probes)`, value: t.id }))"
-                  @change="applyDeviceTemplate"
-                />
-              </div>
+              <CustomSelect
+                v-model="selectedTemplateId"
+                style="margin-top:6px"
+                min-width="100%"
+                placeholder="Select template (optional)..."
+                :options="deviceTemplates.map(t => ({ label: `${t.name} (${(t.sensors?.length || 0) + (t.prtg_sensors?.length || 0)} probes)`, value: t.id }))"
+                @change="applyDeviceTemplate"
+              />
             </label>
             <label>Save Current Selection as Reusable Template
-              <div style="margin-top:8px">
-                <button type="button" class="outline-button" style="width:100%;min-height:42px" @click="saveCurrentAsTemplate">Save as Template</button>
-              </div>
+              <button type="button" class="outline-button compact" style="width:100%;height:40px;margin-top:6px" @click="saveCurrentAsTemplate">Save as Template</button>
             </label>
           </div>
           </details>
@@ -5687,10 +5471,34 @@ onBeforeUnmount(() => {
             </div>
           </details>
 
-          <button class="signal-button modal-action" @click="addDevice">{{ isEditingDevice ? 'Save changes' : 'Begin monitoring' }} <ArrowRight :size="15" /></button>
+          <button class="signal-button modal-action" @click="addDevice">{{ isEditingDevice ? 'Save changes' : 'Begin monitoring' }}</button>
         </section>
       </div>
-      <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title"><div class="modal-head"><div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div><button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button></div><div class="field-grid"><label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label><label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label></div><div class="field-grid" style="margin-top:20px"><label>Role Template<div style="margin-top:8px"><CustomSelect v-model="userForm.role" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" /></div></label></div><div class="sensor-pick"><small>ADVANCED PERMISSIONS</small><div style="flex-direction:column;align-items:flex-start;margin-top:15px"><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_devices" style="width:16px;height:16px;margin:0"> Manage network devices</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.view_logs" style="width:16px;height:16px;margin:0"> View and export live event stream</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_settings" style="width:16px;height:16px;margin:0"> Modify interface and alert settings</label><label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;text-transform:none"><input type="checkbox" v-model="userForm.permissions.manage_users" style="width:16px;height:16px;margin:0"> Manage operators and access</label></div></div><button class="signal-button modal-action" @click="saveUser">Create operator <ArrowRight :size="15" /></button></section></div>
+      <div v-if="showUserModal" class="modal-backdrop" @click.self="showUserModal = false">
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
+          <div class="modal-head">
+            <div><small>AUTHENTICATION</small><h2 id="user-modal-title">Create operator</h2></div>
+            <button aria-label="Close" @click="showUserModal = false"><X :size="19" /></button>
+          </div>
+          <div class="field-grid">
+            <label>Username<input v-model="userForm.username" placeholder="Operator ID" autocomplete="new-password" /></label>
+            <label>Password<input type="password" v-model="userForm.password" placeholder="••••••••" autocomplete="new-password" /></label>
+            <label style="grid-column:span 2">Role Template
+              <CustomSelect v-model="userForm.role" style="margin-top:6px" min-width="100%" :options="[{ label: 'Admin (Full Access)', value: 'Admin' }, { label: 'Operator (Standard)', value: 'Operator' }, { label: 'Read-Only', value: 'Read-Only' }]" @change="applyUserTemplate" />
+            </label>
+          </div>
+          <div style="margin-top:18px">
+            <span class="enterprise-kicker" style="color:var(--muted)">Advanced Permissions</span>
+            <div style="display:grid;grid-template-columns:1fr;gap:8px">
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_devices" /><span>Manage network devices</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.view_logs" /><span>View and export live event stream</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_settings" /><span>Modify interface and alert settings</span></label>
+              <label class="rp-toggle-box"><input type="checkbox" v-model="userForm.permissions.manage_users" /><span>Manage operators and access</span></label>
+            </div>
+          </div>
+          <button class="signal-button modal-action" @click="saveUser">Create operator</button>
+        </section>
+      </div>
 
       <div v-if="sensorToAttach" class="modal-backdrop" @click.self="!sensorAttachSaving && (sensorToAttach = null)">
         <section class="modal-card sensor-attach-modal" role="dialog" aria-modal="true" aria-labelledby="attach-sensor-title">
@@ -5814,14 +5622,41 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <button type="submit" class="signal-button modal-action" :disabled="runningCustomProbe">
-              <RefreshCw v-if="runningCustomProbe" class="spin" :size="15" />
               <span>{{ runningCustomProbe ? 'Running test…' : 'Run test' }}</span>
-              <ArrowRight v-if="!runningCustomProbe" :size="15" />
             </button>
           </form>
         </section>
       </div>
     </template>
+
+      <!-- Reusable Confirmation / Prompt Modal -->
+      <div v-if="confirmState.open" class="modal-backdrop" style="z-index:200" @click.self="cancelDialog">
+        <section class="modal-card" style="width:min(460px,95vw)" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
+          <div class="modal-head" style="padding-bottom:16px;margin-bottom:16px">
+            <div>
+              <small>{{ confirmState.danger ? 'DESTRUCTIVE ACTION' : 'CONFIRMATION' }}</small>
+              <h2 id="confirm-dialog-title" style="font-size:20px">{{ confirmState.title }}</h2>
+            </div>
+            <button type="button" aria-label="Close" @click="cancelDialog"><X :size="18" /></button>
+          </div>
+          <p v-if="confirmState.message" style="margin:0 0 16px;font-size:13px;line-height:1.55;color:var(--muted-2)">{{ confirmState.message }}</p>
+          <form v-if="confirmState.mode === 'prompt'" @submit.prevent="submitDialog">
+            <label>Value
+              <input v-model="confirmState.inputValue" :placeholder="confirmState.placeholder" autofocus />
+            </label>
+            <div class="panel-actions" style="margin-top:18px">
+              <button type="button" class="outline-button compact" @click="cancelDialog">{{ confirmState.cancelText }}</button>
+              <button type="submit" class="signal-button compact" :disabled="!String(confirmState.inputValue || '').trim()">{{ confirmState.confirmText }}</button>
+            </div>
+          </form>
+          <div v-else class="panel-actions" style="margin-top:8px">
+            <button type="button" class="outline-button compact" @click="cancelDialog">{{ confirmState.cancelText }}</button>
+            <button type="button" :class="['signal-button compact', { 'danger-confirm-btn': confirmState.danger }]" :style="confirmState.danger ? 'background:var(--danger);border-color:var(--danger)' : ''" @click="submitDialog">
+              {{ confirmState.confirmText }}
+            </button>
+          </div>
+        </section>
+      </div>
   
       <!-- Global Command Palette Modal (Cmd + K) -->
       <div v-if="showCmdPalette" class="cmd-palette-backdrop" @click.self="showCmdPalette = false">

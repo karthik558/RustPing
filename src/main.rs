@@ -1379,7 +1379,10 @@ async fn login_user(
 
 #[get("/favicon.ico")]
 async fn favicon_ico() -> Option<NamedFile> {
-    NamedFile::open(relative!("favicon.ico")).await.ok()
+    if let Ok(file) = NamedFile::open(relative!("favicon.ico")).await {
+        return Some(file);
+    }
+    NamedFile::open(relative!("static/app/favicon.png")).await.ok()
 }
 
 #[get("/favicon.png")]
@@ -1774,27 +1777,27 @@ fn render_public_status(
         {
             continue;
         }
-        let status = match (device.paused, device.health_status.as_deref()) {
-            (true, _) | (_, Some("Paused" | "Paused (Dependency)")) => "Monitoring paused",
-            (_, Some("Up")) => "Operational",
-            (_, Some("Down")) => "Service disruption",
-            (_, Some("Warning")) => "Degraded",
-            _ => "Awaiting check",
+        let (status, badge_cls) = match (device.paused, device.health_status.as_deref()) {
+            (true, _) | (_, Some("Paused" | "Paused (Dependency)")) => ("Monitoring paused", "paused"),
+            (_, Some("Up")) => ("Operational", "up"),
+            (_, Some("Down")) => ("Service disruption", "down"),
+            (_, Some("Warning")) => ("Degraded", "warn"),
+            _ => ("Awaiting check", "warn"),
         };
         services.push_str(&format!(
-            "<li>{} — {status}</li>",
+            "<li class='svc-row'><strong>{}</strong><span class='badge {badge_cls}'>{status}</span></li>",
             email::html_escape(&device.name)
         ));
     }
     let services = if services.is_empty() {
-        "<p>No services configured.</p>".into()
+        "<p class='sub'>No services configured.</p>".into()
     } else {
-        format!("<ul>{services}</ul>")
+        format!("<ul class='svc-list'>{services}</ul>")
     };
     Ok(StatusHtml {
         cache: rocket::http::Header::new("Cache-Control", "no-store"),
         body: rocket::response::content::RawHtml(format!(
-            r#"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><main><h1>{title}</h1><p>{description}</p><h2>Service status</h2>{services}</main></html>"#
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>:root{{color-scheme:light dark}}*{{box-sizing:border-box}}body{{margin:0;padding:28px 20px;background:#f5f7fa;font-family:Inter,-apple-system,Segoe UI,sans-serif;color:#0f172a}}main{{max-width:860px;margin:0 auto}}.head{{border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:20px}}h1{{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}}.card{{background:#fff;border:1px solid #e2e8f0;padding:20px}}h2{{margin:0 0 12px;font-size:15px}}.sub{{margin:0;color:#64748b;font-size:13px}}.svc-list{{list-style:none;margin:0;padding:0}}.svc-row{{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #e2e8f0;font-size:13px}}.svc-row:last-child{{border-bottom:0}}.badge{{padding:3px 9px;font:700 11px monospace;text-transform:uppercase}}.badge.up{{background:#dcfce7;color:#15803d}}.badge.down{{background:#fee2e2;color:#dc2626}}.badge.warn{{background:#fef3c7;color:#b45309}}.badge.paused{{background:#e2e8f0;color:#475569}}.foot{{margin-top:16px;font-size:11px;color:#64748b}}@media (prefers-color-scheme:dark){{body{{background:#171922;color:#e2e8f0}}.head,.card,.svc-row{{border-color:#363b4d}}.card{{background:#232633}}.sub,.foot{{color:#a4aabd}}.badge.paused{{background:#334155;color:#cbd5e1}}}}</style></head><body><main><div class="head"><h1>{title}</h1><p class="sub">{description}</p></div><section class="card"><h2>Service status</h2>{services}</section><div class="foot">© 2026 RustPing · Live Status</div></main></body></html>"#
         )),
     })
 }
@@ -5681,7 +5684,7 @@ fn render_public_custom_dashboard(
     Ok(StatusHtml {
         cache: rocket::http::Header::new("Cache-Control", "no-store"),
         body: rocket::response::content::RawHtml(format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="{refresh}"><title>{title}</title><style>:root{{color-scheme:light dark}}body{{margin:0;padding:24px;background:#f5f7fa;font-family:Inter,-apple-system,Segoe UI,sans-serif;color:#0f172a}}.wrap{{max-width:1240px;margin:0 auto}}.head{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:18px}}.head h1{{margin:0;font-size:24px;letter-spacing:-.02em}}.grid{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}}.card{{background:#fff;border:1px solid #e2e8f0;padding:16px;min-width:0;box-sizing:border-box}}.card small{{font:700 10px monospace;color:#64748b;letter-spacing:.08em}}.card h3{{margin:6px 0 10px;font-size:15px}}.kpi-strip{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}}.kpi-cell{{border:1px solid #e2e8f0;padding:8px 10px}}.kpi-cell small{{display:block;font-size:10px}}.kpi-cell strong{{font-size:18px}}.up{{color:#15803d;font-weight:700}}.down{{color:#dc2626;font-weight:700}}.badge{{padding:3px 8px;font-size:11px;font-weight:700;display:inline-block}}.badge.up{{background:#dcfce7;color:#15803d}}.badge.down{{background:#fee2e2;color:#dc2626}}.badge.warn{{background:#fef3c7;color:#b45309}}.sub{{font-size:12px;color:#64748b;margin-top:6px}}.sub-inline{{font-size:11px;color:#64748b}}.list-row{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #e2e8f0;font-size:12px}}.list-row:last-child{{border-bottom:0}}.mono{{font-family:monospace;font-size:11px}}.sparkline{{width:100%;height:95px;border:1px solid #e2e8f0;margin-top:6px;display:block}}.chart-meta{{font-size:12px;margin-bottom:4px}}.map-scroll{{overflow:auto;border:1px solid #e2e8f0;background:#fff}}.map-stage{{position:relative;background-image:radial-gradient(circle,rgba(148,163,184,0.22) 1px,transparent 1px);background-size:24px 24px}}.map-svg{{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}}.map-node{{position:absolute;box-shadow:0 6px 18px rgba(0,0,0,0.08)}}.card a{{color:#15803d;font-weight:600;text-decoration:none;display:inline-block;margin-top:6px}}@media (max-width:780px){{body{{padding:14px}}.grid{{grid-template-columns:1fr}}.card{{grid-column:span 1 !important}}.kpi-strip{{grid-template-columns:repeat(2,minmax(0,1fr))}}.map-stage{{min-width:0 !important;min-height:0 !important;padding:12px;display:flex;flex-direction:column;gap:12px}}.map-svg{{display:none}}.map-node{{position:static !important;width:100% !important}}}}@media (prefers-color-scheme:dark){{body{{background:#171922;color:#e2e8f0}}.head,.card,.kpi-cell,.list-row,.sparkline,.map-scroll{{border-color:#363b4d}}.card,.map-scroll{{background:#232633}}.sub,.sub-inline,.card small{{color:#a4aabd}}}}</style></head><body><div class="wrap"><div class="head"><div><h1>{title}</h1><p class="sub">{desc}</p></div><small>© 2026 RustPing · Live {refresh}s</small></div>{body_content}</div><script>(function(){{var slug={slug_js};setInterval(function(){{fetch('/api/dashboards/'+encodeURIComponent(slug)+'/public-data').then(function(r){{if(r.ok)window.location.reload();}}).catch(function(){{}});}},{refresh_ms});}})();</script></body></html>"#
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="{refresh}"><title>{title}</title><style>:root{{color-scheme:light dark}}body{{margin:0;padding:24px;background:#f5f7fa;font-family:Inter,-apple-system,Segoe UI,sans-serif;color:#0f172a}}.wrap{{max-width:1240px;margin:0 auto}}.head{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:18px}}.head h1{{margin:0;font-size:24px;letter-spacing:-.02em}}.grid{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}}.card{{background:#fff;border:1px solid #e2e8f0;padding:16px;min-width:0;box-sizing:border-box}}.card small{{font:700 10px monospace;color:#64748b;letter-spacing:.08em}}.card h3{{margin:6px 0 10px;font-size:15px}}.kpi-strip{{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}}.kpi-cell{{border:1px solid #e2e8f0;padding:8px 10px}}.kpi-cell small{{display:block;font-size:10px}}.kpi-cell strong{{font-size:18px}}.up{{color:#15803d;font-weight:700}}.down{{color:#dc2626;font-weight:700}}.badge{{padding:3px 8px;font-size:11px;font-weight:700;display:inline-block}}.badge.up{{background:#dcfce7;color:#15803d}}.badge.down{{background:#fee2e2;color:#dc2626}}.badge.warn{{background:#fef3c7;color:#b45309}}.sub{{font-size:12px;color:#64748b;margin-top:6px}}.sub-inline{{font-size:11px;color:#64748b}}.list-row{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #e2e8f0;font-size:12px}}.list-row:last-child{{border-bottom:0}}.mono{{font-family:monospace;font-size:11px}}.sparkline{{width:100%;height:95px;border:1px solid #e2e8f0;margin-top:6px;display:block}}.chart-meta{{font-size:12px;margin-bottom:4px}}.map-scroll{{overflow:auto;border:1px solid #e2e8f0;background:#fff}}.map-stage{{position:relative;background-image:radial-gradient(circle,rgba(148,163,184,0.22) 1px,transparent 1px);background-size:24px 24px}}.map-svg{{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}}.map-node{{position:absolute}}.card a{{color:#15803d;font-weight:600;text-decoration:none;display:inline-block;margin-top:6px}}@media (max-width:780px){{body{{padding:14px}}.grid{{grid-template-columns:1fr}}.card{{grid-column:span 1 !important}}.kpi-strip{{grid-template-columns:repeat(2,minmax(0,1fr))}}.map-stage{{min-width:0 !important;min-height:0 !important;padding:12px;display:flex;flex-direction:column;gap:12px}}.map-svg{{display:none}}.map-node{{position:static !important;width:100% !important}}}}@media (prefers-color-scheme:dark){{body{{background:#171922;color:#e2e8f0}}.head,.card,.kpi-cell,.list-row,.sparkline,.map-scroll{{border-color:#363b4d}}.card,.map-scroll{{background:#232633}}.sub,.sub-inline,.card small{{color:#a4aabd}}}}</style></head><body><div class="wrap"><div class="head"><div><h1>{title}</h1><p class="sub">{desc}</p></div><small>© 2026 RustPing · Live {refresh}s</small></div>{body_content}</div><script>(function(){{var slug={slug_js};setInterval(function(){{fetch('/api/dashboards/'+encodeURIComponent(slug)+'/public-data').then(function(r){{if(r.ok)window.location.reload();}}).catch(function(){{}});}},{refresh_ms});}})();</script></body></html>"#
         )),
     })
 }
@@ -7186,6 +7189,18 @@ pub(crate) async fn run_central_poll_cycle(
 async fn main() {
     init_web_logger();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--init-email-config") {
+        match email::EmailService::ensure_default_file_initialized() {
+            Ok(path) => {
+                println!("{}", path.display());
+                return;
+            }
+            Err(err) => {
+                eprintln!("Failed to initialize encrypted email configuration: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--benchmark") {
         let metrics = benchmark::run_realistic_benchmark(120, 4);
         println!(

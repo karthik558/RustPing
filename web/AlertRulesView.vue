@@ -1,7 +1,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Bell, ShieldAlert, Activity, Database, Save, Edit3, Trash2, RefreshCw } from 'lucide-vue-next'
+import { askConfirm } from './confirmDialog.js'
+import { Bell, ShieldAlert, Activity, Database } from 'lucide-vue-next'
 
 const props = defineProps({
   devices: { type: Array, default: () => [] },
@@ -221,7 +222,7 @@ async function toggleRuleEnabled(r) {
 }
 
 async function deleteRule(id) {
-  if (!window.confirm('Delete this alert rule?')) return
+  if (!(await askConfirm({ title: 'Delete Alert Rule', message: 'Remove this alert rule? Existing history stays intact.', confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/alert-rules/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     if (editingId.value === id) resetForm()
@@ -242,7 +243,7 @@ onMounted(loadAll)
       </div>
       <div class="panel-actions">
         <button class="outline-button compact" :disabled="loading" @click="loadAll">
-          <RefreshCw :class="{ spin: loading }" :size="14" /> Refresh Rules &amp; Ledger
+          {{ loading ? 'Refreshing...' : 'Refresh Rules & Ledger' }}
         </button>
       </div>
     </div>
@@ -331,7 +332,7 @@ onMounted(loadAll)
           <label class="rp-toggle-box"><input type="checkbox" v-model="form.create_ticket" /><span>Auto-Create Incident Ticket</span></label>
         </div>
         <button class="signal-button compact" :disabled="saving" @click="saveRule">
-          <Save :size="14" /> {{ saving ? 'Saving...' : editingId ? 'Update Rule' : 'Save Alert Rule' }}
+          {{ saving ? 'Saving...' : editingId ? 'Update Rule' : 'Save Alert Rule' }}
         </button>
       </div>
     </section>
@@ -352,8 +353,8 @@ onMounted(loadAll)
           <span><em :class="['status-pill', { offline: r.severity === 'critical' && r.enabled, warning: r.severity === 'warning' && r.enabled }]"><i></i>{{ r.enabled ? r.severity : 'off' }}</em></span>
           <span class="row-action-btns">
             <button v-if="canManage" class="outline-button compact" @click="toggleRuleEnabled(r)">{{ r.enabled ? 'Pause' : 'Enable' }}</button>
-            <button v-if="canManage" class="outline-button compact" aria-label="Edit rule" @click="editRule(r)"><Edit3 :size="12" /></button>
-            <button v-if="canManage" class="outline-button compact danger-button" aria-label="Delete rule" @click="deleteRule(r.id)"><Trash2 :size="12" /></button>
+            <button v-if="canManage" class="outline-button compact" @click="editRule(r)">Edit</button>
+            <button v-if="canManage" class="outline-button compact danger-button" @click="deleteRule(r.id)">Remove</button>
           </span>
         </div>
         <div v-if="!rules.length" class="empty-state" style="min-height:95px">

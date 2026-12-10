@@ -1,7 +1,6 @@
 <script setup>
 import { ref, reactive, computed, watch } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Shield, Plus, RefreshCw } from 'lucide-vue-next'
 
 const props = defineProps({
   deviceGroups: { type: Array, default: () => [] },
@@ -210,7 +209,6 @@ function kindLabel(kind) {
       </div>
       <div class="panel-actions">
         <button type="button" class="signal-button compact" :disabled="inspecting || !canManage" @click="runInspect">
-          <RefreshCw :class="{ spin: inspecting }" :size="14" />
           {{ inspecting ? 'Inspecting Host...' : 'Deep Inspect Host' }}
         </button>
       </div>
@@ -233,7 +231,7 @@ function kindLabel(kind) {
 
     <div class="enterprise-subsection">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <span class="enterprise-kicker" style="margin:0"><Shield :size="12" style="vertical-align:-2px;margin-right:5px" />Discovery Protocol Profile</span>
+        <span class="enterprise-kicker" style="margin:0">Discovery Protocol Profile</span>
         <div class="view-switch-bar" role="tablist" aria-label="Discovery profile">
           <button type="button" role="tab" :aria-selected="discoveryProfile === 'basic'" :class="{ active: discoveryProfile === 'basic' }" @click="selectProfile('basic')">Standard (OS / Ports / TLS)</button>
           <button type="button" role="tab" :aria-selected="discoveryProfile === 'snmpv2'" :class="{ active: discoveryProfile === 'snmpv2' }" @click="selectProfile('snmpv2')">SNMPv2c</button>
@@ -334,7 +332,7 @@ function kindLabel(kind) {
           <button type="button" class="outline-button compact" @click="setAllSelected(true)">Select Visible</button>
           <button type="button" class="outline-button compact" @click="setAllSelected(false)">Deselect Visible</button>
           <button type="button" class="signal-button compact" :disabled="provisioning || !selectedCount || !canManage" @click="provisionSelected">
-            <Plus :size="14" /> {{ provisioning ? 'Provisioning...' : `Provision ${selectedCount} Selected Objects` }}
+            {{ provisioning ? 'Provisioning...' : `Provision ${selectedCount} Selected Objects` }}
           </button>
         </div>
       </div>

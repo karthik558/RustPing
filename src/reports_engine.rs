@@ -894,8 +894,8 @@ pub fn generate_report_for_dates_with_tz(
     let rendered_html = format!(
         "<!DOCTYPE html><html><body style='margin:0;padding:24px;background:#f5f7fa;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a'>\
         <div style='max-width:820px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0'>\
-          <div style='background:#0b0e0d;color:#ffffff;padding:18px 24px;border-bottom:3px solid #cfff33;display:flex;justify-content:space-between;align-items:center'>\
-            <div><strong style='font-family:monospace;letter-spacing:1.5px'>RUST<span style='color:#cfff33'>PING</span></strong> · <span style='font-size:12px;color:#cbd5e1'>{} Team Report</span></div>\
+          <div style='background:#1d202b;color:#ffffff;padding:18px 24px;border-bottom:3px solid #15803d;display:flex;justify-content:space-between;align-items:center'>\
+            <div><strong style='font-family:monospace;letter-spacing:1.5px'>RUST<span style='color:#4ade80'>PING</span></strong> · <span style='font-size:12px;color:#cbd5e1'>{} Team Report</span></div>\
             <span style='background:{sla_badge_bg};color:{sla_badge_fg};padding:4px 10px;font-size:11px;font-weight:700'>{sla_badge_txt}</span>\
           </div>\
           <div style='padding:22px 24px'>\

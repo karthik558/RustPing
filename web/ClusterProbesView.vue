@@ -1,7 +1,8 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
-import { Server, ShieldCheck, Activity, Radio, RefreshCw, Plus, Trash2, Copy, ArrowRightLeft, Save } from 'lucide-vue-next'
+import { askConfirm } from './confirmDialog.js'
+import { Server, ShieldCheck, Activity, Radio } from 'lucide-vue-next'
 
 const props = defineProps({
   deviceGroups: { type: Array, default: () => [] },
@@ -155,7 +156,7 @@ async function registerPeerNode() {
 
 async function triggerFailover(targetNodeId = null) {
   const label = targetNodeId || 'highest-priority eligible node'
-  if (!window.confirm(`Promote ${label} to cluster Primary leader?`)) return
+  if (!(await askConfirm({ title: 'Promote Cluster Leader', message: `Promote ${label} to cluster Primary leader?`, confirmText: 'Promote' }))) return
   const res = await fetch('/api/cluster/failover', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -199,7 +200,7 @@ async function registerProbe() {
 }
 
 async function deleteProbe(id) {
-  if (!window.confirm(`Remove remote probe "${id}"?`)) return
+  if (!(await askConfirm({ title: 'Remove Remote Probe', message: `Remove remote probe "${id}" and revoke its deploy token?`, confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/probes/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     await loadAll()
@@ -229,7 +230,7 @@ onMounted(loadAll)
       </div>
       <div class="panel-actions">
         <button class="outline-button compact" :disabled="loading" @click="loadAll">
-          <RefreshCw :class="{ spin: loading }" :size="14" /> Refresh Cluster &amp; Probes
+          {{ loading ? 'Refreshing...' : 'Refresh Cluster & Probes' }}
         </button>
       </div>
     </div>
@@ -320,7 +321,7 @@ onMounted(loadAll)
           <div><small>FAILOVER &amp; ELECTION POLICY</small><h2>Local Node HA Configuration</h2></div>
           <div class="panel-actions">
             <button v-if="canManageSettings" class="outline-button compact" @click="triggerFailover(null)">
-              <ArrowRightLeft :size="13" /> Failover Election
+              Failover Election
             </button>
           </div>
         </div>
@@ -335,10 +336,10 @@ onMounted(loadAll)
           <label>Advertise Base URL <input v-model="clusterForm.advertise_url" placeholder="http://10.0.0.10:8000" /></label>
           <label>Heartbeat Interval (sec) <input type="number" min="2" v-model.number="clusterForm.heartbeat_interval_secs" /></label>
           <label>Failover Timeout (sec) <input type="number" min="4" v-model.number="clusterForm.failover_timeout_secs" /></label>
-          <label style="grid-column:span 2">Peer Server URLs (comma-separated)
+          <label style="grid-column:1 / -1">Peer Server URLs (comma-separated)
             <input v-model="clusterForm.peersText" placeholder="http://standby-01:8000, http://standby-02:8000" />
           </label>
-          <label style="grid-column:span 2">Cluster Shared Secret (X-Cluster-Secret)
+          <label style="grid-column:1 / -1">Cluster Shared Secret (X-Cluster-Secret)
             <input v-model="clusterForm.shared_secret" type="password" autocomplete="new-password" :placeholder="clusterStatus?.settings?.secret_configured ? 'Secret configured — leave blank to keep existing' : 'Enter cluster shared secret'" />
           </label>
         </div>
@@ -348,7 +349,7 @@ onMounted(loadAll)
             <span>Enable Clustered Polling &amp; Auto-Failover</span>
           </label>
           <button class="signal-button compact" :disabled="savingCluster" @click="saveClusterConfig">
-            <Save :size="13" /> Save HA Config
+            Save HA Config
           </button>
         </div>
       </section>
@@ -362,7 +363,7 @@ onMounted(loadAll)
           <label>Name <input v-model="peerNodeForm.node_name" placeholder="Standby DR" /></label>
           <label>Advertise URL <input v-model="peerNodeForm.advertise_url" placeholder="http://10.0.1.10:8000" /></label>
           <label>Priority <input type="number" v-model.number="peerNodeForm.priority" /></label>
-          <button class="outline-button compact" style="height:40px" @click="registerPeerNode"><Plus :size="13" /> Add Peer</button>
+          <button class="outline-button compact" style="height:40px" @click="registerPeerNode">Add Peer</button>
         </div>
         <div class="data-table" style="margin-bottom:14px">
           <div class="table-row table-head ha-node-row"><span>Node</span><span>Role</span><span>Priority</span><span>Status</span><span style="text-align:right">Promote</span></div>
@@ -402,7 +403,7 @@ onMounted(loadAll)
         <label>Assigned Groups (comma-separated) <input v-model="probeForm.assignedGroupsText" placeholder="Branch-NYC, DMZ" /></label>
         <label>Supported Capabilities <input v-model="probeForm.capabilitiesText" /></label>
         <div style="display:flex;align-items:flex-end">
-          <button class="signal-button compact" style="width:100%;height:40px" @click="registerProbe"><Plus :size="14" /> Provision Probe Token</button>
+          <button class="signal-button compact" style="width:100%;height:40px" @click="registerProbe">Provision Probe Token</button>
         </div>
       </div>
 
@@ -413,11 +414,11 @@ onMounted(loadAll)
         </div>
         <div class="probe-token-copy-row">
           <input :value="newlyIssuedProbe.deploy_token" readonly />
-          <button class="outline-button compact" @click="copyText(newlyIssuedProbe.deploy_token, 'probe token')"><Copy :size="13" /> Copy Token</button>
+          <button class="outline-button compact" @click="copyText(newlyIssuedProbe.deploy_token, 'probe token')">Copy Token</button>
         </div>
         <div class="probe-token-copy-row" style="margin-bottom:0">
           <input :value="newlyIssuedProbe.launch_command" readonly />
-          <button class="signal-button compact" @click="copyText(newlyIssuedProbe.launch_command, 'launch command')"><Copy :size="13" /> Copy CLI Command</button>
+          <button class="signal-button compact" @click="copyText(newlyIssuedProbe.launch_command, 'launch command')">Copy CLI Command</button>
         </div>
       </div>
 
@@ -434,7 +435,7 @@ onMounted(loadAll)
           <span class="mono">{{ (p.assigned_groups || []).join(', ') || 'Direct devices only' }}</span>
           <span class="mono">{{ formatShortTs(p.last_seen_utc) }}</span>
           <span class="row-action-btns">
-            <button v-if="canManageDevices" class="outline-button compact danger-button" aria-label="Delete probe" @click="deleteProbe(p.id)"><Trash2 :size="12" /></button>
+            <button v-if="canManageDevices" class="outline-button compact danger-button" @click="deleteProbe(p.id)">Remove</button>
           </span>
         </div>
         <div v-if="!probes.length" class="empty-state" style="min-height:95px">

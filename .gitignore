@@ -6,3 +6,7 @@ node_modules
 rustping_enterprise.db
 *.db
 /audit/
+email_config.json
+email_config.json.*.tmp
+.email_config.key
+.email_config.key.*.tmp

@@ -1,21 +1,29 @@
 use anyhow::Result;
+use base64::{engine::general_purpose::STANDARD as B64_STD, Engine as _};
 use chrono::Utc;
+use hmac::{Hmac, Mac};
 use lettre::{
     transport::smtp::authentication::Credentials, AsyncSmtpTransport, AsyncTransport, Message,
     Tokio1Executor,
 };
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tokio::time::timeout;
 
 const CONFIG_FILE: &str = "email_config.json";
+const CONFIG_ENVELOPE_VERSION: u32 = 1;
+const CONFIG_ENVELOPE_ALG: &str = "AES-256-CTR-HMAC-SHA256";
+const EMAIL_CONFIG_ENV: &str = "RUSTPING_EMAIL_CONFIG";
+const EMAIL_KEY_ENV: &str = "RUSTPING_EMAIL_KEY";
 const SMTP_TIMEOUT: Duration = Duration::from_secs(20);
 #[allow(dead_code)]
 const NOTIFICATION_INTERVAL: Duration = Duration::from_secs(1800);
@@ -73,9 +81,20 @@ pub struct DeviceStatus {
     pub last_failure: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct EncryptedEmailConfigEnvelope {
+    version: u32,
+    algorithm: String,
+    salt: String,
+    iv: String,
+    ciphertext: String,
+    hmac: String,
+}
+
 #[allow(dead_code)]
 #[derive(Clone)]
 pub struct EmailService {
+    config_path: Option<PathBuf>,
     config: Arc<RwLock<EmailConfig>>,
     mailer: Arc<RwLock<Option<AsyncSmtpTransport<Tokio1Executor>>>>,
     pending_notifications: Arc<RwLock<Vec<DeviceStatus>>>,
@@ -127,6 +146,16 @@ fn build_rustping_alert_html(
         "#dc2626"
     };
 
+    let console_cta = std::env::var("RUSTPING_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .map(|base| format!(
+            r#"<tr><td style="padding:0 28px 28px 28px;"><a href="{}/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:12px 22px;">Open RustPing Console</a></td></tr>"#,
+            html_escape(&base)
+        ))
+        .unwrap_or_default();
+
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -139,15 +168,15 @@ fn build_rustping_alert_html(
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f5f7fa;padding:32px 16px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #cbd5e1;">
           <!-- Top Brand Bar -->
           <tr>
-            <td style="background-color:#0b0e0d;padding:20px 28px;border-bottom:3px solid #cfff33;">
+            <td style="background-color:#1d202b;padding:20px 28px;border-bottom:3px solid #15803d;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <span style="display:inline-block;width:10px;height:10px;background-color:#cfff33;margin-right:10px;vertical-align:middle;"></span>
-                    <span style="font-family:'Courier New',monospace;font-size:16px;font-weight:700;letter-spacing:2px;color:#ffffff;vertical-align:middle;">RUST</span><span style="font-family:'Courier New',monospace;font-size:16px;font-weight:600;letter-spacing:2px;color:#cfff33;vertical-align:middle;">PING</span>
+                    <span style="display:inline-block;width:10px;height:10px;background-color:#22c55e;margin-right:10px;vertical-align:middle;"></span>
+                    <span style="font-family:'Courier New',monospace;font-size:16px;font-weight:700;letter-spacing:2px;color:#ffffff;vertical-align:middle;">RUST</span><span style="font-family:'Courier New',monospace;font-size:16px;font-weight:600;letter-spacing:2px;color:#4ade80;vertical-align:middle;">PING</span>
                   </td>
                   <td align="right" style="vertical-align:middle;">
                     <span style="font-family:'Courier New',monospace;font-size:10px;letter-spacing:1.5px;color:#94a3b8;text-transform:uppercase;">INFRASTRUCTURE MONITOR</span>
@@ -203,11 +232,7 @@ fn build_rustping_alert_html(
           </tr>
 
           <!-- Action Button -->
-          <tr>
-            <td style="padding:0 28px 28px 28px;">
-              <a href="http://127.0.0.1:8000/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:12px 22px;">Open RustPing Console &rarr;</a>
-            </td>
-          </tr>
+          {console_cta}
 
           <!-- Footer -->
           <tr>
@@ -236,17 +261,316 @@ fn build_rustping_alert_html(
         time = html_escape(time),
         ping_color = ping_color,
         http_color = http_color,
+        console_cta = console_cta,
     )
+}
+
+fn default_config_path() -> PathBuf {
+    std::env::var(EMAIL_CONFIG_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(CONFIG_FILE))
+}
+
+fn key_path_for(config_path: &Path) -> PathBuf {
+    let stem = config_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("email_config");
+    let file_name = format!(".{stem}.key");
+    match config_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
+        _ => PathBuf::from(file_name),
+    }
+}
+
+fn ensure_restrictive_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn write_atomic_secret_file(target: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp_name = format!(
+        "{}.{}.tmp",
+        target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("email_config"),
+        uuid::Uuid::new_v4()
+    );
+    let tmp_path = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    };
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp_path)?;
+    if let Err(error) = file
+        .write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .and_then(|_| fs::rename(&tmp_path, target))
+    {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error.into());
+    }
+    ensure_restrictive_permissions(target);
+    Ok(())
+}
+
+fn load_or_create_master_key(config_path: &Path, create_if_missing: bool) -> Result<[u8; 32]> {
+    if let Ok(env_secret) = std::env::var(EMAIL_KEY_ENV) {
+        let trimmed = env_secret.trim();
+        if !trimmed.is_empty() {
+            let mut hasher = Sha256::new();
+            hasher.update(b"rustping-email-key-env-v1:");
+            hasher.update(trimmed.as_bytes());
+            return Ok(hasher.finalize().into());
+        }
+    }
+
+    let key_path = key_path_for(config_path);
+    if !key_path.exists() {
+        if !create_if_missing {
+            return Err(anyhow::anyhow!(
+                "Email config encryption key file not found at {}",
+                key_path.display()
+            ));
+        }
+        if let Some(parent) = key_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let mut key = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut key);
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&key_path) {
+            Ok(mut file) => {
+                use std::io::Write;
+                let encoded = format!("{}\n", B64_STD.encode(key));
+                file.write_all(encoded.as_bytes())?;
+                file.sync_all()?;
+                ensure_restrictive_permissions(&key_path);
+                return Ok(key);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Another startup task created the key concurrently; read it below.
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    ensure_restrictive_permissions(&key_path);
+    let raw = fs::read_to_string(&key_path)?;
+    let decoded = B64_STD
+        .decode(raw.trim())
+        .map_err(|_| anyhow::anyhow!("Invalid encoding in {}", key_path.display()))?;
+    if decoded.len() != 32 {
+        return Err(anyhow::anyhow!(
+            "Invalid key length in {}",
+            key_path.display()
+        ));
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&decoded);
+    Ok(key)
+}
+
+fn derive_envelope_keys(master_key: &[u8; 32], salt: &[u8; 16]) -> ([u8; 32], [u8; 32]) {
+    let mut enc_mac =
+        <Hmac<Sha256> as Mac>::new_from_slice(master_key).expect("HMAC accepts 32-byte key");
+    enc_mac.update(b"rustping-email-enc-v1:");
+    enc_mac.update(salt);
+    let enc_key: [u8; 32] = enc_mac.finalize().into_bytes().into();
+
+    let mut auth_mac =
+        <Hmac<Sha256> as Mac>::new_from_slice(master_key).expect("HMAC accepts 32-byte key");
+    auth_mac.update(b"rustping-email-mac-v1:");
+    auth_mac.update(salt);
+    let mac_key: [u8; 32] = auth_mac.finalize().into_bytes().into();
+
+    (enc_key, mac_key)
+}
+
+fn aes256_ctr_xor(enc_key: &[u8; 32], iv: &[u8; 16], input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let base = u128::from_be_bytes(*iv);
+    for (block_idx, chunk) in input.chunks(16).enumerate() {
+        let counter = base.wrapping_add(block_idx as u128).to_be_bytes();
+        let keystream = crate::snmpv3::aes_encrypt_block(enc_key, counter);
+        for (b, k) in chunk.iter().zip(keystream.iter()) {
+            out.push(b ^ k);
+        }
+    }
+    out
+}
+
+fn compute_envelope_mac(
+    mac_key: &[u8; 32],
+    version: u32,
+    algorithm: &str,
+    salt: &[u8; 16],
+    iv: &[u8; 16],
+    ciphertext: &[u8],
+) -> [u8; 32] {
+    let mut mac =
+        <Hmac<Sha256> as Mac>::new_from_slice(mac_key).expect("HMAC accepts 32-byte key");
+    mac.update(b"rustping-email-envelope-v1");
+    mac.update(&version.to_be_bytes());
+    mac.update(&(algorithm.len() as u32).to_be_bytes());
+    mac.update(algorithm.as_bytes());
+    mac.update(salt);
+    mac.update(iv);
+    mac.update(&(ciphertext.len() as u64).to_be_bytes());
+    mac.update(ciphertext);
+    mac.finalize().into_bytes().into()
+}
+
+fn encrypt_email_config(config: &EmailConfig, master_key: &[u8; 32]) -> Result<String> {
+    let plaintext = serde_json::to_vec(config)?;
+    let mut salt = [0u8; 16];
+    let mut iv = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+    rand::thread_rng().fill_bytes(&mut iv);
+
+    let (enc_key, mac_key) = derive_envelope_keys(master_key, &salt);
+    let ciphertext = aes256_ctr_xor(&enc_key, &iv, &plaintext);
+    let tag = compute_envelope_mac(
+        &mac_key,
+        CONFIG_ENVELOPE_VERSION,
+        CONFIG_ENVELOPE_ALG,
+        &salt,
+        &iv,
+        &ciphertext,
+    );
+
+    let envelope = EncryptedEmailConfigEnvelope {
+        version: CONFIG_ENVELOPE_VERSION,
+        algorithm: CONFIG_ENVELOPE_ALG.to_string(),
+        salt: B64_STD.encode(salt),
+        iv: B64_STD.encode(iv),
+        ciphertext: B64_STD.encode(&ciphertext),
+        hmac: B64_STD.encode(tag),
+    };
+    Ok(serde_json::to_string_pretty(&envelope)?)
+}
+
+fn decrypt_email_config_envelope(
+    envelope: &EncryptedEmailConfigEnvelope,
+    master_key: &[u8; 32],
+) -> Result<EmailConfig> {
+    if envelope.version != CONFIG_ENVELOPE_VERSION || envelope.algorithm != CONFIG_ENVELOPE_ALG {
+        return Err(anyhow::anyhow!(
+            "Unsupported encrypted email config envelope format"
+        ));
+    }
+    let salt_bytes = B64_STD
+        .decode(envelope.salt.trim())
+        .map_err(|_| anyhow::anyhow!("Invalid salt encoding"))?;
+    let iv_bytes = B64_STD
+        .decode(envelope.iv.trim())
+        .map_err(|_| anyhow::anyhow!("Invalid iv encoding"))?;
+    let ciphertext = B64_STD
+        .decode(envelope.ciphertext.trim())
+        .map_err(|_| anyhow::anyhow!("Invalid ciphertext encoding"))?;
+    let mac_bytes = B64_STD
+        .decode(envelope.hmac.trim())
+        .map_err(|_| anyhow::anyhow!("Invalid hmac encoding"))?;
+
+    let salt: [u8; 16] = salt_bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid salt length"))?;
+    let iv: [u8; 16] = iv_bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid iv length"))?;
+
+    let (enc_key, mac_key) = derive_envelope_keys(master_key, &salt);
+    let expected = compute_envelope_mac(
+        &mac_key,
+        envelope.version,
+        &envelope.algorithm,
+        &salt,
+        &iv,
+        &ciphertext,
+    );
+    if !crate::auth_crypto::ct_eq(&mac_bytes, &expected) {
+        return Err(anyhow::anyhow!(
+            "Email configuration HMAC verification failed"
+        ));
+    }
+
+    let plaintext = aes256_ctr_xor(&enc_key, &iv, &ciphertext);
+    let config: EmailConfig = serde_json::from_slice(&plaintext)?;
+    Ok(config)
 }
 
 impl EmailService {
     pub fn new() -> Self {
-        let initial_config = Self::load_config_from_file().unwrap_or_else(|_| {
-            info!("No email configuration file found, using defaults");
-            EmailConfig::default()
-        });
+        if cfg!(test) {
+            return Self::new_in_memory();
+        }
+        Self::new_with_path(default_config_path())
+    }
+
+    pub fn new_in_memory() -> Self {
+        Self {
+            config_path: None,
+            config: Arc::new(RwLock::new(EmailConfig::default())),
+            mailer: Arc::new(RwLock::new(None)),
+            pending_notifications: Arc::new(RwLock::new(Vec::new())),
+            last_notification: Arc::new(RwLock::new(Utc::now())),
+            device_status_history: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    pub fn ensure_default_file_initialized() -> Result<PathBuf> {
+        let path = default_config_path();
+        let _ = Self::ensure_and_load_config_at(&path)?;
+        Ok(path)
+    }
+
+    pub fn new_with_path(config_path: PathBuf) -> Self {
+        let initial_config = match Self::ensure_and_load_config_at(&config_path) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                warn!(
+                    "Unable to load or initialize encrypted email config at {}: {}; using in-memory defaults",
+                    config_path.display(),
+                    err
+                );
+                EmailConfig::default()
+            }
+        };
 
         Self {
+            config_path: Some(config_path),
             config: Arc::new(RwLock::new(initial_config)),
             mailer: Arc::new(RwLock::new(None)),
             pending_notifications: Arc::new(RwLock::new(Vec::new())),
@@ -255,50 +579,58 @@ impl EmailService {
         }
     }
 
-    fn load_config_from_file() -> Result<EmailConfig> {
-        let config_path = Path::new(CONFIG_FILE);
-        if !config_path.exists() {
-            return Err(anyhow::anyhow!("Configuration file does not exist"));
-        }
-
-        let config_str = fs::read_to_string(config_path)?;
-        let config: EmailConfig = serde_json::from_str(&config_str)?;
-        Ok(config)
+    fn write_encrypted_config_at(config_path: &Path, config: &EmailConfig) -> Result<()> {
+        let master_key = load_or_create_master_key(config_path, true)?;
+        let encoded = encrypt_email_config(config, &master_key)?;
+        write_atomic_secret_file(config_path, format!("{encoded}\n").as_bytes())
     }
 
-    fn save_config_to_file(config: &EmailConfig) -> Result<()> {
-        if config.smtp_server.is_empty() || config.smtp_port == 0 {
+    fn ensure_and_load_config_at(config_path: &Path) -> Result<EmailConfig> {
+        if !config_path.exists() {
+            let default_cfg = EmailConfig::default();
+            Self::write_encrypted_config_at(config_path, &default_cfg)?;
+            info!(
+                "Created encrypted email configuration file at {}",
+                config_path.display()
+            );
+            return Ok(default_cfg);
+        }
+
+        let raw = fs::read_to_string(config_path)?;
+        if let Ok(envelope) = serde_json::from_str::<EncryptedEmailConfigEnvelope>(&raw) {
+            let master_key = load_or_create_master_key(config_path, false)?;
+            let cfg = decrypt_email_config_envelope(&envelope, &master_key)?;
+            ensure_restrictive_permissions(config_path);
+            return Ok(cfg);
+        }
+
+        // Automatically migrate legacy plaintext email_config.json files on disk.
+        let legacy: EmailConfig = serde_json::from_str(&raw)?;
+        Self::write_encrypted_config_at(config_path, &legacy)?;
+        info!(
+            "Migrated legacy plaintext email configuration to encrypted format at {}",
+            config_path.display()
+        );
+        Ok(legacy)
+    }
+
+    fn save_config_to_file_at(config_path: &Path, config: &EmailConfig) -> Result<()> {
+        if config.smtp_server.trim().is_empty() || config.smtp_port == 0 {
             return Err(anyhow::anyhow!("SMTP server and port are required"));
         }
 
-        if config.sender_email.is_empty() || config.sender_password.is_empty() {
+        if config.sender_email.trim().is_empty() || config.sender_password.is_empty() {
             return Err(anyhow::anyhow!("Sender email and password are required"));
         }
 
-        if config.recipients.is_empty() {
+        if config.recipients.is_empty()
+            || config.recipients.iter().all(|r| r.trim().is_empty())
+        {
             return Err(anyhow::anyhow!("At least one recipient is required"));
         }
 
-        let config_json = serde_json::to_string_pretty(&*config)?;
-        let temp_path = format!("{}.{}.tmp", CONFIG_FILE, uuid::Uuid::new_v4());
-        let mut options = fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp_path)?;
-        use std::io::Write;
-        if let Err(error) = file
-            .write_all(config_json.as_bytes())
-            .and_then(|_| file.sync_all())
-            .and_then(|_| fs::rename(&temp_path, CONFIG_FILE))
-        {
-            let _ = fs::remove_file(&temp_path);
-            return Err(error.into());
-        }
-        info!("Email configuration saved successfully");
+        Self::write_encrypted_config_at(config_path, config)?;
+        info!("Encrypted email configuration saved successfully");
         Ok(())
     }
 
@@ -320,7 +652,9 @@ impl EmailService {
         // Use the same lock order as transport creation.
         let mut mailer = self.mailer.write().await;
         let mut config = self.config.write().await;
-        Self::save_config_to_file(&new_config)?;
+        if let Some(ref path) = self.config_path {
+            Self::save_config_to_file_at(path, &new_config)?;
+        }
         *config = new_config;
         *mailer = None;
         Ok(())
@@ -731,4 +1065,171 @@ pub struct LogData {
     pub ping_status: String,
     pub http_status: String,
     pub bandwidth: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_test_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("{prefix}_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn auto_creates_encrypted_email_config_and_key_on_fresh_machine() {
+        let dir = temp_test_dir("rp_email_fresh");
+        let cfg_path = dir.join("email_config.json");
+        let key_path = key_path_for(&cfg_path);
+
+        assert!(!cfg_path.exists());
+        assert!(!key_path.exists());
+
+        let _svc = EmailService::new_with_path(cfg_path.clone());
+        assert!(cfg_path.exists(), "email_config.json should be auto-created");
+        assert!(key_path.exists(), ".email_config.key should be auto-created");
+
+        let raw = fs::read_to_string(&cfg_path).unwrap();
+        let env: EncryptedEmailConfigEnvelope = serde_json::from_str(&raw).unwrap();
+        assert_eq!(env.version, CONFIG_ENVELOPE_VERSION);
+        assert_eq!(env.algorithm, CONFIG_ENVELOPE_ALG);
+        assert!(!raw.contains("smtp.gmail.com"));
+        assert!(!raw.contains("sender_password"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cfg_mode = fs::metadata(&cfg_path).unwrap().permissions().mode() & 0o777;
+            let key_mode = fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(cfg_mode, 0o600);
+            assert_eq!(key_mode, 0o600);
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn update_config_persists_encrypted_and_reloads_on_restart() {
+        let dir = temp_test_dir("rp_email_roundtrip");
+        let cfg_path = dir.join("email_config.json");
+        let svc = EmailService::new_with_path(cfg_path.clone());
+
+        let updated = EmailConfig {
+            smtp_server: "smtp.example.net".into(),
+            smtp_port: 587,
+            smtp_username: "alerts@example.net".into(),
+            sender_email: "alerts@example.net".into(),
+            sender_password: "super-secret-smtp-token".into(),
+            recipients: vec!["noc@example.net".into(), "sec@example.net".into()],
+            email_subject: "[Alert] {device_name}".into(),
+            email_body: "{device_name} is {ping_status}".into(),
+        };
+        svc.update_config(updated.clone()).await.unwrap();
+
+        let disk_raw = fs::read_to_string(&cfg_path).unwrap();
+        assert!(!disk_raw.contains("super-secret-smtp-token"));
+        assert!(!disk_raw.contains("smtp.example.net"));
+        assert!(!disk_raw.contains("alerts@example.net"));
+        assert!(!disk_raw.contains("noc@example.net"));
+
+        let reloaded = EmailService::new_with_path(cfg_path.clone());
+        let got = reloaded.get_config().await;
+        assert_eq!(got.smtp_server, updated.smtp_server);
+        assert_eq!(got.smtp_port, updated.smtp_port);
+        assert_eq!(got.smtp_username, updated.smtp_username);
+        assert_eq!(got.sender_email, updated.sender_email);
+        assert_eq!(got.sender_password, updated.sender_password);
+        assert_eq!(got.recipients, updated.recipients);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn migrates_legacy_plaintext_email_config_to_encrypted_in_place() {
+        let dir = temp_test_dir("rp_email_migrate");
+        let cfg_path = dir.join("email_config.json");
+        let key_path = key_path_for(&cfg_path);
+
+        let legacy_json = serde_json::json!({
+            "smtp_server": "mail.internal.test",
+            "smtp_port": 465,
+            "smtp_username": "monitor@internal.test",
+            "sender_email": "monitor@internal.test",
+            "sender_password": "legacy-plaintext-password",
+            "recipients": ["oncall@internal.test"],
+            "email_subject": "Legacy Subject",
+            "email_body": "Legacy Body"
+        });
+        fs::write(&cfg_path, serde_json::to_string_pretty(&legacy_json).unwrap()).unwrap();
+
+        let svc = EmailService::new_with_path(cfg_path.clone());
+        assert!(key_path.exists());
+        let got = svc.get_config().await;
+        assert_eq!(got.smtp_server, "mail.internal.test");
+        assert_eq!(got.sender_password, "legacy-plaintext-password");
+
+        let migrated_raw = fs::read_to_string(&cfg_path).unwrap();
+        assert!(!migrated_raw.contains("legacy-plaintext-password"));
+        assert!(!migrated_raw.contains("mail.internal.test"));
+        let env: EncryptedEmailConfigEnvelope = serde_json::from_str(&migrated_raw).unwrap();
+        assert_eq!(env.algorithm, CONFIG_ENVELOPE_ALG);
+
+        let svc_reopen = EmailService::new_with_path(cfg_path.clone());
+        assert_eq!(
+            svc_reopen.get_config().await.sender_password,
+            "legacy-plaintext-password"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_tampered_ciphertext_hmac_or_missing_key() {
+        let dir = temp_test_dir("rp_email_tamper");
+        let cfg_path = dir.join("email_config.json");
+        let key_path = key_path_for(&cfg_path);
+        let svc = EmailService::new_with_path(cfg_path.clone());
+
+        svc.update_config(EmailConfig {
+            smtp_server: "smtp.tamper.test".into(),
+            smtp_port: 587,
+            smtp_username: "u@tamper.test".into(),
+            sender_email: "u@tamper.test".into(),
+            sender_password: "secret".into(),
+            recipients: vec!["r@tamper.test".into()],
+            ..EmailConfig::default()
+        })
+        .await
+        .unwrap();
+
+        let original_raw = fs::read_to_string(&cfg_path).unwrap();
+        let mut env: EncryptedEmailConfigEnvelope = serde_json::from_str(&original_raw).unwrap();
+        let mut ct_bytes = B64_STD.decode(&env.ciphertext).unwrap();
+        ct_bytes[0] ^= 0x01;
+        env.ciphertext = B64_STD.encode(ct_bytes);
+        fs::write(&cfg_path, serde_json::to_string_pretty(&env).unwrap()).unwrap();
+
+        assert!(EmailService::ensure_and_load_config_at(&cfg_path).is_err());
+
+        // Restore valid encrypted file, then remove key file: must fail without overwriting encrypted data
+        fs::write(&cfg_path, &original_raw).unwrap();
+        let key_backup = fs::read_to_string(&key_path).unwrap();
+        fs::remove_file(&key_path).unwrap();
+        assert!(EmailService::ensure_and_load_config_at(&cfg_path).is_err());
+        assert_eq!(fs::read_to_string(&cfg_path).unwrap(), original_raw);
+        assert!(!key_path.exists());
+
+        // Restoring key recovers original encrypted config
+        fs::write(&key_path, key_backup).unwrap();
+        let recovered = EmailService::ensure_and_load_config_at(&cfg_path).unwrap();
+        assert_eq!(recovered.sender_password, "secret");
+
+        // Wrong key rejects envelope cleanly
+        let wrong_key = [0xAAu8; 32];
+        let parsed_env: EncryptedEmailConfigEnvelope = serde_json::from_str(&original_raw).unwrap();
+        assert!(decrypt_email_config_envelope(&parsed_env, &wrong_key).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

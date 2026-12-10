@@ -2,7 +2,8 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import CustomSelect from './CustomSelect.vue'
 import CustomDatePicker from './CustomDatePicker.vue'
-import { Play, Download, Eye, Trash2, Save, X, RefreshCw, Calendar } from 'lucide-vue-next'
+import { askConfirm } from './confirmDialog.js'
+import { X } from 'lucide-vue-next'
 
 const props = defineProps({
   deviceGroups: { type: Array, default: () => [] },
@@ -199,7 +200,7 @@ async function saveTemplate() {
 }
 
 async function deleteTemplate(id) {
-  if (!window.confirm('Delete this report template?')) return
+  if (!(await askConfirm({ title: 'Delete Report Template', message: 'Delete this report template?', confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/report-templates/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     await loadAll()
@@ -351,7 +352,7 @@ function reportSlaBadge(r) {
 }
 
 async function deleteSchedule(id) {
-  if (!window.confirm('Delete this scheduled report?')) return
+  if (!(await askConfirm({ title: 'Delete Report Schedule', message: 'Stop and remove this scheduled report?', confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/report-schedules/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     await loadAll()
@@ -366,6 +367,7 @@ async function openPreview(r) {
 }
 
 async function deleteGeneratedReport(id) {
+  if (!(await askConfirm({ title: 'Delete Archived Report', message: 'Permanently delete this generated report from archive?', confirmText: 'Remove', danger: true }))) return
   const res = await fetch(`/api/generated-reports/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (res.ok) {
     if (previewReport.value?.id === id) previewReport.value = null
@@ -398,7 +400,7 @@ onMounted(loadAll)
         <CustomDatePicker v-model="customRun.end_date" align-right placeholder="End date" @change="() => onCustomRunDateChange('end')" />
       </div>
       <button class="signal-button compact" :disabled="generatingCustom" @click="generateCustomDateReport">
-        <Calendar :size="13" /> {{ generatingCustom ? 'Recording...' : 'Record Custom Date Report' }}
+        {{ generatingCustom ? 'Recording...' : 'Record Custom Date Report' }}
       </button>
     </section>
 
@@ -428,11 +430,11 @@ onMounted(loadAll)
           <span class="enterprise-kicker" style="color:var(--muted);margin-bottom:8px">Included Report Sections</span>
           <div class="section-chip-grid">
             <button v-for="sec in availableSections" :key="sec.id" type="button" class="section-chip" :class="{ active: tplForm.include_sections.includes(sec.id) }" @click="toggleSection(sec.id)">
-              {{ tplForm.include_sections.includes(sec.id) ? '✓ ' : '' }}{{ sec.label }}
+              {{ sec.label }}
             </button>
           </div>
           <div style="margin-top:12px">
-            <button class="signal-button compact" @click="saveTemplate"><Save :size="13" /> {{ editingTplId ? 'Update Template' : 'Save Template' }}</button>
+            <button class="signal-button compact" @click="saveTemplate">{{ editingTplId ? 'Update Template' : 'Save Template' }}</button>
           </div>
         </div>
         <div class="data-table">
@@ -443,7 +445,7 @@ onMounted(loadAll)
             <span class="mono">{{ t.sla_target_pct }}%</span>
             <span class="row-action-btns">
               <button v-if="canManage" class="outline-button compact" @click="editTpl(t)">Edit</button>
-              <button v-if="canManage" class="outline-button compact danger-button" aria-label="Delete template" @click="deleteTemplate(t.id)"><Trash2 :size="12" /></button>
+              <button v-if="canManage" class="outline-button compact danger-button" @click="deleteTemplate(t.id)">Remove</button>
             </span>
           </div>
         </div>
@@ -478,7 +480,7 @@ onMounted(loadAll)
             <label class="rp-toggle-box"><input type="checkbox" v-model="schedForm.deliver_email" /><span>Deliver SMTP</span></label>
             <label class="rp-toggle-box"><input type="checkbox" v-model="schedForm.deliver_webhook" /><span>Deliver Webhook</span></label>
           </div>
-          <button class="signal-button compact" @click="saveSchedule"><Save :size="13" /> {{ editingSchedId ? 'Update Schedule' : 'Create Schedule' }}</button>
+          <button class="signal-button compact" @click="saveSchedule">{{ editingSchedId ? 'Update Schedule' : 'Create Schedule' }}</button>
         </div>
 
         <div class="data-table">
@@ -497,10 +499,10 @@ onMounted(loadAll)
             </span>
             <span class="row-action-btns">
               <button v-if="canManage" class="signal-button compact" :disabled="runningId === s.id" @click="runScheduleNow(s)">
-                <Play :size="11" /> {{ runningId === s.id ? '...' : 'Run' }}
+                {{ runningId === s.id ? '...' : 'Run' }}
               </button>
               <button v-if="canManage" class="outline-button compact" @click="editSched(s)">Edit</button>
-              <button v-if="canManage" class="outline-button compact danger-button" aria-label="Delete schedule" @click="deleteSchedule(s.id)"><Trash2 :size="12" /></button>
+              <button v-if="canManage" class="outline-button compact danger-button" @click="deleteSchedule(s.id)">Remove</button>
             </span>
           </div>
           <div v-if="!schedules.length" class="empty-state" style="min-height:80px"><strong>No report schedules created</strong></div>
@@ -512,7 +514,7 @@ onMounted(loadAll)
       <div class="panel-title">
         <div><small>PERSISTED ARCHIVE ({{ archive.length }})</small><h2>Generated Team Reports</h2></div>
         <div class="panel-actions">
-          <button class="outline-button compact" :disabled="loading" @click="loadAll"><RefreshCw :class="{ spin: loading }" :size="13" /> Refresh Archive</button>
+          <button class="outline-button compact" :disabled="loading" @click="loadAll">{{ loading ? 'Refreshing...' : 'Refresh Archive' }}</button>
         </div>
       </div>
       <div class="data-table">
@@ -539,10 +541,10 @@ onMounted(loadAll)
             <button v-if="canManage && (r.email_status === 'failed' || r.webhook_status === 'failed')" class="signal-button compact" :disabled="retryingId === r.id" @click="retryDelivery(r)">
               {{ retryingId === r.id ? '...' : 'Retry' }}
             </button>
-            <button class="outline-button compact" aria-label="Preview report" @click="openPreview(r)"><Eye :size="12" /></button>
+            <button class="outline-button compact" @click="openPreview(r)">Preview</button>
             <a :href="`/api/generated-reports/${encodeURIComponent(r.id)}/download?format=html`" class="outline-button compact">HTML</a>
             <a :href="`/api/generated-reports/${encodeURIComponent(r.id)}/download?format=csv`" class="outline-button compact">CSV</a>
-            <button v-if="canManage" class="outline-button compact danger-button" aria-label="Delete archived report" @click="deleteGeneratedReport(r.id)"><Trash2 :size="12" /></button>
+            <button v-if="canManage" class="outline-button compact danger-button" @click="deleteGeneratedReport(r.id)">Remove</button>
           </span>
         </div>
         <div v-if="!archive.length" class="empty-state" style="min-height:100px"><strong>No generated reports archived yet — record a custom date range or click "Run" above.</strong></div>
@@ -557,8 +559,8 @@ onMounted(loadAll)
             <h2>{{ previewReport.template_name }}</h2>
           </div>
           <div class="panel-actions">
-            <a :href="`/api/generated-reports/${encodeURIComponent(previewReport.id)}/download?format=html`" class="outline-button compact"><Download :size="13" /> HTML</a>
-            <a :href="`/api/generated-reports/${encodeURIComponent(previewReport.id)}/download?format=csv`" class="outline-button compact"><Download :size="13" /> CSV</a>
+            <a :href="`/api/generated-reports/${encodeURIComponent(previewReport.id)}/download?format=html`" class="outline-button compact">Download HTML</a>
+            <a :href="`/api/generated-reports/${encodeURIComponent(previewReport.id)}/download?format=csv`" class="outline-button compact">Download CSV</a>
             <button aria-label="Close" @click="previewReport = null"><X :size="18" /></button>
           </div>
         </div>
