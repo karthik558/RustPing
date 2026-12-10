@@ -5,7 +5,8 @@ import CustomSelect from './CustomSelect.vue'
 const props = defineProps({
   devices: { type: Array, default: () => [] },
   canManageDevices: { type: Boolean, default: false },
-  canManageSettings: { type: Boolean, default: false }
+  canManageSettings: { type: Boolean, default: false },
+  canViewLogs: { type: Boolean, default: false }
 })
 const emit = defineEmits(['flash'])
 
@@ -157,6 +158,10 @@ async function deleteMaintenance(id) {
 }
 
 async function loadTickets() {
+  if (!props.canViewLogs) {
+    tickets.value = []
+    return
+  }
   const r = await fetch('/api/tickets')
   if (r.ok) tickets.value = await r.json()
 }
@@ -177,6 +182,8 @@ async function ackTicket(id) {
     emit('flash', 'Incident acknowledged')
     await loadTickets()
     if (selectedTicketId.value === id) await viewTimeline(id)
+  } else {
+    emit('flash', 'Failed to acknowledge incident')
   }
 }
 
@@ -190,6 +197,8 @@ async function escalateTicket(id) {
     emit('flash', 'Incident escalated')
     await loadTickets()
     if (selectedTicketId.value === id) await viewTimeline(id)
+  } else {
+    emit('flash', 'Failed to escalate incident')
   }
 }
 
@@ -203,11 +212,16 @@ async function runEscalations() {
     const res = await r.json()
     emit('flash', `Auto-escalation sweep completed (${res.escalated_count || 0} escalated)`)
     await loadTickets()
+  } else {
+    emit('flash', 'Auto-escalation sweep failed')
   }
 }
 
 async function submitComment() {
-  if (!selectedTicketId.value || !commentText.value.trim()) return
+  if (!selectedTicketId.value || !commentText.value.trim()) {
+    emit('flash', 'Enter an incident comment first.')
+    return
+  }
   const r = await fetch(`/api/tickets/${encodeURIComponent(selectedTicketId.value)}/comment`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -216,6 +230,8 @@ async function submitComment() {
   if (r.ok) {
     commentText.value = ''
     await viewTimeline(selectedTicketId.value)
+  } else {
+    emit('flash', 'Failed to post incident comment')
   }
 }
 
@@ -225,7 +241,10 @@ async function loadPaths() {
 }
 
 async function runTrace() {
-  if (!traceHost.value.trim()) return
+  if (!traceHost.value.trim()) {
+    emit('flash', 'Enter a target host or IP to trace.')
+    return
+  }
   loading.value = true
   try {
     const r = await fetch('/api/service-paths/trace', {
@@ -250,11 +269,18 @@ async function runTrace() {
 }
 
 async function comparePaths() {
-  if (!compareLeftId.value || !compareRightId.value) return
+  if (!compareLeftId.value || !compareRightId.value) {
+    emit('flash', 'Select left and right trace runs to compare.')
+    return
+  }
   const r = await fetch(
     `/api/service-paths/compare?left_id=${encodeURIComponent(compareLeftId.value)}&right_id=${encodeURIComponent(compareRightId.value)}`
   )
-  if (r.ok) compareResult.value = await r.json()
+  if (r.ok) {
+    compareResult.value = await r.json()
+  } else {
+    emit('flash', 'Failed to compare service path runs')
+  }
 }
 
 async function loadAll() {

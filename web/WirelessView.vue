@@ -237,6 +237,9 @@ async function syncConnector(id) {
       const sum = await r.json()
       emit('flash', `Wireless sync (${sum.status}): ${sum.aps_synced} APs, ${sum.clients_synced} clients`)
       await loadAll()
+    } else {
+      const err = await r.json().catch(() => ({}))
+      emit('flash', err.error || 'Wireless controller sync failed')
     }
   } finally {
     syncingId.value = ''
@@ -248,6 +251,8 @@ async function deleteConnector(id) {
   if (r.ok) {
     emit('flash', 'Wireless connector removed')
     await loadAll()
+  } else {
+    emit('flash', 'Failed to remove wireless connector')
   }
 }
 

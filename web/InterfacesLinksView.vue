@@ -88,8 +88,8 @@ onMounted(loadAll)
         <h1>Interfaces, LLDP Neighbors &amp; Transitive Dependencies</h1>
         <p>Durable IF-MIB interface identity across index shifts, bidirectional counters, errors/discards, physical LLDP links, and site-aware transitive suppression.</p>
       </div>
-      <div class="panel-actions" style="gap:8px;flex-wrap:wrap">
-        <CustomSelect v-model="selectedDeviceId" compact min-width="220px" :options="deviceOptions" />
+      <div class="panel-actions">
+        <CustomSelect v-model="selectedDeviceId" compact min-width="195px" :options="deviceOptions" />
         <button v-if="canManageDevices && selectedDeviceId !== 'all'" class="signal-button compact" :disabled="pollingId === selectedDeviceId" @click="pollDevice(selectedDeviceId)">
           {{ pollingId ? 'Polling...' : 'Poll SNMP & LLDP' }}
         </button>

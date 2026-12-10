@@ -392,7 +392,7 @@ onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
             <label>Auto-Refresh (seconds) <input type="number" min="5" v-model.number="activeBoard.refresh_seconds" /></label>
             <label>Background Image URL (Optional) <input v-model="activeBoard.background_url" placeholder="https://..." /></label>
             <div style="display:flex;align-items:flex-end">
-              <label class="rp-toggle-box" style="width:100%">
+              <label class="rp-toggle-box" style="width:100%;height:40px;margin-top:6px">
                 <input type="checkbox" v-model="activeBoard.is_public" />
                 <span>Publish Publicly (IP/Secrets Redacted)</span>
               </label>

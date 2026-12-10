@@ -1477,6 +1477,10 @@ async function saveCurrentAsTemplate() {
 }
 
 async function loadTickets() {
+  if (!currentUser.value?.permissions?.view_logs) {
+    incidentTickets.value = []
+    return
+  }
   try {
     const res = await fetch('/api/tickets')
     if (res.ok) incidentTickets.value = await res.json()
@@ -2044,8 +2048,14 @@ function updateChartMetrics() {
   append(latencyData, currentLat)
   if (latencyData.value.length === 1) latencyData.value.push(currentLat)
 
-  const allUp = devices.value.every(d => deviceAggregateState(d) === 'up')
-  append(uptimeHistory, allUp)
+  const evaluated = devices.value.filter(d => {
+    const st = deviceAggregateState(d)
+    return st !== 'paused' && st !== 'checking'
+  })
+  if (evaluated.length) {
+    const allUp = evaluated.every(d => deviceAggregateState(d) === 'up')
+    append(uptimeHistory, allUp)
+  }
 }
 
 const categoryStats = computed(() => {
@@ -2411,19 +2421,22 @@ const selectedDeviceGraphPoints = computed(() => {
       up: Array.from({ length: 12 }, () => deviceAggregateState(dev) === 'down' ? 0 : 100)
     }
   }
+  const bw = recent.map(l => parseFloat(String(l.bandwidth || '0')) || 0)
+  const up = recent.map(l => l.down ? 0 : 100)
   return {
-    bw: recent.map(l => parseFloat(String(l.bandwidth || '0')) || 0),
-    up: recent.map(l => l.down ? 0 : 100)
+    bw: bw.length === 1 ? [bw[0], bw[0]] : bw,
+    up: up.length === 1 ? [up[0], up[0]] : up
   }
 })
 
 function buildMiniPolyline(vals, maxVal) {
-  if (!vals.length) return '0,130'
-  const max = Math.max(1, maxVal || Math.max(...vals))
+  if (!vals.length) return '32,126 512,126'
+  const pts = vals.length === 1 ? [vals[0], vals[0]] : vals
+  const max = Math.max(1, maxVal || Math.max(...pts))
   const w = 480
   const h = 110
-  return vals.map((v, i) => {
-    const x = vals.length === 1 ? 0 : Math.round((i / (vals.length - 1)) * w) + 32
+  return pts.map((v, i) => {
+    const x = Math.round((i / Math.max(1, pts.length - 1)) * w) + 32
     const y = Math.round(126 - (Math.min(max, Math.max(0, v)) / max) * h)
     return `${x},${y}`
   }).join(' ')
@@ -2766,6 +2779,10 @@ async function loadDevices() {
 }
 
 async function loadLogs() {
+  if (!currentUser.value?.permissions?.view_logs) {
+    logs.value = []
+    return
+  }
   try {
     const response = await fetch('/logs_json', { headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error()
@@ -2843,6 +2860,12 @@ async function login() {
       loginForm.password = ''
       await loadDevices()
       await loadUsers()
+      loadSiteSettings()
+      loadDeviceGroups()
+      loadRemoteProbes()
+      loadNotifications()
+      loadSystemInfo()
+      loadDashboardExtras()
       go('dashboard')
       return
     } else {
@@ -3799,7 +3822,7 @@ onBeforeUnmount(() => {
                         <span>{{ cat.online }}/{{ cat.count }} online ({{ cat.healthPct }}%)</span>
                       </div>
                       <div class="cat-bar">
-                        <i :style="{ width: `${cat.healthPct}%`, background: cat.healthPct === 100 ? 'var(--accent)' : cat.healthPct >= 50 ? '#f59e0b' : 'var(--danger)' }"></i>
+                        <i :style="{ width: `${cat.healthPct}%`, background: cat.healthPct === 100 ? 'var(--green)' : cat.healthPct >= 50 ? '#f59e0b' : 'var(--danger)' }"></i>
                       </div>
                     </div>
                     <div v-if="!categoryStats.length" class="empty-inline">No categories configured yet.</div>
@@ -4292,10 +4315,13 @@ onBeforeUnmount(() => {
                             </template>
                             <template v-else>
                               <svg viewBox="0 0 540 150" class="svg-chart">
-                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
-                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
-                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))} 512,126`" class="chart-area-primary" />
+                                <line x1="36" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="36" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="36" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <text x="30" y="20" class="chart-y-label">{{ Math.max(20, ...selectedDeviceGraphPoints.bw) }}</text>
+                                <text x="30" y="75" class="chart-y-label">{{ Math.round(Math.max(20, ...selectedDeviceGraphPoints.bw) / 2) }}</text>
+                                <text x="30" y="129" class="chart-y-label">0</text>
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`36,126 ${buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))} 512,126`" class="chart-area-primary" />
                                 <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.bw, Math.max(20, ...selectedDeviceGraphPoints.bw))" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
                               </svg>
                             </template>
@@ -4312,10 +4338,13 @@ onBeforeUnmount(() => {
                             </template>
                             <template v-else>
                               <svg viewBox="0 0 540 150" class="svg-chart">
-                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
-                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
-                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${buildMiniPolyline(selectedDeviceGraphPoints.up, 100)} 512,126`" class="chart-area-blue" />
+                                <line x1="36" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="36" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="36" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <text x="30" y="20" class="chart-y-label">100%</text>
+                                <text x="30" y="75" class="chart-y-label">50%</text>
+                                <text x="30" y="129" class="chart-y-label">0%</text>
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`36,126 ${buildMiniPolyline(selectedDeviceGraphPoints.up, 100)} 512,126`" class="chart-area-blue" />
                                 <polyline :points="buildMiniPolyline(selectedDeviceGraphPoints.up, 100)" fill="none" stroke="var(--blue)" stroke-width="2.2" stroke-linejoin="round" />
                               </svg>
                             </template>
@@ -4335,10 +4364,12 @@ onBeforeUnmount(() => {
                             </template>
                             <template v-else>
                               <svg viewBox="0 0 540 150" class="svg-chart">
-                                <line x1="32" y1="16" x2="512" y2="16" class="chart-grid-line" />
-                                <line x1="32" y1="71" x2="512" y2="71" class="chart-grid-line" />
-                                <line x1="32" y1="126" x2="512" y2="126" class="chart-axis-line" />
-                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`32,126 ${ch.polyline} 512,126`" class="chart-area-primary" />
+                                <line x1="36" y1="16" x2="512" y2="16" class="chart-grid-line" />
+                                <line x1="36" y1="71" x2="512" y2="71" class="chart-grid-line" />
+                                <line x1="36" y1="126" x2="512" y2="126" class="chart-axis-line" />
+                                <text x="30" y="20" class="chart-y-label">{{ ch.max }}</text>
+                                <text x="30" y="129" class="chart-y-label">{{ ch.min }}</text>
+                                <polygon v-if="userSettings.graphStyle === 'Area'" :points="`36,126 ${ch.polyline} 512,126`" class="chart-area-primary" />
                                 <polyline :points="ch.polyline" fill="none" stroke="var(--lime)" stroke-width="2.2" stroke-linejoin="round" />
                               </svg>
                             </template>
@@ -4708,7 +4739,7 @@ onBeforeUnmount(() => {
               </div>
 
               <section class="table-tools">
-                <label><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.0.2.8/30 — leave blank to auto-detect)" /></label>
+                <label style="flex:1;max-width:480px"><Search :size="15" /><input v-model="scanSubnet" placeholder="Target Subnet CIDR (e.g. 192.0.2.8/30 — leave blank to auto-detect)" /></label>
                 <div style="display:flex;gap:8px">
                   <button class="active" :disabled="scanningNetwork" @click="runNetworkScan">{{ scanningNetwork ? 'Scanning...' : 'Run Scan' }}</button>
                   <button v-if="scanningNetwork" class="outline-button compact" @click="cancelNetworkScan">Cancel Scan</button>
@@ -4787,7 +4818,7 @@ onBeforeUnmount(() => {
                 <article class="panel span-6">
                   <div class="panel-title"><div><small>INTERFACES</small><h2>Network Adapters</h2></div><span>HW STATE</span></div>
                   <div class="device-list" style="margin-top:8px">
-                    <div v-if="!systemTelemetry.network_interfaces || !systemTelemetry.network_interfaces.length" style="padding:20px;color:var(--muted);text-align:center">Loading interface data...</div>
+                    <p v-if="!systemTelemetry.network_interfaces || !systemTelemetry.network_interfaces.length" class="empty-inline" style="text-align:center">{{ systemTelemetry.hostname ? 'No active network adapters detected.' : 'Loading interface data...' }}</p>
                     <div v-for="iface in systemTelemetry.network_interfaces" :key="iface.name">
                       <div class="device-icon"><Network :size="16" /></div>
                       <div><strong>{{ iface.name }} · {{ iface.ip }}</strong><small>MAC: {{ iface.mac || '—' }}</small></div>
@@ -5054,8 +5085,8 @@ onBeforeUnmount(() => {
                       <span class="mono">{{ dev.total_checks }}</span>
                       <span class="mono"><b style="color:var(--lime)">{{ dev.passed_checks }}</b> / <b :style="{color: dev.failed_checks > 0 ? 'var(--danger)' : 'var(--muted)'}">{{ dev.failed_checks }}</b></span>
                       <span style="display:flex;align-items:center;gap:8px;">
-                        <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct ?? 0}%`, background: dev.uptime_pct == null ? 'var(--muted)' : dev.uptime_pct >= 99 ? 'var(--lime)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
-                        <b class="mono">{{ dev.uptime_pct == null ? 'Insufficient data' : dev.uptime_pct + '%' }}</b>
+                        <div class="cat-bar" style="flex:1;min-width:52px;"><i :style="{ width: `${dev.uptime_pct ?? 0}%`, background: dev.uptime_pct == null ? 'var(--muted)' : dev.uptime_pct >= 99 ? 'var(--green)' : dev.uptime_pct >= 80 ? '#f59e0b' : 'var(--danger)' }"></i></div>
+                        <b class="mono" style="white-space:nowrap">{{ dev.uptime_pct == null ? 'Insufficient data' : dev.uptime_pct + '%' }}</b>
                       </span>
                       <span class="mono">{{ dev.avg_bandwidth_mbps != null ? `${dev.avg_bandwidth_mbps} Mbps` : 'No readings' }}</span>
                       <span class="mono">{{ dev.last_checked }}</span>
@@ -5241,6 +5272,7 @@ onBeforeUnmount(() => {
                 :devices="devices"
                 :can-manage-devices="Boolean(currentUser?.permissions?.manage_devices)"
                 :can-manage-settings="Boolean(currentUser?.permissions?.manage_settings)"
+                :can-view-logs="Boolean(currentUser?.permissions?.view_logs)"
                 @flash="flash"
               />
             </template>

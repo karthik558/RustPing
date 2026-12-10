@@ -93,7 +93,10 @@ async function loadIpam() {
 }
 
 async function addSubnet() {
-  if (!subName.value.trim() || !subCidr.value.trim()) return
+  if (!subName.value.trim() || !subCidr.value.trim()) {
+    emit('flash', 'Subnet name and CIDR are required.')
+    return
+  }
   const r = await fetch('/api/ipam/subnets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -116,11 +119,19 @@ async function addSubnet() {
 
 async function deleteSubnet(id) {
   const r = await fetch(`/api/ipam/subnets/${encodeURIComponent(id)}`, { method: 'DELETE' })
-  if (r.ok) await loadIpam()
+  if (r.ok) {
+    emit('flash', 'IPAM subnet removed')
+    await loadIpam()
+  } else {
+    emit('flash', 'Failed to delete subnet')
+  }
 }
 
 async function addLease() {
-  if (!selectedSubnetId.value || !leaseIp.value.trim()) return
+  if (!selectedSubnetId.value || !leaseIp.value.trim()) {
+    emit('flash', 'Select a subnet and enter an IP address.')
+    return
+  }
   const r = await fetch('/api/ipam/leases', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -160,7 +171,10 @@ async function loadConfigs() {
 }
 
 async function captureConfig() {
-  if (!cfgDeviceId.value) return
+  if (!cfgDeviceId.value) {
+    emit('flash', 'Select a device first.')
+    return
+  }
   const r = await fetch('/api/configs/capture', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -174,13 +188,23 @@ async function captureConfig() {
     cfgRaw.value = ''
     emit('flash', 'Config revision captured & secrets redacted')
     await loadConfigs()
+  } else {
+    const err = await r.json().catch(() => ({}))
+    emit('flash', err.error || 'Failed to capture configuration revision')
   }
 }
 
 async function runDiff() {
-  if (!diffLeftId.value || !diffRightId.value) return
+  if (!diffLeftId.value || !diffRightId.value) {
+    emit('flash', 'Select two configuration revisions to compare.')
+    return
+  }
   const r = await fetch(`/api/configs/diff?left_id=${encodeURIComponent(diffLeftId.value)}&right_id=${encodeURIComponent(diffRightId.value)}`)
-  if (r.ok) diffResult.value = await r.json()
+  if (r.ok) {
+    diffResult.value = await r.json()
+  } else {
+    emit('flash', 'Failed to compute configuration diff')
+  }
 }
 
 async function loadEndpoints() {
@@ -217,6 +241,9 @@ async function syncEndpoint(id) {
     const res = await r.json()
     emit('flash', `Endpoint sync: ${res.status} (${res.links_synced || 0} devices)`)
     await loadEndpoints()
+  } else {
+    const err = await r.json().catch(() => ({}))
+    emit('flash', err.error || 'Endpoint synchronization failed')
   }
 }
 

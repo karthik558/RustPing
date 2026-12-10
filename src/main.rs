@@ -2118,332 +2118,298 @@ async fn send_test_email(
     }
 }
 
-/// GET /system_info — returns real OS-level hardware telemetry
+/// GET /system_info — returns real OS-level hardware telemetry concurrently
 #[get("/system_info")]
 async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
     use tokio::process::Command;
 
-    // --- Hostname ---
-    let hostname = Command::new("hostname")
-        .output()
-        .await
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    // --- OS Name & Version ---
-    let (os_name, os_version, os_type) = if cfg!(target_os = "macos") {
-        let name = Command::new("sw_vers")
-            .arg("-productName")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or("macOS".to_string())
-            .trim()
-            .to_string();
-        let version = Command::new("sw_vers")
-            .arg("-productVersion")
+    let hostname_fut = async {
+        Command::new("hostname")
             .output()
             .await
             .ok()
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .unwrap_or_default()
             .trim()
-            .to_string();
-        (name, version, "macOS".to_string())
-    } else if cfg!(target_os = "linux") {
-        let mut name = "Linux".to_string();
-        let mut version = String::new();
-        if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
-            for line in content.lines() {
-                if line.starts_with("PRETTY_NAME=") {
-                    name = line
-                        .trim_start_matches("PRETTY_NAME=")
-                        .trim_matches('"')
-                        .to_string();
-                }
-                if line.starts_with("VERSION_ID=") {
-                    version = line
-                        .trim_start_matches("VERSION_ID=")
-                        .trim_matches('"')
-                        .to_string();
-                }
-            }
-        }
-        (name, version, "Linux".to_string())
-    } else {
-        (
-            "Windows".to_string(),
-            "10+".to_string(),
-            "Windows".to_string(),
-        )
+            .to_string()
     };
 
-    // --- CPU info ---
-    let (cpu_brand, cpu_cores, cpu_percent) = if cfg!(target_os = "macos") {
-        let brand = Command::new("sysctl")
-            .arg("-n")
-            .arg("machdep.cpu.brand_string")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let cores_str = Command::new("sysctl")
-            .arg("-n")
-            .arg("hw.logicalcpu")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or("4".to_string())
-            .trim()
-            .to_string();
-        let cores: u32 = cores_str.parse().unwrap_or(4);
-        // macOS CPU usage via top
-        let usage_out = Command::new("sh")
-            .arg("-c")
-            .arg("top -l 1 -s 0 | grep 'CPU usage' | awk '{print $3}' | tr -d '%'")
-            .output()
-            .await;
-        let cpu_pct: f64 = usage_out
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0.0);
-        (brand, cores, cpu_pct)
-    } else {
-        let brand = Command::new("sh")
-            .arg("-c")
-            .arg("grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let cores_str = Command::new("nproc")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or("4".to_string())
-            .trim()
-            .to_string();
-        let cores: u32 = cores_str.parse().unwrap_or(4);
-        let usage_out = Command::new("sh")
-            .arg("-c")
-            .arg("top -bn1 | grep 'Cpu(s)' | awk '{print $2}' | tr -d '%us,'")
-            .output()
-            .await;
-        let cpu_pct: f64 = usage_out
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0.0);
-        (brand, cores, cpu_pct)
-    };
-
-    // --- RAM ---
-    let (ram_total_mb, ram_used_mb) = if cfg!(target_os = "macos") {
-        let total_bytes_str = Command::new("sysctl")
-            .arg("-n")
-            .arg("hw.memsize")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .unwrap_or("0".to_string())
-            .trim()
-            .to_string();
-        let total_mb = total_bytes_str.parse::<u64>().unwrap_or(0) / 1024 / 1024;
-        // Get used via vm_stat
-        let vm_out = Command::new("vm_stat").output().await;
-        let used_mb = if let Ok(out) = vm_out {
-            let s = String::from_utf8_lossy(&out.stdout);
-            let mut pages_active: u64 = 0;
-            let mut pages_wired: u64 = 0;
-            let mut pages_compressed: u64 = 0;
-            for line in s.lines() {
-                if line.contains("Pages active") {
-                    pages_active = line
-                        .split(':')
-                        .nth(1)
-                        .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                        .unwrap_or(0);
-                } else if line.contains("Pages wired down") {
-                    pages_wired = line
-                        .split(':')
-                        .nth(1)
-                        .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                        .unwrap_or(0);
-                } else if line.contains("Pages occupied by compressor") {
-                    pages_compressed = line
-                        .split(':')
-                        .nth(1)
-                        .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
-                        .unwrap_or(0);
-                }
-            }
-            (pages_active + pages_wired + pages_compressed) * 4096 / 1024 / 1024
-        } else {
-            0
-        };
-        (total_mb, used_mb)
-    } else {
-        let mem_out = Command::new("free").arg("-m").output().await;
-        let (total_mb, used_mb) = if let Ok(out) = mem_out {
-            let s = String::from_utf8_lossy(&out.stdout);
-            let mem_line = s.lines().nth(1).unwrap_or("");
-            let parts: Vec<&str> = mem_line.split_whitespace().collect();
-            let total = parts.get(1).and_then(|v| v.parse().ok()).unwrap_or(0u64);
-            let used = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(0u64);
-            (total, used)
-        } else {
-            (8192, 4096)
-        };
-        (total_mb, used_mb)
-    };
-
-    let ram_total_gb = (ram_total_mb as f64) / 1024.0;
-    let ram_used_gb = (ram_used_mb as f64) / 1024.0;
-    let ram_percent = if ram_total_mb > 0 {
-        (ram_used_mb as f64 / ram_total_mb as f64 * 100.0).round()
-    } else {
-        0.0
-    };
-
-    // --- Disk ---
-    let df_out = Command::new("df").arg("-H").output().await;
-    let mut disks: Vec<serde_json::Value> = vec![];
-    if let Ok(out) = df_out {
-        let s = String::from_utf8_lossy(&out.stdout);
-        for line in s.lines().skip(1) {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 6 {
-                let fs = parts[0];
-                let total = parts[1];
-                let used = parts[2];
-                let mount = parts[parts.len() - 1];
-                if fs.starts_with('/') || mount.starts_with('/') {
-                    let pct_str = parts.get(4).unwrap_or(&"0%").trim_end_matches('%');
-                    let pct: f64 = pct_str.parse().unwrap_or(0.0);
-                    disks.push(json!({
-                        "mount": mount,
-                        "label": format!("{} ({})", mount, fs.split('/').last().unwrap_or(fs)),
-                        "total": total,
-                        "used": used,
-                        "percent": pct
-                    }));
-                }
-            }
-        }
-    }
-
-    // --- Thermal (no sudo ever) ---
-    // macOS: try `osx-cpu-temp` (brew install osx-cpu-temp) or `istats` (gem install iStats), else N/A
-    // Linux: read /sys/class/thermal directly (no root needed)
-    let thermal_celsius: f64 = if cfg!(target_os = "macos") {
-        // Try `osx-cpu-temp` (requires: brew install osx-cpu-temp)
-        let osx_temp = Command::new("osx-cpu-temp").output().await;
-        if let Ok(out) = osx_temp {
-            let s = String::from_utf8_lossy(&out.stdout);
-            // Output is like "60.2°C" or "60.2 C"
-            s.trim()
-                .trim_end_matches('C')
-                .trim_end_matches('°')
+    let os_fut = async {
+        if cfg!(target_os = "macos") {
+            let (name_out, ver_out) = tokio::join!(
+                Command::new("sw_vers").arg("-productName").output(),
+                Command::new("sw_vers").arg("-productVersion").output()
+            );
+            let name = name_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .unwrap_or_else(|| "macOS".to_string())
                 .trim()
-                .parse()
-                .unwrap_or(0.0)
+                .to_string();
+            let version = ver_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            (name, version, "macOS".to_string())
+        } else if cfg!(target_os = "linux") {
+            let mut name = "Linux".to_string();
+            let mut version = String::new();
+            if let Ok(content) = tokio::fs::read_to_string("/etc/os-release").await {
+                for line in content.lines() {
+                    if line.starts_with("PRETTY_NAME=") {
+                        name = line
+                            .trim_start_matches("PRETTY_NAME=")
+                            .trim_matches('"')
+                            .to_string();
+                    }
+                    if line.starts_with("VERSION_ID=") {
+                        version = line
+                            .trim_start_matches("VERSION_ID=")
+                            .trim_matches('"')
+                            .to_string();
+                    }
+                }
+            }
+            (name, version, "Linux".to_string())
         } else {
-            // Try `istats` (requires: sudo gem install iStats)
-            let istats = Command::new("sh").arg("-c")
-                .arg("istats cpu --no-graphs 2>/dev/null | grep 'CPU' | awk '{print $3}' | tr -d '°C'")
-                .output().await;
-            if let Ok(out) = istats {
+            (
+                "Windows".to_string(),
+                "10+".to_string(),
+                "Windows".to_string(),
+            )
+        }
+    };
+
+    let cpu_fut = async {
+        if cfg!(target_os = "macos") {
+            let (brand_out, cores_out, usage_out) = tokio::join!(
+                Command::new("sysctl").arg("-n").arg("machdep.cpu.brand_string").output(),
+                Command::new("sysctl").arg("-n").arg("hw.logicalcpu").output(),
+                Command::new("sh")
+                    .arg("-c")
+                    .arg("top -l 1 -s 0 | grep 'CPU usage' | awk '{print $3}' | tr -d '%'")
+                    .output()
+            );
+            let brand = brand_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let cores: u32 = cores_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(4);
+            let cpu_pct: f64 = usage_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0.0);
+            (brand, cores, cpu_pct)
+        } else {
+            let (brand_out, cores_out, usage_out) = tokio::join!(
+                Command::new("sh")
+                    .arg("-c")
+                    .arg("grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2")
+                    .output(),
+                Command::new("nproc").output(),
+                Command::new("sh")
+                    .arg("-c")
+                    .arg("top -bn1 | grep 'Cpu(s)' | awk '{print $2}' | tr -d '%us,'")
+                    .output()
+            );
+            let brand = brand_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let cores: u32 = cores_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(4);
+            let cpu_pct: f64 = usage_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0.0);
+            (brand, cores, cpu_pct)
+        }
+    };
+
+    let ram_fut = async {
+        if cfg!(target_os = "macos") {
+            let (mem_out, vm_out) = tokio::join!(
+                Command::new("sysctl").arg("-n").arg("hw.memsize").output(),
+                Command::new("vm_stat").output()
+            );
+            let total_mb = mem_out
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0)
+                / 1024
+                / 1024;
+            let used_mb = if let Ok(out) = vm_out {
                 let s = String::from_utf8_lossy(&out.stdout);
-                s.trim().parse().unwrap_or(0.0)
+                let mut page_size: u64 = 4096;
+                let mut pages_active: u64 = 0;
+                let mut pages_wired: u64 = 0;
+                let mut pages_compressed: u64 = 0;
+                for line in s.lines() {
+                    if let Some(rest) = line.split("page size of ").nth(1) {
+                        if let Some(ps) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                            page_size = ps;
+                        }
+                    } else if line.contains("Pages active") {
+                        pages_active = line
+                            .split(':')
+                            .nth(1)
+                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
+                            .unwrap_or(0);
+                    } else if line.contains("Pages wired down") {
+                        pages_wired = line
+                            .split(':')
+                            .nth(1)
+                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
+                            .unwrap_or(0);
+                    } else if line.contains("Pages occupied by compressor") {
+                        pages_compressed = line
+                            .split(':')
+                            .nth(1)
+                            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
+                            .unwrap_or(0);
+                    }
+                }
+                (pages_active + pages_wired + pages_compressed) * page_size / 1024 / 1024
             } else {
-                // No thermal tool available without root — return 0 (shown as N/A in UI)
+                0
+            };
+            (total_mb, used_mb)
+        } else {
+            let mem_out = Command::new("free").arg("-m").output().await;
+            if let Ok(out) = mem_out {
+                let s = String::from_utf8_lossy(&out.stdout);
+                let mem_line = s.lines().nth(1).unwrap_or("");
+                let parts: Vec<&str> = mem_line.split_whitespace().collect();
+                let total = parts.get(1).and_then(|v| v.parse().ok()).unwrap_or(0u64);
+                let used = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(0u64);
+                (total, used)
+            } else {
+                (8192, 4096)
+            }
+        }
+    };
+
+    let disks_fut = async {
+        let df_out = Command::new("df").arg("-H").output().await;
+        let mut disks: Vec<serde_json::Value> = vec![];
+        if let Ok(out) = df_out {
+            let s = String::from_utf8_lossy(&out.stdout);
+            for line in s.lines().skip(1) {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() >= 6 {
+                    let fs = parts[0];
+                    let total = parts[1];
+                    let used = parts[2];
+                    let mount = parts[parts.len() - 1];
+                    if fs.starts_with('/') || mount.starts_with('/') {
+                        let pct_str = parts.get(4).unwrap_or(&"0%").trim_end_matches('%');
+                        let pct: f64 = pct_str.parse().unwrap_or(0.0);
+                        disks.push(json!({
+                            "mount": mount,
+                            "label": format!("{} ({})", mount, fs.split('/').last().unwrap_or(fs)),
+                            "total": total,
+                            "used": used,
+                            "percent": pct
+                        }));
+                    }
+                }
+            }
+        }
+        disks
+    };
+
+    let thermal_fut = async {
+        let thermal_celsius: f64 = if cfg!(target_os = "macos") {
+            let osx_temp = Command::new("osx-cpu-temp").output().await;
+            if let Ok(out) = osx_temp {
+                let s = String::from_utf8_lossy(&out.stdout);
+                s.trim()
+                    .trim_end_matches('C')
+                    .trim_end_matches('°')
+                    .trim()
+                    .parse()
+                    .unwrap_or(0.0)
+            } else {
                 0.0
             }
-        }
-    } else {
-        // Linux: /sys/class/thermal is readable without root
-        Command::new("sh")
-            .arg("-c")
-            .arg("cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null")
-            .output()
-            .await
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.trim().parse::<f64>().ok())
-            .map(|v| v / 1000.0)
-            .unwrap_or(0.0)
-    };
-    let thermal_status = if thermal_celsius == 0.0 {
-        "N/A (install osx-cpu-temp)".to_string()
-    } else if thermal_celsius < 50.0 {
-        "Optimal".to_string()
-    } else if thermal_celsius < 80.0 {
-        "Warm".to_string()
-    } else {
-        "Hot".to_string()
+        } else {
+            tokio::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
+                .await
+                .ok()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|v| v / 1000.0)
+                .unwrap_or(0.0)
+        };
+        let thermal_status = if thermal_celsius == 0.0 {
+            "N/A (install osx-cpu-temp)".to_string()
+        } else if thermal_celsius < 50.0 {
+            "Optimal".to_string()
+        } else if thermal_celsius < 80.0 {
+            "Warm".to_string()
+        } else {
+            "Hot".to_string()
+        };
+        (thermal_celsius, thermal_status)
     };
 
-    // --- Network Interfaces ---
-    let mut ifaces: Vec<serde_json::Value> = vec![];
-    if cfg!(target_os = "macos") {
-        let if_out = Command::new("ifconfig").output().await;
-        if let Ok(out) = if_out {
-            let s = String::from_utf8_lossy(&out.stdout);
-            let mut current_if = String::new();
-            let mut current_ip = String::new();
-            let mut current_mac = String::new();
-            for line in s.lines() {
-                if !line.starts_with('\t') && !line.starts_with(' ') && line.contains(':') {
-                    if !current_if.is_empty() && (!current_ip.is_empty() || !current_mac.is_empty())
-                    {
-                        ifaces.push(json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}));
+    let ifaces_fut = async {
+        let mut ifaces: Vec<serde_json::Value> = vec![];
+        if cfg!(target_os = "macos") {
+            if let Ok(out) = Command::new("ifconfig").output().await {
+                let s = String::from_utf8_lossy(&out.stdout);
+                let mut current_if = String::new();
+                let mut current_ip = String::new();
+                let mut current_mac = String::new();
+                for line in s.lines() {
+                    if !line.starts_with('\t') && !line.starts_with(' ') && line.contains(':') {
+                        if !current_if.is_empty() && (!current_ip.is_empty() || !current_mac.is_empty()) {
+                            ifaces.push(json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}));
+                        }
+                        current_if = line.split(':').next().unwrap_or("").to_string();
+                        current_ip = String::new();
+                        current_mac = String::new();
+                    } else if line.trim_start().starts_with("inet ") && !line.contains("inet6") {
+                        current_ip = line
+                            .trim_start()
+                            .trim_start_matches("inet ")
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                    } else if line.trim_start().starts_with("ether ") {
+                        current_mac = line
+                            .trim_start()
+                            .trim_start_matches("ether ")
+                            .trim()
+                            .to_string();
                     }
-                    current_if = line.split(':').next().unwrap_or("").to_string();
-                    current_ip = String::new();
-                    current_mac = String::new();
-                } else if line.trim_start().starts_with("inet ") && !line.contains("inet6") {
-                    current_ip = line
-                        .trim_start()
-                        .trim_start_matches("inet ")
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
-                } else if line.trim_start().starts_with("ether ") {
-                    current_mac = line
-                        .trim_start()
-                        .trim_start_matches("ether ")
-                        .trim()
-                        .to_string();
+                }
+                if !current_if.is_empty() {
+                    ifaces.push(json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}));
                 }
             }
-            if !current_if.is_empty() {
-                ifaces.push(
-                    json!({"name": current_if, "ip": current_ip, "mac": current_mac, "speed": "—"}),
-                );
-            }
-        }
-    } else {
-        let ip_out = Command::new("sh")
+        } else if let Ok(out) = Command::new("sh")
             .arg("-c")
             .arg("ip addr show 2>/dev/null | grep -E '^[0-9]+:|inet '")
             .output()
-            .await;
-        if let Ok(out) = ip_out {
+            .await
+        {
             let s = String::from_utf8_lossy(&out.stdout);
             let mut name = String::new();
             for line in s.lines() {
@@ -2461,25 +2427,51 @@ async fn get_system_info(_auth: Auth) -> Json<serde_json::Value> {
                 }
             }
         }
-    }
-    ifaces.dedup_by(|a, b| a["name"] == b["name"]);
-    let ifaces_filtered: Vec<_> = ifaces
-        .into_iter()
-        .filter(|i| {
-            let ip = i["ip"].as_str().unwrap_or("");
-            !ip.is_empty()
-        })
-        .collect();
+        ifaces.dedup_by(|a, b| a["name"] == b["name"]);
+        ifaces
+            .into_iter()
+            .filter(|i| !i["ip"].as_str().unwrap_or("").is_empty())
+            .collect::<Vec<_>>()
+    };
 
-    // --- Uptime ---
-    let uptime_str = Command::new("uptime")
-        .output()
-        .await
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let uptime_fut = async {
+        Command::new("uptime")
+            .output()
+            .await
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+
+    let (
+        hostname,
+        (os_name, os_version, os_type),
+        (cpu_brand, cpu_cores, cpu_percent),
+        (ram_total_mb, ram_used_mb),
+        disks,
+        (thermal_celsius, thermal_status),
+        ifaces_filtered,
+        uptime_str,
+    ) = tokio::join!(
+        hostname_fut,
+        os_fut,
+        cpu_fut,
+        ram_fut,
+        disks_fut,
+        thermal_fut,
+        ifaces_fut,
+        uptime_fut
+    );
+
+    let ram_total_gb = (ram_total_mb as f64) / 1024.0;
+    let ram_used_gb = (ram_used_mb as f64) / 1024.0;
+    let ram_percent = if ram_total_mb > 0 {
+        (ram_used_mb as f64 / ram_total_mb as f64 * 100.0).round()
+    } else {
+        0.0
+    };
 
     Json(json!({
         "hostname": hostname,
@@ -6799,29 +6791,89 @@ async fn probe_single_device_api(
     let mut any_down = false;
     let mut ping_msg = "N/A".to_string();
     let mut http_msg = "N/A".to_string();
+    let mut ping_status_opt: Option<String> = None;
+    let mut port_status_opt: Option<String> = None;
+    let mut http_status_opt: Option<String> = None;
+    let mut ssl_status_opt: Option<String> = None;
+    let mut dns_status_opt: Option<String> = None;
+    let mut db_status_opt: Option<String> = None;
+    let mut ssh_status_opt: Option<String> = None;
+    let mut smtp_status_opt: Option<String> = None;
+    let mut ntp_status_opt: Option<String> = None;
+    let mut ftp_status_opt: Option<String> = None;
+    let mut jitter_status_opt: Option<String> = None;
+    let mut http_lat_opt: Option<String> = None;
+    let mut pkt_loss_opt: Option<String> = None;
+    let mut cpu_load_opt: Option<String> = None;
+    let mut disk_space_opt: Option<String> = None;
+    let mut ws_status_opt: Option<String> = None;
     let mut bw_mbps: Option<f64> = None;
+    let mut sensor_readings = dev.sensor_readings.clone();
 
     let mut results = Vec::with_capacity(results_raw.len());
     for (probe, key) in results_raw {
         match probe.status {
-            sensor_lab::ProbeStatus::Up | sensor_lab::ProbeStatus::Warning => any_up = true,
+            sensor_lab::ProbeStatus::Up => any_up = true,
+            sensor_lab::ProbeStatus::Warning => any_up = true,
             sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable => any_down = true,
             _ => {}
         }
-        if key == "core:Ping" {
-            ping_msg = if matches!(probe.status, sensor_lab::ProbeStatus::Up | sensor_lab::ProbeStatus::Warning) {
-                "Up".into()
-            } else {
-                "Down".into()
-            };
+        let first_ch_str = probe
+            .channels
+            .first()
+            .map(|c| format!("{} {}", c.value, c.unit).trim().to_string())
+            .filter(|s| !s.is_empty());
+        let reading_text = match probe.status {
+            sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable => {
+                format!("Down · {}", probe.summary)
+            }
+            sensor_lab::ProbeStatus::Warning => format!("Warning · {}", probe.summary),
+            _ => first_ch_str
+                .clone()
+                .map(|m| format!("Up · {m}"))
+                .unwrap_or_else(|| format!("Up · {}", probe.summary)),
+        };
+        sensor_readings.insert(key.clone(), reading_text.clone());
+
+        match key.as_str() {
+            "core:Ping" => {
+                ping_msg = if matches!(probe.status, sensor_lab::ProbeStatus::Up | sensor_lab::ProbeStatus::Warning) {
+                    "Up".into()
+                } else {
+                    "Down".into()
+                };
+                let ping_reading = if matches!(probe.status, sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable) {
+                    reading_text.clone()
+                } else {
+                    format!("{} ms", probe.latency_ms)
+                };
+                ping_status_opt = Some(ping_reading);
+            }
+            "core:Http" | "core:Https" => {
+                http_msg = if matches!(probe.status, sensor_lab::ProbeStatus::Up | sensor_lab::ProbeStatus::Warning) {
+                    "Up".into()
+                } else {
+                    "Down".into()
+                };
+                http_status_opt = Some(reading_text.clone());
+            }
+            "core:Port" => port_status_opt = Some(reading_text.clone()),
+            "core:SslCert" => ssl_status_opt = Some(reading_text.clone()),
+            "core:Dns" => dns_status_opt = Some(reading_text.clone()),
+            "core:Database" => db_status_opt = Some(reading_text.clone()),
+            "core:Ssh" => ssh_status_opt = Some(reading_text.clone()),
+            "core:Smtp" => smtp_status_opt = Some(reading_text.clone()),
+            "core:Ntp" => ntp_status_opt = Some(reading_text.clone()),
+            "core:Ftp" => ftp_status_opt = Some(reading_text.clone()),
+            "core:Jitter" => jitter_status_opt = Some(reading_text.clone()),
+            "core:HttpLatency" => http_lat_opt = Some(reading_text.clone()),
+            "core:PacketLoss" => pkt_loss_opt = Some(reading_text.clone()),
+            "core:CpuLoad" => cpu_load_opt = Some(reading_text.clone()),
+            "core:DiskSpace" => disk_space_opt = Some(reading_text.clone()),
+            "core:WebSocket" => ws_status_opt = Some(reading_text.clone()),
+            _ => {}
         }
-        if matches!(key.as_str(), "core:Http" | "core:Https") {
-            http_msg = if matches!(probe.status, sensor_lab::ProbeStatus::Up | sensor_lab::ProbeStatus::Warning) {
-                "Up".into()
-            } else {
-                "Down".into()
-            };
-        }
+
         for ch in &probe.channels {
             if let Some(v) = ch.numeric_value {
                 let st = if matches!(probe.status, sensor_lab::ProbeStatus::Down | sensor_lab::ProbeStatus::Unreachable) {
@@ -6838,7 +6890,7 @@ async fn probe_single_device_api(
                     st,
                     &ts_iso,
                 );
-                if key == "core:Bandwidth" && ch.unit.to_ascii_lowercase().contains("mbps") {
+                if matches!(key.as_str(), "core:Bandwidth" | "core:Snmp") && ch.unit.to_ascii_lowercase().contains("mbps") {
                     bw_mbps = Some(v);
                 }
             }
@@ -6848,15 +6900,85 @@ async fn probe_single_device_api(
         results.push(val);
     }
 
-    if !results.is_empty() {
+    let mut applied_health: Option<String> = None;
+    if !results.is_empty() && !dev.paused {
         let health = if any_down && !any_up {
             "Down"
-        } else if any_down || dev.health_status.as_deref() == Some("Warning") {
+        } else if any_down || matches!(dev.health_status.as_deref(), Some("Warning")) {
             "Warning"
         } else {
             "Up"
         };
+        applied_health = Some(health.to_string());
         let bw_str = bw_mbps.map_or_else(|| "N/A".into(), |b| format!("{b:.2} Mbps"));
+        let final_ping = ping_status_opt.as_deref().or(dev.ping_status.as_deref());
+        let final_http = http_status_opt.as_deref().or(dev.http_status.as_deref());
+        let final_bw = bw_mbps.or(dev.bandwidth_usage);
+        let final_ssl = ssl_status_opt.as_deref().or(dev.ssl_status.as_deref());
+        let final_dns = dns_status_opt.as_deref().or(dev.dns_status.as_deref());
+        let final_db = db_status_opt.as_deref().or(dev.db_status.as_deref());
+        let final_ssh = ssh_status_opt.as_deref().or(dev.ssh_status.as_deref());
+        let final_smtp = smtp_status_opt.as_deref().or(dev.smtp_status.as_deref());
+        let final_ntp = ntp_status_opt.as_deref().or(dev.ntp_status.as_deref());
+        let final_ftp = ftp_status_opt.as_deref().or(dev.ftp_status.as_deref());
+        let final_jitter = jitter_status_opt.as_deref().or(dev.jitter_status.as_deref());
+        let final_http_lat = http_lat_opt.as_deref().or(dev.http_latency.as_deref());
+        let final_pkt = pkt_loss_opt.as_deref().or(dev.packet_loss.as_deref());
+        let final_cpu = cpu_load_opt.as_deref().or(dev.cpu_load.as_deref());
+        let final_disk = disk_space_opt.as_deref().or(dev.disk_space.as_deref());
+        let final_ws = ws_status_opt.as_deref().or(dev.ws_status.as_deref());
+        let final_port = port_status_opt.as_deref().or(dev.port_status.as_deref());
+
+        let _ = db.update_device_statuses(
+            id,
+            final_ping,
+            final_http,
+            final_bw,
+            final_ssl,
+            final_dns,
+            final_db,
+            final_ssh,
+            final_smtp,
+            final_ntp,
+            final_ftp,
+            final_jitter,
+            final_http_lat,
+            final_pkt,
+            final_cpu,
+            final_disk,
+            final_ws,
+            final_port,
+            health,
+            &sensor_readings,
+        );
+        {
+            let mut locked = devices.lock().await;
+            if let Some(live_dev) = locked.iter_mut().find(|d| d.id.as_deref() == Some(id)) {
+                live_dev.health_status = Some(health.to_string());
+                if let Some(v) = ping_status_opt { live_dev.ping_status = Some(v); }
+                if let Some(v) = http_status_opt { live_dev.http_status = Some(v); }
+                if let Some(v) = bw_mbps { live_dev.bandwidth_usage = Some(v); }
+                if let Some(v) = ssl_status_opt { live_dev.ssl_status = Some(v); }
+                if let Some(v) = dns_status_opt { live_dev.dns_status = Some(v); }
+                if let Some(v) = db_status_opt { live_dev.db_status = Some(v); }
+                if let Some(v) = ssh_status_opt { live_dev.ssh_status = Some(v); }
+                if let Some(v) = smtp_status_opt { live_dev.smtp_status = Some(v); }
+                if let Some(v) = ntp_status_opt { live_dev.ntp_status = Some(v); }
+                if let Some(v) = ftp_status_opt { live_dev.ftp_status = Some(v); }
+                if let Some(v) = jitter_status_opt { live_dev.jitter_status = Some(v); }
+                if let Some(v) = http_lat_opt { live_dev.http_latency = Some(v); }
+                if let Some(v) = pkt_loss_opt { live_dev.packet_loss = Some(v); }
+                if let Some(v) = cpu_load_opt { live_dev.cpu_load = Some(v); }
+                if let Some(v) = disk_space_opt { live_dev.disk_space = Some(v); }
+                if let Some(v) = ws_status_opt { live_dev.ws_status = Some(v); }
+                if let Some(v) = port_status_opt { live_dev.port_status = Some(v); }
+                live_dev.sensor_readings = sensor_readings.clone();
+                live_dev.last_observing_probe = Some("local".to_string());
+                if live_dev.observing_site.is_none() {
+                    live_dev.observing_site = Some("central".to_string());
+                }
+            }
+        }
         let _ = db.add_sensor_log(
             dev.id.as_deref(),
             &dev.name,
@@ -6872,6 +6994,7 @@ async fn probe_single_device_api(
     Ok(Json(json!({
         "device_name": dev.name,
         "device_ip": dev.ip,
+        "health_status": applied_health,
         "count": results.len(),
         "results": results,
     })))
@@ -8623,6 +8746,45 @@ mod audit_tests {
         assert_eq!(got_app["nav_layout"], "Topbar");
         assert_eq!(got_app["accent_color"], "indigo");
         assert_eq!(got_app["graph_style"], "Line");
+
+        // 5. Scanning an individual device via POST /devices/<id>/probe persists health_status & sensor_readings immediately
+        let add_dev = client
+            .post("/devices")
+            .json(&json!({
+                "name": "probe-now-host",
+                "ip": "127.0.0.1",
+                "category": "Core",
+                "sensors": ["Ping"],
+                "prtg_sensors": []
+            }))
+            .dispatch()
+            .await;
+        assert_eq!(add_dev.status(), Status::Ok);
+        let devs_before: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
+        let dev_id = devs_before
+            .iter()
+            .find(|d| d["name"] == "probe-now-host")
+            .and_then(|d| d["id"].as_str())
+            .expect("created device id")
+            .to_string();
+        assert!(devs_before.iter().find(|d| d["name"] == "probe-now-host").unwrap()["health_status"].is_null());
+
+        let probe_res = client
+            .post(format!("/devices/{dev_id}/probe"))
+            .dispatch()
+            .await;
+        assert_eq!(probe_res.status(), Status::Ok);
+        let probe_body: serde_json::Value = probe_res.into_json().await.unwrap();
+        assert!(probe_body["health_status"].as_str().is_some());
+
+        let devs_after: Vec<serde_json::Value> = client.get("/devices").dispatch().await.into_json().await.unwrap();
+        let updated = devs_after.iter().find(|d| d["name"] == "probe-now-host").unwrap();
+        assert!(
+            matches!(updated["health_status"].as_str(), Some("Up") | Some("Warning") | Some("Down")),
+            "POST /devices/<id>/probe must update device health_status immediately, got: {:?}",
+            updated["health_status"]
+        );
+        assert!(updated["sensor_readings"]["core:Ping"].as_str().is_some());
     }
 
     #[rocket::async_test]

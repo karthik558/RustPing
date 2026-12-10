@@ -97,11 +97,19 @@ async function saveOidcProvider() {
 
 async function deleteOidc(id) {
   const r = await fetch(`/api/sso/oidc/providers/${encodeURIComponent(id)}`, { method: 'DELETE' })
-  if (r.ok) await loadAll()
+  if (r.ok) {
+    emit('flash', 'OIDC provider removed')
+    await loadAll()
+  } else {
+    emit('flash', 'Failed to remove OIDC provider')
+  }
 }
 
 async function createServiceId() {
-  if (!sName.value.trim()) return
+  if (!sName.value.trim()) {
+    emit('flash', 'Enter a service identity name.')
+    return
+  }
   const sites = sSitesCsv.value.split(',').map(s => s.trim()).filter(Boolean)
   const r = await fetch('/api/service-identities', {
     method: 'POST',
@@ -119,6 +127,8 @@ async function createServiceId() {
     sName.value = ''
     emit('flash', 'Service identity token issued — copy it now; it cannot be viewed again.')
     await loadAll()
+  } else {
+    emit('flash', 'Failed to issue service identity token')
   }
 }
 
@@ -128,12 +138,21 @@ async function toggleService(s) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled: !s.enabled })
   })
-  if (r.ok) await loadAll()
+  if (r.ok) {
+    await loadAll()
+  } else {
+    emit('flash', 'Failed to update service identity state')
+  }
 }
 
 async function deleteService(id) {
   const r = await fetch(`/api/service-identities/${encodeURIComponent(id)}`, { method: 'DELETE' })
-  if (r.ok) await loadAll()
+  if (r.ok) {
+    emit('flash', 'Service identity revoked')
+    await loadAll()
+  } else {
+    emit('flash', 'Failed to revoke service identity')
+  }
 }
 
 function downloadAudit(fmt) {
@@ -151,6 +170,8 @@ async function runBackup() {
   if (r.ok) {
     backupInfo.value = await r.json()
     emit('flash', `Verified backup created (${backupInfo.value.size_bytes} bytes)`)
+  } else {
+    emit('flash', 'SQLite backup verification failed')
   }
 }
 
@@ -165,6 +186,8 @@ async function runBenchmark() {
     if (r.ok) {
       benchMetrics.value = await r.json()
       emit('flash', 'Benchmark completed')
+    } else {
+      emit('flash', 'Benchmark execution failed')
     }
   } finally {
     benchRunning.value = false
