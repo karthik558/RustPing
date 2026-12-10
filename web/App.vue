@@ -1778,8 +1778,7 @@ const defaultSettings = {
   timeFormat: '24h',
   navLayout: 'Sidebar',
   accentColor: 'emerald',
-  bgStyle: 'midnight',
-  siteName: 'RustPing Console'
+  bgStyle: 'midnight'
 }
 const savedSettings = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
 const userSettings = reactive({ ...defaultSettings, ...savedSettings })
@@ -1791,8 +1790,7 @@ const draftSettings = reactive({
   timeFormat: userSettings.timeFormat || '24h',
   navLayout: userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar',
   accentColor: ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald',
-  bgStyle: SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight',
-  siteName: userSettings.siteName || 'RustPing Console'
+  bgStyle: SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
 })
 
 const previewingInterface = computed(() => route.value === 'settings')
@@ -1886,8 +1884,7 @@ const hasUnsavedSettings = computed(() => (
   draftSettings.timeFormat !== userSettings.timeFormat ||
   draftSettings.navLayout !== userSettings.navLayout ||
   draftSettings.accentColor !== userSettings.accentColor ||
-  draftSettings.bgStyle !== (userSettings.bgStyle || 'midnight') ||
-  (draftSettings.siteName || 'RustPing Console') !== (userSettings.siteName || 'RustPing Console')
+  draftSettings.bgStyle !== (userSettings.bgStyle || 'midnight')
 ))
 
 function syncDraftFromActive() {
@@ -1899,14 +1896,12 @@ function syncDraftFromActive() {
   draftSettings.navLayout = userSettings.navLayout === 'Topbar' ? 'Topbar' : 'Sidebar'
   draftSettings.accentColor = ACCENT_PRESETS.some(p => p.id === userSettings.accentColor) ? userSettings.accentColor : 'emerald'
   draftSettings.bgStyle = SURFACE_PRESETS.some(s => s.id === userSettings.bgStyle) ? userSettings.bgStyle : 'midnight'
-  draftSettings.siteName = userSettings.siteName || 'RustPing Console'
 }
 
 async function saveInterfaceSettings() {
   const next = {
     ...draftSettings,
-    refreshRate: Number(draftSettings.refreshRate),
-    siteName: (draftSettings.siteName || 'RustPing Console').trim() || 'RustPing Console'
+    refreshRate: Number(draftSettings.refreshRate)
   }
   const nextTheme = next.theme === 'Dark' ? 'dark' : 'light'
   if (currentUser.value?.permissions?.manage_settings) {
@@ -1919,8 +1914,7 @@ async function saveInterfaceSettings() {
         time_format: next.timeFormat,
         nav_layout: next.navLayout,
         accent_color: next.accentColor,
-        bg_style: next.bgStyle,
-        site_name: next.siteName
+        bg_style: next.bgStyle
       })
     } catch {
       flash('Could not save display and monitoring preferences.')
@@ -1929,7 +1923,6 @@ async function saveInterfaceSettings() {
   }
   theme.value = nextTheme
   Object.assign(userSettings, next)
-  draftSettings.siteName = next.siteName
   localStorage.setItem('rustping-theme', theme.value)
   localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
   flash('Display and monitoring preferences saved in database.')
@@ -1961,7 +1954,6 @@ async function loadSiteSettings() {
     if (data.nav_layout === 'Topbar' || data.nav_layout === 'Sidebar') userSettings.navLayout = data.nav_layout
     if (data.accent_color && ACCENT_PRESETS.some(p => p.id === data.accent_color)) userSettings.accentColor = data.accent_color
     if (data.bg_style && SURFACE_PRESETS.some(s => s.id === data.bg_style)) userSettings.bgStyle = data.bg_style
-    if (data.site_name) userSettings.siteName = data.site_name
     localStorage.setItem('rustping-settings', JSON.stringify(userSettings))
     syncDraftFromActive()
   } catch { /* ignore */ }
@@ -5798,10 +5790,6 @@ onBeforeUnmount(() => {
                         <button type="button" :class="{active: draftSettings.navLayout === 'Sidebar'}" @click="draftSettings.navLayout = 'Sidebar'">Sidebar</button>
                         <button type="button" :class="{active: draftSettings.navLayout === 'Topbar'}" @click="draftSettings.navLayout = 'Topbar'">Top Bar</button>
                       </div>
-                    </div>
-                    <div class="setting-item">
-                      <label for="setting-site-name">Instance Name</label>
-                      <input id="setting-site-name" v-model="draftSettings.siteName" placeholder="RustPing Console" style="width:100%" />
                     </div>
                     <div class="setting-item" style="flex:1 1 100%;">
                       <label>Accent Color</label>
