@@ -4,7 +4,7 @@
 
 use crate::alerts::parse_first_number;
 use crate::db::Database;
-use crate::email::{html_escape, EmailService};
+use crate::email::{html_escape, rustping_logo_data_uri, EmailService};
 use crate::models::{Device as ModelDevice, GeneratedReport, ReportSchedule, ReportTemplate};
 use chrono::{
     DateTime, Duration as ChronoDuration, FixedOffset, Local, Months, NaiveDate, NaiveDateTime,
@@ -135,6 +135,117 @@ fn parse_entry_date_in_tz(entry: &serde_json::Value, tz_label: &str) -> Option<N
 fn period_utc_bounds_in_tz(start_date: NaiveDate, end_date: NaiveDate, tz_label: &str) -> (String, String) {
     let (s, e) = crate::tz::day_bounds_utc(tz_label, start_date, end_date);
     (s.to_rfc3339(), e.to_rfc3339())
+}
+
+fn format_duration_compact(secs: u64) -> String {
+    if secs == 0 {
+        return "0s".to_string();
+    }
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    let rem = secs % 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else if mins > 0 {
+        format!("{mins}m {rem}s")
+    } else {
+        format!("{rem}s")
+    }
+}
+
+fn format_timestamp_short(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "—" {
+        return "—".to_string();
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return dt.with_timezone(&Utc).format("%Y-%m-%d %H:%M UTC").to_string();
+    }
+    trimmed.to_string()
+}
+
+fn email_status_pill(label: &str, bg: &str, fg: &str, border: &str) -> String {
+    format!(
+        "<span style=\"display:inline-block;padding:2px 7px;font-family:'Courier New',monospace;font-size:10px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;background-color:{bg};color:{fg};border:1px solid {border};white-space:nowrap;\">{}</span>",
+        html_escape(label)
+    )
+}
+
+fn email_status_dot(health: &str) -> String {
+    let lower = health.trim().to_ascii_lowercase();
+    let color = if lower == "up" || lower == "ok" {
+        "#15803d"
+    } else if lower == "down" || lower == "critical" || lower == "breach" || lower == "unreachable" {
+        "#dc2626"
+    } else if lower.starts_with("paused") {
+        "#64748b"
+    } else {
+        "#d97706"
+    };
+    format!(
+        "<span style=\"font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;color:{color};text-transform:uppercase;white-space:nowrap;\">&#9679; {}</span>",
+        html_escape(health)
+    )
+}
+
+fn email_progress_bar(pct: Option<f64>, bar_color: &str, width_px: u32) -> String {
+    let fill_px = match pct {
+        Some(v) if v.is_finite() => ((v.clamp(0.0, 100.0) / 100.0) * f64::from(width_px)).round() as u32,
+        _ => 0,
+    };
+    let track_bg = "#f1f5f9";
+    format!(
+        "<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" style=\"width:{width_px}px;border-collapse:collapse;background-color:{track_bg};\"><tr><td style=\"height:7px;line-height:7px;font-size:0;padding:0;background-color:{bar_color};width:{fill_px}px;\">&nbsp;</td><td style=\"height:7px;line-height:7px;font-size:0;padding:0;\">&nbsp;</td></tr></table>"
+    )
+}
+
+fn email_panel(kicker: &str, title: &str, right_meta: &str, inner_html: &str) -> String {
+    let right_cell = if right_meta.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<td align=\"right\" style=\"vertical-align:top;\"><span style=\"display:inline-block;padding:4px 8px;border:1px solid #e2e8f0;background-color:#f8fafc;color:#475569;font-family:'DM Mono','Courier New',monospace;font-size:10px;text-transform:uppercase;letter-spacing:0.06em;white-space:nowrap;\">{}</span></td>",
+            html_escape(right_meta)
+        )
+    };
+    format!(
+        "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"background-color:#ffffff;border:1px solid #e2e8f0;margin-bottom:16px;\">\
+         <tr><td class=\"rp-panel-pad\" style=\"padding:20px;\">\
+           <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-bottom:14px;\"><tr>\
+             <td style=\"vertical-align:top;\"><div style=\"font-family:'DM Mono','Courier New',monospace;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:4px;\">{}</div><h2 style=\"margin:0;font-size:16px;font-weight:600;color:#0f172a;letter-spacing:-0.02em;\">{}</h2></td>\
+             {right_cell}\
+           </tr></table>\
+           {inner_html}\
+         </td></tr></table>",
+        html_escape(kicker),
+        html_escape(title)
+    )
+}
+
+fn core_sensor_status_label(dev: &ModelDevice, sensor_id: &str) -> Option<String> {
+    match sensor_id {
+        "Ping" => dev.ping_status.clone(),
+        "Http" | "Https" => dev.http_status.clone(),
+        "Bandwidth" => dev.bandwidth_usage.map(|b| format!("{b:.2} Mbps")),
+        "Port" => dev.port_status.clone(),
+        "SslCert" => dev.ssl_status.clone(),
+        "Dns" => dev.dns_status.clone(),
+        "Database" => dev.db_status.clone(),
+        "Ssh" => dev.ssh_status.clone(),
+        "Smtp" => dev.smtp_status.clone(),
+        "Ntp" => dev.ntp_status.clone(),
+        "Ftp" => dev.ftp_status.clone(),
+        "Jitter" => dev.jitter_status.clone(),
+        "HttpLatency" => dev.http_latency.clone(),
+        "PacketLoss" => dev.packet_loss.clone(),
+        "CpuLoad" => dev.cpu_load.clone(),
+        "DiskSpace" => dev.disk_space.clone(),
+        "WebSocket" => dev.ws_status.clone(),
+        _ => None,
+    }
 }
 
 pub fn generate_report_from_template(
@@ -319,7 +430,16 @@ pub fn generate_report_for_dates_with_tz(
         bw_cnt: u64,
         last_checked: String,
     }
+    #[derive(Default)]
+    struct DailyAcc {
+        total: u64,
+        failed: u64,
+        bw_sum: f64,
+        bw_cnt: u64,
+        bw_peak: Option<f64>,
+    }
     let mut per_device: Vec<Acc> = (0..scoped_devices.len()).map(|_| Acc::default()).collect();
+    let mut daily_acc: BTreeMap<NaiveDate, DailyAcc> = BTreeMap::new();
 
     // Expand SQL pre-filter slightly by +/- 1 day if non-UTC timezone is used, then filter strictly in Rust.
     let sql_start = (start_date - ChronoDuration::days(1)).format("%Y-%m-%d").to_string();
@@ -348,10 +468,16 @@ pub fn generate_report_for_dates_with_tz(
             let Some(idx) = target_idx else {
                 return;
             };
+            let is_down = entry["down"].as_bool().unwrap_or(false);
             let acc = &mut per_device[idx];
             acc.total += 1;
-            if entry["down"].as_bool().unwrap_or(false) {
+            if is_down {
                 acc.failed += 1;
+            }
+            let day = daily_acc.entry(log_date).or_default();
+            day.total += 1;
+            if is_down {
+                day.failed += 1;
             }
             if let Some(bw) = entry["bandwidth"]
                 .as_str()
@@ -361,6 +487,9 @@ pub fn generate_report_for_dates_with_tz(
             {
                 acc.bw_sum += bw;
                 acc.bw_cnt += 1;
+                day.bw_sum += bw;
+                day.bw_cnt += 1;
+                day.bw_peak = Some(day.bw_peak.map_or(bw, |p| p.max(bw)));
             }
             if !ts.is_empty() && ts > acc.last_checked.as_str() {
                 acc.last_checked = ts.to_string();
@@ -526,7 +655,9 @@ pub fn generate_report_for_dates_with_tz(
         _ => "SLA BREACH",
     };
 
-    let snapshot_captured_at = Utc::now().to_rfc3339();
+    let snapshot_now = Utc::now();
+    let snapshot_captured_at = snapshot_now.to_rfc3339();
+    let snapshot_display = snapshot_now.format("%Y-%m-%d %H:%M:%S UTC").to_string();
     let mut device_rows = Vec::with_capacity(scoped_devices.len());
     let mut csv_lines = vec![
         format!(
@@ -563,7 +694,13 @@ pub fn generate_report_for_dates_with_tz(
         .join(","),
     ];
 
+    let mut hosts_up = 0usize;
+    let mut hosts_down = 0usize;
+    let mut hosts_paused = 0usize;
+    // (total, online, down) per scoped category
+    let mut category_counts: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
     let mut device_table_html = String::new();
+
     for (idx, dev) in scoped_devices.iter().enumerate() {
         let acc = &per_device[idx];
         let t = acc.total;
@@ -584,7 +721,30 @@ pub fn generate_report_for_dates_with_tz(
             Some(u) if u >= sla_target => "MET",
             _ => "BREACH",
         };
-        let snapshot_health = dev.health_status.as_deref().unwrap_or("Checking");
+        let snapshot_health = if dev.paused {
+            "Paused"
+        } else {
+            dev.health_status.as_deref().unwrap_or("Checking")
+        };
+        let lower_snap = snapshot_health.to_ascii_lowercase();
+        let cat_entry = category_counts
+            .entry(if dev.category.trim().is_empty() {
+                "Uncategorized".to_string()
+            } else {
+                dev.category.clone()
+            })
+            .or_insert((0, 0, 0));
+        cat_entry.0 += 1;
+        if dev.paused || lower_snap.starts_with("paused") {
+            hosts_paused += 1;
+        } else if lower_snap == "up" || lower_snap == "ok" {
+            hosts_up += 1;
+            cat_entry.1 += 1;
+        } else if lower_snap == "down" || lower_snap == "unreachable" || lower_snap == "critical" {
+            hosts_down += 1;
+            cat_entry.2 += 1;
+        }
+
         let last = if acc.last_checked.is_empty() {
             "—"
         } else {
@@ -602,6 +762,9 @@ pub fn generate_report_for_dates_with_tz(
         let bw_csv = dev_bw.map_or_else(|| "No readings".to_string(), |b| format!("{b:.2}"));
 
         let dev_sla = dev.id.as_ref().and_then(|id| sla_by_device.get(id));
+        let dev_tw_pct = dev_sla.and_then(|s| s.time_weighted_availability_pct);
+        let dev_tw_cov = dev_sla.map(|s| s.coverage_pct).unwrap_or(0.0);
+
         device_rows.push(json!({
             "device_id": dev.id,
             "name": dev.name,
@@ -614,8 +777,8 @@ pub fn generate_report_for_dates_with_tz(
             "failed": f,
             "uptime_pct": dev_success_pct,
             "check_success_pct": dev_success_pct,
-            "time_weighted_availability_pct": dev_sla.and_then(|s| s.time_weighted_availability_pct),
-            "sla_coverage_pct": dev_sla.map(|s| s.coverage_pct).unwrap_or(0.0),
+            "time_weighted_availability_pct": dev_tw_pct,
+            "sla_coverage_pct": dev_tw_cov,
             "up_secs": dev_sla.map(|s| s.up_secs).unwrap_or(0),
             "down_secs": dev_sla.map(|s| s.down_secs).unwrap_or(0),
             "maintenance_secs": dev_sla.map(|s| s.maintenance_secs).unwrap_or(0),
@@ -651,47 +814,278 @@ pub fn generate_report_for_dates_with_tz(
             .join(","),
         );
 
-        let badge_color = if snapshot_health == "Up" {
-            "#15803d"
-        } else if snapshot_health == "Down" {
-            "#dc2626"
-        } else {
-            "#d97706"
+        let bar_color = match dev_success_pct {
+            None => "#cbd5e1",
+            Some(u) if u >= sla_target => "#16a34a",
+            Some(u) if u >= 80.0 => "#d97706",
+            _ => "#dc2626",
         };
+        let pct_bar = email_progress_bar(dev_success_pct, bar_color, 58);
+        let snap_dot = email_status_dot(snapshot_health);
+        let tw_label = dev_tw_pct
+            .map(|p| format!("{p:.2}%"))
+            .unwrap_or_else(|| "—".to_string());
+        let vol_label = if vol_total > 0.0 {
+            format!("{vol_total:.2} MB")
+        } else {
+            "0.00 MB".to_string()
+        };
+        let fail_color = if f > 0 { "#dc2626" } else { "#64748b" };
+
         device_table_html.push_str(&format!(
-            "<tr><td style='padding:8px 10px;border-bottom:1px solid #e2e8f0;font-weight:600'>{}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0;font-family:monospace'>{}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0'>{}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0;color:{badge_color};font-weight:700'>{}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0'>{t} / {f}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0'>{}</td>\
-             <td style='padding:8px 10px;border-bottom:1px solid #e2e8f0'>{}</td></tr>",
+            "<tr style=\"background-color:#ffffff;\">\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;\"><div style=\"font-weight:600;color:#0f172a;font-size:12px;\">{}</div><div style=\"font-family:'DM Mono','Courier New',monospace;font-size:11px;color:#64748b;\">{}</div></td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;color:#334155;\">{}</td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;\">{snap_dot}</td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\"><span style=\"color:#15803d;font-weight:700;\">{passed}</span> / <span style=\"color:{fail_color};font-weight:700;\">{f}</span><div style=\"font-size:10px;color:#64748b;\">{t} total</div></td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;\"><div style=\"font-family:'DM Mono','Courier New',monospace;font-weight:600;color:#0f172a;margin-bottom:4px;\">{}</div>{pct_bar}</td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\"><strong style=\"color:#0f172a;\">{}</strong><div style=\"font-size:10px;color:#64748b;\">cov {dev_tw_cov:.0}%</div></td>\
+             <td style=\"padding:11px 10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\"><div style=\"color:#0f172a;font-weight:600;\">{}</div><div style=\"font-size:10px;color:#64748b;\">{vol_label} · {}</div></td>\
+             </tr>",
             html_escape(&dev.name),
             html_escape(&dev.ip),
             html_escape(&dev.category),
-            html_escape(snapshot_health),
             html_escape(&pct_str),
+            html_escape(&tw_label),
             html_escape(&bw_str),
+            html_escape(&format_timestamp_short(last)),
         ));
     }
 
     if scoped_devices.is_empty() {
         device_table_html.push_str(
-            "<tr><td colspan='7' style='padding:12px;text-align:center;color:#64748b'>Zero matching records for the requested filter scope.</td></tr>",
+            "<tr><td colspan=\"7\" style=\"padding:18px;text-align:center;color:#64748b;background:#ffffff;\">Zero matching records for the requested filter scope.</td></tr>",
         );
     }
+
+    let scoped_tw_up: u64 = device_rows.iter().filter_map(|r| r["up_secs"].as_u64()).sum();
+    let scoped_tw_down: u64 = device_rows.iter().filter_map(|r| r["down_secs"].as_u64()).sum();
+    let scoped_tw_maint: u64 = device_rows.iter().filter_map(|r| r["maintenance_secs"].as_u64()).sum();
+    let scoped_tw_unknown: u64 = device_rows.iter().filter_map(|r| r["unknown_secs"].as_u64()).sum();
+    let scoped_tw_obs = scoped_tw_up + scoped_tw_down;
+    let scoped_tw_total = scoped_tw_obs + scoped_tw_maint + scoped_tw_unknown;
+    let scoped_tw_pct = if scoped_tw_obs > 0 {
+        Some(((scoped_tw_up as f64 / scoped_tw_obs as f64) * 10000.0).round() / 100.0)
+    } else {
+        None
+    };
+    let scoped_tw_cov = if scoped_tw_total > 0 {
+        (((scoped_tw_obs + scoped_tw_maint) as f64 / scoped_tw_total as f64) * 10000.0).round() / 100.0
+    } else {
+        0.0
+    };
+    let (total_vol_mb, measured_vol_mb, estimated_vol_mb) = volume_by_dev_id.values().fold(
+        (0.0f64, 0.0f64, 0.0f64),
+        |acc, v| (acc.0 + v.0, acc.1 + v.1, acc.2 + v.2),
+    );
 
     let has_sec = |s: &str| {
         tpl.include_sections.is_empty() || tpl.include_sections.iter().any(|x| x == s)
     };
 
+    let mut summary_section_html = String::new();
     let mut extra_sections = String::new();
-    if has_sec("traffic_volume") {
-        extra_sections.push_str("<h3 style='margin:20px 0 8px;font-size:14px;color:#0f172a'>Transferred Volume &amp; Bandwidth Ledger (Period Bounded)</h3>");
-        if volume_rows.is_empty() {
-            extra_sections.push_str("<p style='font-size:12px;color:#64748b;margin:4px 0 12px'>No traffic volume records in this reporting period and scope.</p>");
+
+    if has_sec("summary") {
+        let tw_str = scoped_tw_pct.map_or_else(|| "Insufficient data".to_string(), |v| format!("{v:.2}%"));
+        let tw_bar_color = match scoped_tw_pct {
+            None => "#cbd5e1",
+            Some(v) if v >= sla_target => "#16a34a",
+            Some(v) if v >= 80.0 => "#d97706",
+            _ => "#dc2626",
+        };
+        let tw_bar = email_progress_bar(scoped_tw_pct, tw_bar_color, 150);
+
+        let mut cat_rows_html = String::new();
+        let scoped_total = scoped_devices.len().max(1);
+        for (cat, (cnt, online, down)) in &category_counts {
+            let share = (*cnt as f64 / scoped_total as f64) * 100.0;
+            let bar = email_progress_bar(Some(share), if *down > 0 { "#d97706" } else { "#16a34a" }, 84);
+            cat_rows_html.push_str(&format!(
+                "<tr><td style=\"padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:12px;color:#0f172a;font-weight:500;\">{}</td>\
+                 <td style=\"padding:7px 8px;border-bottom:1px solid #f1f5f9;\">{bar}</td>\
+                 <td align=\"right\" style=\"padding:7px 0;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:11px;color:#334155;white-space:nowrap;\">{online}/{cnt} up</td></tr>",
+                html_escape(cat)
+            ));
+        }
+        if category_counts.is_empty() {
+            cat_rows_html.push_str(
+                "<tr><td colspan=\"3\" style=\"padding:10px 0;font-size:12px;color:#64748b;\">No scoped hosts in inventory filter.</td></tr>",
+            );
+        }
+
+        let up_dur = format_duration_compact(scoped_tw_up);
+        let down_dur = format_duration_compact(scoped_tw_down);
+        let maint_dur = format_duration_compact(scoped_tw_maint);
+        let unk_dur = format_duration_compact(scoped_tw_unknown);
+
+        let summary_inner = format!(
+            "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;\"><tr>\
+             <td class=\"rp-split-cell rp-split-left\" width=\"56%\" valign=\"top\" style=\"padding-right:10px;\">\
+               <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border:1px solid #e2e8f0;background-color:#ffffff;\">\
+                 <tr><td colspan=\"2\" style=\"padding:9px 12px;background-color:#f8fafc;border-bottom:1px solid #e2e8f0;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;\">Elapsed SLA Telemetry ({scoped_tw_cov:.1}% observed)</td></tr>\
+                 <tr><td style=\"padding:8px 12px;font-size:12px;color:#334155;border-bottom:1px solid #f1f5f9;\">Time-Weighted SLA</td><td align=\"right\" style=\"padding:8px 12px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-weight:700;color:#0f172a;\">{}<div style=\"margin-top:4px;\">{tw_bar}</div></td></tr>\
+                 <tr><td style=\"padding:8px 12px;font-size:12px;color:#334155;border-bottom:1px solid #f1f5f9;\">Up / Down Duration</td><td align=\"right\" style=\"padding:8px 12px;font-family:'DM Mono','Courier New',monospace;font-size:12px;border-bottom:1px solid #f1f5f9;\"><span style=\"color:#15803d;font-weight:700;\">{up_dur}</span> / <span style=\"color:{};font-weight:700;\">{down_dur}</span></td></tr>\
+                 <tr><td style=\"padding:8px 12px;font-size:12px;color:#334155;\">Maint / Unobserved</td><td align=\"right\" style=\"padding:8px 12px;font-family:'DM Mono','Courier New',monospace;font-size:12px;color:#475569;\">{maint_dur} / {unk_dur}</td></tr>\
+               </table>\
+             </td>\
+             <td class=\"rp-split-cell rp-split-right\" width=\"44%\" valign=\"top\" style=\"padding-left:10px;\">\
+               <table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border:1px solid #e2e8f0;background-color:#ffffff;\">\
+                 <tr><td style=\"padding:9px 12px;background-color:#f8fafc;border-bottom:1px solid #e2e8f0;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;\">Category Distribution ({} hosts)</td></tr>\
+                 <tr><td style=\"padding:4px 12px 8px 12px;\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">{cat_rows_html}</table></td></tr>\
+               </table>\
+             </td>\
+             </tr></table>",
+            html_escape(&tw_str),
+            if scoped_tw_down > 0 { "#dc2626" } else { "#64748b" },
+            scoped_devices.len()
+        );
+        summary_section_html = email_panel(
+            "EXECUTIVE SUMMARY",
+            "Time-Weighted Availability & Scope Breakdown",
+            &format!("Target {sla_target:.2}%"),
+            &summary_inner,
+        );
+    }
+
+    if has_sec("daily_trends") {
+        let mut inner = String::new();
+        if daily_acc.is_empty() {
+            inner.push_str("<p style=\"font-size:12px;color:#64748b;margin:0;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;\">No daily check records logged in this reporting period and scope.</p>");
         } else {
-            extra_sections.push_str("<table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Total (MB)</th><th align='left' style='padding:8px 10px'>Measured / Estimated</th><th align='left' style='padding:8px 10px'>Avg Rate</th><th align='left' style='padding:8px 10px'>Peak Rate</th></tr>");
+            inner.push_str("<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\"><thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Date</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Passed / Fail</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Check Success</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">BW Samples</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Avg Rate</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Peak Rate</th></tr></thead><tbody>");
+            for (day, dacc) in &daily_acc {
+                let d_passed = dacc.total.saturating_sub(dacc.failed);
+                let d_pct = if dacc.total > 0 {
+                    Some(((d_passed as f64 / dacc.total as f64) * 10000.0).round() / 100.0)
+                } else {
+                    None
+                };
+                let d_avg = if dacc.bw_cnt > 0 {
+                    format!("{:.2} Mbps", dacc.bw_sum / dacc.bw_cnt as f64)
+                } else {
+                    "—".into()
+                };
+                let d_peak = dacc
+                    .bw_peak
+                    .map(|p| format!("{p:.2} Mbps"))
+                    .unwrap_or_else(|| "—".into());
+                let bar_c = match d_pct {
+                    None => "#cbd5e1",
+                    Some(v) if v >= sla_target => "#16a34a",
+                    Some(v) if v >= 80.0 => "#d97706",
+                    _ => "#dc2626",
+                };
+                let bar = email_progress_bar(d_pct, bar_c, 64);
+                let pct_txt = d_pct.map_or_else(|| "Insufficient data".to_string(), |v| format!("{v:.2}%"));
+                inner.push_str(&format!(
+                    "<tr style=\"background-color:#ffffff;\">\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-weight:700;color:#0f172a;\">{day}</td>\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\"><span style=\"color:#15803d;font-weight:700;\">{d_passed}</span> / <span style=\"color:{};font-weight:700;\">{}</span></td>\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\"><div style=\"font-family:'DM Mono','Courier New',monospace;font-weight:600;margin-bottom:4px;\">{pct_txt}</div>{bar}</td>\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{}</td>\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{d_avg}</td>\
+                     <td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{d_peak}</td></tr>",
+                    if dacc.failed > 0 { "#dc2626" } else { "#64748b" },
+                    dacc.failed,
+                    dacc.bw_cnt,
+                ));
+            }
+            inner.push_str("</tbody></table></div>");
+        }
+        extra_sections.push_str(&email_panel(
+            "DAILY TELEMETRY",
+            "Daily Check Success & Bandwidth Trends",
+            &format!("{} active days", daily_acc.len()),
+            &inner,
+        ));
+    }
+
+    if has_sec("sensors") {
+        let mut inner = String::new();
+        if scoped_devices.is_empty() {
+            inner.push_str("<p style=\"font-size:12px;color:#64748b;margin:0;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;\">Zero devices match the requested filter scope.</p>");
+        } else {
+            inner.push_str("<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\"><thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Device</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Snapshot</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Attached Sensors &amp; Latest Readings</th></tr></thead><tbody>");
+            for dev in scoped_devices.iter().take(40) {
+                let attachments = ModelDevice::effective_attachments_from(
+                    &dev.sensors,
+                    &dev.prtg_sensors,
+                    &dev.sensor_instances,
+                );
+                let mut sensor_chips = String::new();
+                for att in attachments.iter().take(12) {
+                    let reading = dev
+                        .sensor_readings
+                        .get(&att.id)
+                        .cloned()
+                        .or_else(|| {
+                            if att.kind == "core" {
+                                core_sensor_status_label(dev, &att.sensor_id)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or_else(|| "Scheduled".to_string());
+                    let r_low = reading.to_ascii_lowercase();
+                    let (c_bg, c_fg, c_bd) = if r_low.contains("down")
+                        || r_low.contains("fail")
+                        || r_low.contains("error")
+                        || r_low.contains("expired")
+                    {
+                        ("#fef2f2", "#dc2626", "#fecaca")
+                    } else if r_low == "up" || r_low.starts_with("up ") || r_low == "ok" || r_low.contains("valid") {
+                        ("#ecfdf5", "#15803d", "#bbf7d0")
+                    } else {
+                        ("#f8fafc", "#334155", "#e2e8f0")
+                    };
+                    let label = format!("{}: {}", att.sensor_id, reading);
+                    sensor_chips.push_str(&format!(
+                        "<span style=\"display:inline-block;margin:2px 4px 2px 0;padding:3px 7px;font-family:'DM Mono','Courier New',monospace;font-size:10px;background:{c_bg};color:{c_fg};border:1px solid {c_bd};\">{}</span>",
+                        html_escape(&label)
+                    ));
+                }
+                if attachments.len() > 12 {
+                    sensor_chips.push_str(&format!(
+                        "<span style=\"display:inline-block;margin:2px 0;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;\">+{} more</span>",
+                        attachments.len() - 12
+                    ));
+                }
+                if sensor_chips.is_empty() {
+                    sensor_chips.push_str("<span style=\"color:#64748b;font-size:11px;\">No sensors attached</span>");
+                }
+                let snap = if dev.paused {
+                    "Paused"
+                } else {
+                    dev.health_status.as_deref().unwrap_or("Checking")
+                };
+                inner.push_str(&format!(
+                    "<tr style=\"background-color:#ffffff;\"><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-weight:600;color:#0f172a;white-space:nowrap;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{sensor_chips}</td></tr>",
+                    html_escape(&dev.name),
+                    email_status_dot(snap),
+                ));
+            }
+            inner.push_str("</tbody></table></div>");
+        }
+        extra_sections.push_str(&email_panel(
+            "SENSOR AUDIT",
+            "Configured Probes, TLS & Check Inventory",
+            &format!("{} scoped devices", scoped_devices.len()),
+            &inner,
+        ));
+    }
+
+    if has_sec("traffic_volume") {
+        let mut inner = String::new();
+        if volume_rows.is_empty() {
+            inner.push_str("<p style=\"font-size:12px;color:#64748b;margin:0;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;\">No traffic volume records in this reporting period and scope.</p>");
+        } else {
+            let max_mb = volume_rows
+                .iter()
+                .filter_map(|v| v["total_mb"].as_f64())
+                .fold(0.0f64, f64::max)
+                .max(0.01);
+            inner.push_str("<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\"><thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Device</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Total (MB)</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Measured / Estimated</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Avg Rate</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Peak Rate</th></tr></thead><tbody>");
             for vr in volume_rows.iter().take(20) {
                 let dname = vr["device_name"].as_str().unwrap_or("");
                 let total_mb = vr["total_mb"].as_f64().unwrap_or(0.0);
@@ -699,53 +1093,78 @@ pub fn generate_report_for_dates_with_tz(
                 let est_mb = vr["estimated_mb"].as_f64().unwrap_or(0.0);
                 let avg = vr["avg_mbps"].as_f64().unwrap_or(0.0);
                 let peak = vr["peak_mbps"].as_f64().unwrap_or(0.0);
-                extra_sections.push_str(&format!(
-                    "<tr><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{total_mb:.2} MB</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{meas_mb:.2} MB meas / {est_mb:.2} MB est</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{avg:.2} Mbps</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{peak:.2} Mbps</td></tr>",
+                let share_bar = email_progress_bar(Some((total_mb / max_mb) * 100.0), "#16a34a", 68);
+                inner.push_str(&format!(
+                    "<tr style=\"background-color:#ffffff;\"><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-weight:600;color:#0f172a;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\"><div style=\"font-weight:700;margin-bottom:4px;\">{total_mb:.2} MB</div>{share_bar}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{meas_mb:.2} MB meas / {est_mb:.2} MB est</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{avg:.2} Mbps</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{peak:.2} Mbps</td></tr>",
                     html_escape(dname)
                 ));
             }
-            extra_sections.push_str("</table>");
+            inner.push_str("</tbody></table></div>");
         }
+        extra_sections.push_str(&email_panel(
+            "TRAFFIC LEDGER",
+            "Transferred Volume & Bandwidth Ledger (Period Bounded)",
+            &format!("{total_vol_mb:.2} MB total"),
+            &inner,
+        ));
     }
 
     if has_sec("incidents") || has_sec("tickets") {
-        extra_sections.push_str("<h3 style='margin:20px 0 8px;font-size:14px;color:#0f172a'>Incidents &amp; Tickets in Period</h3>");
+        let mut inner = String::new();
         if tickets_in_period.is_empty() {
-            extra_sections.push_str("<p style='font-size:12px;color:#64748b;margin:4px 0 12px'>No incidents recorded in this reporting period and scope.</p>");
+            inner.push_str("<p style=\"font-size:12px;color:#64748b;margin:0;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;\">No incidents recorded in this reporting period and scope.</p>");
         } else {
-            extra_sections.push_str("<table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Title</th><th align='left' style='padding:8px 10px'>Severity</th><th align='left' style='padding:8px 10px'>Status</th><th align='left' style='padding:8px 10px'>Created At</th></tr>");
+            inner.push_str("<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\"><thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Device</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Title</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Severity</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Status</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Created At</th></tr></thead><tbody>");
             for tk in tickets_in_period.iter().take(20) {
-                extra_sections.push_str(&format!(
-                    "<tr><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-family:monospace'>{}</td></tr>",
+                let sev_lower = tk.severity.to_ascii_lowercase();
+                let sev_pill = if sev_lower == "critical" || sev_lower == "high" {
+                    email_status_pill(&tk.severity, "#fef2f2", "#dc2626", "#fecaca")
+                } else if sev_lower == "warning" || sev_lower == "medium" {
+                    email_status_pill(&tk.severity, "#fffbeb", "#b45309", "#fde68a")
+                } else {
+                    email_status_pill(&tk.severity, "#f1f5f9", "#475569", "#cbd5e1")
+                };
+                let st_dot = email_status_dot(&tk.status);
+                inner.push_str(&format!(
+                    "<tr style=\"background-color:#ffffff;\"><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-weight:600;color:#0f172a;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;color:#334155;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{sev_pill}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{st_dot}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;color:#475569;white-space:nowrap;\">{}</td></tr>",
                     html_escape(&tk.device_name),
                     html_escape(&tk.title),
-                    html_escape(&tk.severity),
-                    html_escape(&tk.status),
-                    html_escape(&tk.created_at),
+                    html_escape(&format_timestamp_short(&tk.created_at)),
                 ));
             }
-            extra_sections.push_str("</table>");
+            inner.push_str("</tbody></table></div>");
         }
+        extra_sections.push_str(&email_panel(
+            "INCIDENT TIMELINE",
+            "Incidents & Tickets in Period",
+            &format!("{} logged", tickets_in_period.len()),
+            &inner,
+        ));
     }
 
     if has_sec("baselines") {
-        extra_sections.push_str("<h3 style='margin:20px 0 8px;font-size:14px;color:#0f172a'>Channel Anomaly Baselines &amp; Series Coverage (Period Bounded)</h3>");
+        let mut inner = String::new();
         if baselines.is_empty() {
-            extra_sections.push_str("<p style='font-size:12px;color:#64748b;margin:4px 0 12px'>Insufficient channel baseline samples in this reporting period and scope.</p>");
+            inner.push_str("<p style=\"font-size:12px;color:#64748b;margin:0;padding:12px;border:1px solid #e2e8f0;background:#f8fafc;\">Insufficient channel baseline samples in this reporting period and scope.</p>");
         } else {
-            extra_sections.push_str("<table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Channel</th><th align='left' style='padding:8px 10px'>Mean</th><th align='left' style='padding:8px 10px'>Latest</th><th align='left' style='padding:8px 10px'>Coverage</th><th align='left' style='padding:8px 10px'>State</th></tr>");
+            inner.push_str("<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\"><thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Device</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Channel</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Mean</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Latest</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Coverage</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">State</th></tr></thead><tbody>");
             for b in baselines.iter().take(20) {
                 let anom = b["anomaly"].as_bool().unwrap_or(false);
                 let did = b["device_id"].as_str().unwrap_or("");
                 let cid = b["channel_id"].as_str().or_else(|| b["channel_name"].as_str()).unwrap_or("");
-                let cov_pct = series_coverage
+                let cov_opt = series_coverage
                     .iter()
                     .find(|c| c["device_id"].as_str() == Some(did) && c["channel_id"].as_str() == Some(cid))
-                    .and_then(|c| c["coverage_pct"].as_f64())
-                    .map(|v| format!("{v:.1}%"))
-                    .unwrap_or_else(|| "N/A".into());
-                extra_sections.push_str(&format!(
-                    "<tr><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0'>{} {}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-family:monospace'>{}</td><td style='padding:7px 10px;border-top:1px solid #e2e8f0;font-weight:700;color:{}'>{}</td></tr>",
+                    .and_then(|c| c["coverage_pct"].as_f64());
+                let cov_pct = cov_opt.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "N/A".into());
+                let cov_bar = email_progress_bar(cov_opt, "#16a34a", 52);
+                let state_pill = if anom {
+                    email_status_pill("ANOMALY", "#fef2f2", "#dc2626", "#fecaca")
+                } else {
+                    email_status_pill("NORMAL", "#ecfdf5", "#15803d", "#bbf7d0")
+                };
+                inner.push_str(&format!(
+                    "<tr style=\"background-color:#ffffff;\"><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-weight:600;color:#0f172a;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{:.2} {}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{:.2} {}</td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;\">{}<div style=\"margin-top:4px;\">{cov_bar}</div></td><td style=\"padding:10px;border-bottom:1px solid #f1f5f9;\">{state_pill}</td></tr>",
                     html_escape(b["device_name"].as_str().unwrap_or("")),
                     html_escape(b["channel_name"].as_str().unwrap_or("")),
                     b["mean"].as_f64().unwrap_or(0.0),
@@ -753,12 +1172,16 @@ pub fn generate_report_for_dates_with_tz(
                     b["latest"].as_f64().unwrap_or(0.0),
                     html_escape(b["unit"].as_str().unwrap_or("")),
                     html_escape(&cov_pct),
-                    if anom { "#dc2626" } else { "#15803d" },
-                    if anom { "ANOMALY" } else { "NORMAL" }
                 ));
             }
-            extra_sections.push_str("</table>");
+            inner.push_str("</tbody></table></div>");
         }
+        extra_sections.push_str(&email_panel(
+            "PERFORMANCE BASELINES",
+            "Channel Anomaly Baselines & Series Coverage (Period Bounded)",
+            &format!("{} baselines", baselines.len()),
+            &inner,
+        ));
     }
 
     if !series_coverage.is_empty() {
@@ -787,7 +1210,7 @@ pub fn generate_report_for_dates_with_tz(
         extra_sections.insert_str(
             0,
             &format!(
-                "<div style='margin:12px 0;padding:10px 12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px'><strong>Incomplete Report Sections:</strong> Some sections failed to load and are retryable: {}</div>",
+                "<div style=\"margin:14px 0;padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;\"><strong>Incomplete Report Sections:</strong> Some sections failed to load and are retryable: {}</div>",
                 html_escape(&errs)
             ),
         );
@@ -804,22 +1227,6 @@ pub fn generate_report_for_dates_with_tz(
         );
     }
 
-    let scoped_tw_up: u64 = device_rows.iter().filter_map(|r| r["up_secs"].as_u64()).sum();
-    let scoped_tw_down: u64 = device_rows.iter().filter_map(|r| r["down_secs"].as_u64()).sum();
-    let scoped_tw_maint: u64 = device_rows.iter().filter_map(|r| r["maintenance_secs"].as_u64()).sum();
-    let scoped_tw_unknown: u64 = device_rows.iter().filter_map(|r| r["unknown_secs"].as_u64()).sum();
-    let scoped_tw_obs = scoped_tw_up + scoped_tw_down;
-    let scoped_tw_total = scoped_tw_obs + scoped_tw_maint + scoped_tw_unknown;
-    let scoped_tw_pct = if scoped_tw_obs > 0 {
-        Some(((scoped_tw_up as f64 / scoped_tw_obs as f64) * 10000.0).round() / 100.0)
-    } else {
-        None
-    };
-    let scoped_tw_cov = if scoped_tw_total > 0 {
-        (((scoped_tw_obs + scoped_tw_maint) as f64 / scoped_tw_total as f64) * 10000.0).round() / 100.0
-    } else {
-        0.0
-    };
     csv_lines.push(format!(
         "# Time-Weighted SLA: availability={}, coverage={:.2}%, up_secs={}, down_secs={}, maintenance_secs={}, unknown_secs={}",
         scoped_tw_pct.map_or_else(|| "Insufficient data".to_string(), |v| format!("{v:.2}%")),
@@ -830,27 +1237,57 @@ pub fn generate_report_for_dates_with_tz(
         scoped_tw_unknown
     ));
 
-    let (sla_badge_bg, sla_badge_fg, sla_badge_txt) = match sla_status {
-        "insufficient_data" => ("#fef3c7", "#92400e", "INSUFFICIENT DATA"),
-        "met" => ("#dcfce7", "#15803d", "SLA TARGET MET"),
-        _ => ("#fee2e2", "#dc2626", "SLA BREACH"),
+    let (sla_badge_bg, sla_badge_fg, sla_badge_bd, sla_badge_txt) = match sla_status {
+        "insufficient_data" => ("#fffbeb", "#92400e", "#fde68a", "INSUFFICIENT DATA"),
+        "met" => ("#ecfdf5", "#15803d", "#86efac", "SLA TARGET MET"),
+        _ => ("#fef2f2", "#dc2626", "#fecaca", "SLA BREACH"),
     };
 
     let availability_card_val =
         check_success_pct.map_or_else(|| "Insufficient data".to_string(), |u| format!("{u:.2}%"));
+    let tw_card_val =
+        scoped_tw_pct.map_or_else(|| "Insufficient data".to_string(), |u| format!("{u:.2}%"));
     let avg_bw_card_val =
         avg_bw_opt.map_or_else(|| "No readings".to_string(), |b| format!("{b:.2} Mbps"));
 
     let sla_table_block = if has_sec("sla_table") || has_sec("bandwidth") {
-        format!(
-            "<h3 style='margin:18px 0 8px;font-size:14px;color:#0f172a'>Device Check Success &amp; Throughput</h3>\
-             <table width='100%' cellspacing='0' style='border-collapse:collapse;border:1px solid #e2e8f0;font-size:12px'>\
-             <thead><tr style='background:#f8fafc'><th align='left' style='padding:8px 10px'>Device</th><th align='left' style='padding:8px 10px'>Address</th><th align='left' style='padding:8px 10px'>Group</th><th align='left' style='padding:8px 10px'>Current Snapshot</th><th align='left' style='padding:8px 10px'>Checks / Fail</th><th align='left' style='padding:8px 10px'>Check Success %</th><th align='left' style='padding:8px 10px'>Avg Bandwidth</th></tr></thead>\
-             <tbody>{device_table_html}</tbody></table>"
+        let inner = format!(
+            "<div class=\"rp-scroll\" style=\"width:100%;overflow-x:auto;\">\
+             <table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;font-size:12px;\">\
+             <thead><tr style=\"background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;\"><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Device &amp; Address</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Category</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Snapshot</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Passed / Fail</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Check Success</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">TW SLA</th><th align=\"left\" style=\"padding:9px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;\">Avg BW &amp; Volume</th></tr></thead>\
+             <tbody>{device_table_html}</tbody></table></div>"
+        );
+        email_panel(
+            "DEVICE AVAILABILITY BREAKDOWN",
+            "Device Check Success, SLA & Throughput",
+            &format!("{} hosts", scoped_devices.len()),
+            &inner,
         )
     } else {
         String::new()
     };
+
+    let daily_trends_json: Vec<serde_json::Value> = daily_acc
+        .iter()
+        .map(|(day, dacc)| {
+            let passed = dacc.total.saturating_sub(dacc.failed);
+            let pct = if dacc.total > 0 {
+                Some(((passed as f64 / dacc.total as f64) * 10000.0).round() / 100.0)
+            } else {
+                None
+            };
+            json!({
+                "date": day.to_string(),
+                "total_checks": dacc.total,
+                "passed_checks": passed,
+                "failed_checks": dacc.failed,
+                "check_success_pct": pct,
+                "bandwidth_samples": dacc.bw_cnt,
+                "avg_bandwidth_mbps": (dacc.bw_cnt > 0).then(|| ((dacc.bw_sum / dacc.bw_cnt as f64) * 100.0).round() / 100.0),
+                "peak_bandwidth_mbps": dacc.bw_peak.map(|p| (p * 100.0).round() / 100.0),
+            })
+        })
+        .collect();
 
     let summary_json = json!({
         "team": tpl.team,
@@ -880,6 +1317,10 @@ pub fn generate_report_for_dates_with_tz(
         "sla_met": sla_met,
         "sla_status": sla_status,
         "avg_bandwidth_mbps": avg_bw_opt,
+        "total_volume_mb": (total_vol_mb * 100.0).round() / 100.0,
+        "measured_volume_mb": (measured_vol_mb * 100.0).round() / 100.0,
+        "estimated_volume_mb": (estimated_vol_mb * 100.0).round() / 100.0,
+        "daily_trends": daily_trends_json,
         "devices": device_rows,
         "volume_summary": volume_rows,
         "tickets": tickets_in_period,
@@ -891,41 +1332,211 @@ pub fn generate_report_for_dates_with_tz(
         "timezone_policy": "dst_aware_gap_shift_fold_earliest",
     });
 
+    let logo_uri = rustping_logo_data_uri();
+    let console_cta_btn = std::env::var("RUSTPING_PUBLIC_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+        .map(|base| format!(
+            "<a href=\"{}/#/reports\" style=\"display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:11px;font-weight:700;padding:8px 14px;border:1px solid #15803d;white-space:nowrap;\">Open Console</a>",
+            html_escape(&base)
+        ))
+        .unwrap_or_default();
+
+    let header_subtitle = if tpl.header_note.trim().is_empty() {
+        format!("Scheduled SLA, uptime, and telemetry digest for the {} team.", tpl.team)
+    } else {
+        tpl.header_note.clone()
+    };
+    let footer_note_display = if tpl.footer_note.trim().is_empty() {
+        "Generated by RustPing Scheduled Reporting Engine".to_string()
+    } else {
+        tpl.footer_note.clone()
+    };
+    let host_summary_line = format!("{hosts_up} Up · {hosts_down} Down · {hosts_paused} Paused");
+    let sla_pill_html = email_status_pill(sla_badge_txt, sla_badge_bg, sla_badge_fg, sla_badge_bd);
+    let team_pill_html = email_status_pill(&format!("{} Team", tpl.team), "#f8fafc", "#475569", "#e2e8f0");
+    let fail_card_color = if failed_checks > 0 { "#dc2626" } else { "#0f172a" };
+    let fail_sub_color = if failed_checks > 0 || !tickets_in_period.is_empty() { "#dc2626" } else { "#64748b" };
+    let fail_sub_text = if failed_checks > 0 || !tickets_in_period.is_empty() {
+        format!("{} incidents recorded in period", tickets_in_period.len())
+    } else {
+        "Zero incidents recorded in period".to_string()
+    };
+
     let rendered_html = format!(
-        "<!DOCTYPE html><html><body style='margin:0;padding:24px;background:#f5f7fa;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a'>\
-        <div style='max-width:820px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0'>\
-          <div style='background:#1d202b;color:#ffffff;padding:18px 24px;border-bottom:3px solid #15803d;display:flex;justify-content:space-between;align-items:center'>\
-            <div><strong style='font-family:monospace;letter-spacing:1.5px'>RUST<span style='color:#4ade80'>PING</span></strong> · <span style='font-size:12px;color:#cbd5e1'>{} Team Report</span></div>\
-            <span style='background:{sla_badge_bg};color:{sla_badge_fg};padding:4px 10px;font-size:11px;font-weight:700'>{sla_badge_txt}</span>\
-          </div>\
-          <div style='padding:22px 24px'>\
-            <h1 style='margin:0 0 6px;font-size:20px'>{}</h1>\
-            <p style='margin:0 0 6px;color:#475569;font-size:13px'>Period: {} &rarr; {} ({}) · Target Check Success: {:.2}% · {}</p>\
-            <p style='margin:0 0 14px;color:#64748b;font-size:11px'>Scope: {} · Current Snapshot Captured: {}</p>\
-            <div style='display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px'>\
-              <div style='border:1px solid #e2e8f0;padding:10px'><small style='color:#64748b;display:block;font-size:10px'>HOSTS IN SCOPE</small><strong style='font-size:18px'>{}</strong></div>\
-              <div style='border:1px solid #e2e8f0;padding:10px'><small style='color:#64748b;display:block;font-size:10px'>CHECK SUCCESS</small><strong style='font-size:18px'>{}</strong></div>\
-              <div style='border:1px solid #e2e8f0;padding:10px'><small style='color:#64748b;display:block;font-size:10px'>CHECKS / FAIL</small><strong style='font-size:18px'>{total_checks} / {failed_checks}</strong></div>\
-              <div style='border:1px solid #e2e8f0;padding:10px'><small style='color:#64748b;display:block;font-size:10px'>AVG BANDWIDTH</small><strong style='font-size:18px'>{}</strong></div>\
-            </div>\
-            {sla_table_block}\
-            {extra_sections}\
-            <p style='margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b'>{}</p>\
-          </div>\
-        </div></body></html>",
-        html_escape(&tpl.team),
-        html_escape(&tpl.name),
-        html_escape(&start_str),
-        html_escape(&end_str),
-        html_escape(&tz_label),
-        sla_target,
-        html_escape(&tpl.header_note),
-        html_escape(&scope_desc),
-        html_escape(&snapshot_captured_at),
-        scoped_devices.len(),
-        html_escape(&availability_card_val),
-        html_escape(&avg_bw_card_val),
-        html_escape(&tpl.footer_note),
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RustPing | {team_esc} Report: {tpl_name}</title>
+<style>
+  @media only screen and (max-width: 680px) {{
+    html, body {{ overflow-x: hidden !important; width: 100% !important; }}
+    .rp-outer-pad {{ padding: 0 !important; }}
+    .rp-outer-pad, .rp-outer-pad > tbody, .rp-outer-pad > tbody > tr, .rp-outer-pad > tbody > tr > td {{ display: block !important; width: 100% !important; box-sizing: border-box !important; }}
+    .rp-card, .rp-card > tbody, .rp-card > tbody > tr, .rp-card > tbody > tr > td {{ display: block !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important; }}
+    .rp-body-pad {{ padding: 14px 10px !important; }}
+    .rp-panel-pad {{ padding: 14px !important; }}
+    .rp-hdr-brand {{ display: block !important; width: 100% !important; }}
+    .rp-hdr-meta {{ display: block !important; width: 100% !important; text-align: left !important; padding-top: 8px !important; }}
+    .rp-title-actions {{ display: block !important; width: 100% !important; text-align: left !important; padding-top: 10px !important; }}
+    .rp-ctx-row td {{ display: block !important; width: 100% !important; box-sizing: border-box !important; white-space: normal !important; }}
+    .rp-kpi-cell {{ display: block !important; width: 100% !important; box-sizing: border-box !important; border-right: 0 !important; border-bottom: 1px solid #e2e8f0 !important; }}
+    .rp-kpi-cell:last-child {{ border-bottom: 0 !important; }}
+    .rp-split-cell {{ display: block !important; width: 100% !important; box-sizing: border-box !important; padding-left: 0 !important; padding-right: 0 !important; margin-bottom: 10px !important; }}
+    .rp-scroll {{ width: 100% !important; max-width: 100% !important; overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }}
+  }}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#f5f7fa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="rp-outer-pad" style="background-color:#f5f7fa;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="840" cellspacing="0" cellpadding="0" class="rp-card" style="max-width:840px;width:100%;background-color:#f5f7fa;">
+          <!-- White Software-Matched Topbar -->
+          <tr>
+            <td style="background-color:#ffffff;border:1px solid #e2e8f0;padding:14px 22px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td class="rp-hdr-brand" style="vertical-align:middle;white-space:nowrap;">
+                    <img src="{logo_uri}" width="26" height="26" alt="RustPing" style="display:inline-block;width:26px;height:26px;vertical-align:middle;margin-right:10px;border:0;" />
+                    <span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:700;letter-spacing:0.14em;color:#0f172a;vertical-align:middle;">RUST</span><span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:500;letter-spacing:0.14em;color:#64748b;vertical-align:middle;">PING</span>
+                  </td>
+                  <td class="rp-hdr-meta" align="right" style="vertical-align:middle;">
+                    <span style="font-family:'DM Mono','Courier New',monospace;font-size:10px;letter-spacing:0.1em;color:#64748b;text-transform:uppercase;">RUSTPING &gt; <strong style="color:#0f172a;">REPORTS</strong></span>
+                    &nbsp;&nbsp;{sla_pill_html}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Main Software Canvas Body -->
+          <tr>
+            <td class="rp-body-pad" style="padding:20px 0 0 0;">
+              <!-- Page Title Bar (identical to Reports view header) -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:16px;">
+                <tr>
+                  <td style="vertical-align:bottom;">
+                    <div style="margin-bottom:6px;">{team_pill_html}</div>
+                    <h1 style="margin:0 0 4px 0;font-size:26px;line-height:1.15;font-weight:700;letter-spacing:-0.03em;color:#0f172a;">{tpl_name}</h1>
+                    <p style="margin:0;font-size:13px;color:#64748b;">{header_sub}</p>
+                  </td>
+                  <td class="rp-title-actions" align="right" style="vertical-align:bottom;white-space:nowrap;">
+                    {console_cta_btn}
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Compact White Filter & Scope Bar -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#ffffff;border:1px solid #e2e8f0;margin-bottom:16px;">
+                <tr class="rp-ctx-row">
+                  <td style="padding:10px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;width:13%;">Period</td>
+                  <td style="padding:10px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:12px;font-weight:600;color:#0f172a;width:41%;white-space:nowrap;">{start_str} &rarr; {end_str} ({tz_label})</td>
+                  <td style="padding:10px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;width:14%;">SLA Target</td>
+                  <td style="padding:10px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:12px;font-weight:700;color:#15803d;width:32%;">{sla_target:.2}%</td>
+                </tr>
+                <tr class="rp-ctx-row">
+                  <td style="padding:10px 14px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;">Scope</td>
+                  <td style="padding:10px 14px;font-size:12px;color:#334155;">{scope_desc}</td>
+                  <td style="padding:10px 14px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;">Captured</td>
+                  <td style="padding:10px 14px;font-family:'DM Mono','Courier New',monospace;font-size:11px;color:#475569;white-space:nowrap;">{snapshot_captured_at}</td>
+                </tr>
+              </table>
+
+              <!-- Connected 4-Column .metric-grid (Exact Console KPI Strip) -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#ffffff;border:1px solid #e2e8f0;border-collapse:collapse;table-layout:fixed;margin-bottom:16px;">
+                <tr>
+                  <td class="rp-kpi-cell" width="25%" valign="top" style="padding:16px 18px;border-right:1px solid #e2e8f0;">
+                    <div style="font-family:'DM Mono','Courier New',monospace;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Hosts In Scope</div>
+                    <div style="font-size:24px;font-weight:600;letter-spacing:-0.03em;color:#0f172a;line-height:1.1;margin-bottom:10px;">{scoped_cnt}</div>
+                    <div style="font-size:11px;color:#64748b;"><strong style="color:#15803d;">{hosts_up}</strong> online · {host_summary_line}</div>
+                  </td>
+                  <td class="rp-kpi-cell" width="25%" valign="top" style="padding:16px 18px;border-right:1px solid #e2e8f0;">
+                    <div style="font-family:'DM Mono','Courier New',monospace;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Check Success Rate</div>
+                    <div style="font-size:24px;font-weight:600;letter-spacing:-0.03em;color:#0f172a;line-height:1.1;margin-bottom:10px;">{avail_val}</div>
+                    <div style="font-size:11px;color:#64748b;"><strong style="color:#15803d;">{successful_checks}</strong> of {total_checks} checks passed</div>
+                  </td>
+                  <td class="rp-kpi-cell" width="25%" valign="top" style="padding:16px 18px;border-right:1px solid #e2e8f0;">
+                    <div style="font-family:'DM Mono','Courier New',monospace;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Failed Checks</div>
+                    <div style="font-size:24px;font-weight:600;letter-spacing:-0.03em;color:{fail_card_color};line-height:1.1;margin-bottom:10px;">{failed_checks}</div>
+                    <div style="font-size:11px;color:{fail_sub_color};">{fail_sub_text}</div>
+                  </td>
+                  <td class="rp-kpi-cell" width="25%" valign="top" style="padding:16px 18px;">
+                    <div style="font-family:'DM Mono','Courier New',monospace;font-size:9px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Time-Weighted &amp; BW</div>
+                    <div style="font-size:24px;font-weight:600;letter-spacing:-0.03em;color:#0f172a;line-height:1.1;margin-bottom:10px;">{tw_val}</div>
+                    <div style="font-size:11px;color:#64748b;"><strong style="color:#15803d;">{avg_bw_val}</strong> · {total_vol_mb:.2} MB ({measured_vol_mb:.2} MB meas)</div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Separate White Panel Cards Matching Software UI -->
+              {summary_section_html}
+              {sla_table_block}
+              {extra_sections}
+
+              <!-- White Console Footer -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#ffffff;border:1px solid #e2e8f0;">
+                <tr>
+                  <td style="padding:14px 20px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td style="vertical-align:middle;font-size:11px;color:#334155;font-weight:500;">
+                          <img src="{logo_uri}" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;vertical-align:middle;margin-right:8px;border:0;" />
+                          <span style="vertical-align:middle;">&copy; 2026 RustPing. All rights reserved.</span>
+                        </td>
+                        <td align="right" style="vertical-align:middle;font-size:11px;color:#64748b;">
+                          {footer_note}
+                        </td>
+                      </tr>
+                    </table>
+                    <div style="margin-top:6px;padding-top:6px;border-top:1px solid #f1f5f9;font-size:10px;color:#64748b;">
+                      Check-success % reflects logged poll pass ratio in the requested window; Time-weighted SLA measures elapsed interval coverage.
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"#,
+        logo_uri = logo_uri,
+        team_esc = html_escape(&tpl.team),
+        sla_pill_html = sla_pill_html,
+        team_pill_html = team_pill_html,
+        tpl_name = html_escape(&tpl.name),
+        header_sub = html_escape(&header_subtitle),
+        console_cta_btn = console_cta_btn,
+        start_str = html_escape(&start_str),
+        end_str = html_escape(&end_str),
+        tz_label = html_escape(&tz_label),
+        sla_target = sla_target,
+        scope_desc = html_escape(&scope_desc),
+        snapshot_captured_at = html_escape(&snapshot_display),
+        scoped_cnt = scoped_devices.len(),
+        hosts_up = hosts_up,
+        host_summary_line = html_escape(&host_summary_line),
+        avail_val = html_escape(&availability_card_val),
+        successful_checks = successful_checks,
+        total_checks = total_checks,
+        fail_card_color = fail_card_color,
+        failed_checks = failed_checks,
+        fail_sub_color = fail_sub_color,
+        fail_sub_text = html_escape(&fail_sub_text),
+        tw_val = html_escape(&tw_card_val),
+        avg_bw_val = html_escape(&avg_bw_card_val),
+        total_vol_mb = total_vol_mb,
+        measured_vol_mb = measured_vol_mb,
+        summary_section_html = summary_section_html,
+        sla_table_block = sla_table_block,
+        extra_sections = extra_sections,
+        footer_note = html_escape(&footer_note_display),
     );
 
     let report = GeneratedReport {
@@ -1007,7 +1618,7 @@ pub async fn deliver_generated_report_with_outcome(
             report.email_error = Some("No valid recipient email addresses configured".to_string());
         } else {
             let subject = format!(
-                "[RustPing {} Report] {} ({} to {})",
+                "RustPing | {} Report: {} ({} to {})",
                 report.team, report.template_name, report.period_start, report.period_end
             );
             match email_service
@@ -1535,5 +2146,133 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn smtp_report_html_renders_predefined_brand_and_all_informative_sections() {
+        let db = Database::new(":memory:").unwrap();
+        let dev_core = ModelDevice {
+            id: Some("d-core".into()),
+            name: "Core Edge FW".into(),
+            ip: "10.0.1.1".into(),
+            category: "Perimeter".into(),
+            sensors: vec![SensorType::Ping, SensorType::Http, SensorType::SslCert],
+            health_status: Some("Up".into()),
+            ping_status: Some("Up".into()),
+            http_status: Some("Up (200)".into()),
+            ssl_status: Some("Valid (45d)".into()),
+            ..Default::default()
+        };
+        let dev_other = ModelDevice {
+            id: Some("d-other".into()),
+            name: "OutOfScopeSwitch".into(),
+            ip: "10.0.2.2".into(),
+            category: "Access".into(),
+            sensors: vec![SensorType::Ping],
+            health_status: Some("Down".into()),
+            ..Default::default()
+        };
+        db.save_device(&dev_core).unwrap();
+        db.save_device(&dev_other).unwrap();
+
+        db.add_sensor_log(
+            Some("d-core"),
+            "Core Edge FW",
+            "10.0.1.1",
+            "Up",
+            "Up",
+            "42.50 Mbps",
+            "2026-12-09 10:00:00",
+            Some("Up"),
+        )
+        .unwrap();
+        db.add_sensor_log(
+            Some("d-core"),
+            "Core Edge FW",
+            "10.0.1.1",
+            "Up",
+            "Down",
+            "18.00 Mbps",
+            "2026-12-09 11:00:00",
+            Some("Down"),
+        )
+        .unwrap();
+        db.record_traffic_volume_sample(
+            "d-core",
+            "Core Edge FW",
+            "core:Bandwidth",
+            42.5,
+            12 * 1_048_576,
+            "2026-12-09T10:30:00Z",
+            Some("vol-1"),
+            Some("2026-12-09T10:29:00Z"),
+            Some("2026-12-09T10:30:00Z"),
+            60.0,
+            "measured_delta",
+            false,
+        )
+        .unwrap();
+
+        let tpl = ReportTemplate {
+            id: "tpl-full".into(),
+            name: "Executive & NOC Full Brief".into(),
+            team: "Executive".into(),
+            include_sections: vec![
+                "summary".into(),
+                "daily_trends".into(),
+                "sla_table".into(),
+                "sensors".into(),
+                "traffic_volume".into(),
+                "incidents".into(),
+                "baselines".into(),
+            ],
+            categories: vec!["Perimeter".into()],
+            sla_target_pct: 99.0,
+            format: "html".into(),
+            header_note: "Predefined brand executive & telemetry summary".into(),
+            footer_note: "Confidential Operations Report".into(),
+            ..Default::default()
+        };
+
+        let devices = vec![dev_core, dev_other];
+        let rep = generate_report_for_dates(
+            &db,
+            &devices,
+            &tpl,
+            "2026-12-09",
+            "2026-12-09",
+            None,
+            "noc@example.com",
+        )
+        .unwrap();
+
+        // Software-matched light UI design + inline RustPing icon + email-safe table layout
+        assert!(rep.rendered_html.contains("#f5f7fa"));
+        assert!(rep.rendered_html.contains("#ffffff"));
+        assert!(rep.rendered_html.contains("#15803d"));
+        assert!(rep.rendered_html.contains(&rustping_logo_data_uri()));
+        assert!(rep.rendered_html.contains("RUSTPING &gt; <strong"));
+        assert!(rep.rendered_html.contains("&copy; 2026 RustPing. All rights reserved."));
+        assert!(!rep.rendered_html.contains("display:grid"));
+        assert!(!rep.rendered_html.contains("display:flex"));
+
+        // All requested informative sections present
+        assert!(rep.rendered_html.contains("Time-Weighted Availability &amp; Scope Breakdown"));
+        assert!(rep.rendered_html.contains("Category Distribution"));
+        assert!(rep.rendered_html.contains("Daily Check Success &amp; Bandwidth Trends"));
+        assert!(rep.rendered_html.contains("Device Check Success, SLA &amp; Throughput"));
+        assert!(rep.rendered_html.contains("Configured Probes, TLS &amp; Check Inventory"));
+        assert!(rep.rendered_html.contains("Valid (45d)"));
+        assert!(rep.rendered_html.contains("Transferred Volume &amp; Bandwidth Ledger"));
+        assert!(rep.rendered_html.contains("12.00 MB"));
+        assert!(rep.rendered_html.contains("Incidents &amp; Tickets in Period"));
+        assert!(rep.rendered_html.contains("Channel Anomaly Baselines &amp; Series Coverage"));
+        assert!(rep.rendered_html.contains("Confidential Operations Report"));
+        assert_eq!(rep.summary_json["daily_trends"].as_array().unwrap().len(), 1);
+
+        // Strict category scope isolation across new sections
+        assert!(rep.rendered_html.contains("Core Edge FW"));
+        assert!(!rep.rendered_html.contains("OutOfScopeSwitch"));
+        assert!(!rep.rendered_html.contains("Access"));
     }
 }

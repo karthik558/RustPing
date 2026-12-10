@@ -3,8 +3,9 @@ use base64::{engine::general_purpose::STANDARD as B64_STD, Engine as _};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use lettre::{
-    transport::smtp::authentication::Credentials, AsyncSmtpTransport, AsyncTransport, Message,
-    Tokio1Executor,
+    message::{header, Attachment, MessageBuilder, MultiPart, SinglePart},
+    transport::smtp::authentication::Credentials,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use log::{debug, error, info, warn};
 use rand::RngCore;
@@ -24,6 +25,8 @@ const CONFIG_ENVELOPE_VERSION: u32 = 1;
 const CONFIG_ENVELOPE_ALG: &str = "AES-256-CTR-HMAC-SHA256";
 const EMAIL_CONFIG_ENV: &str = "RUSTPING_EMAIL_CONFIG";
 const EMAIL_KEY_ENV: &str = "RUSTPING_EMAIL_KEY";
+pub(crate) const RUSTPING_FAVICON_PNG: &[u8] = include_bytes!("../logo/favicon.png");
+const RUSTPING_LOGO_CID: &str = "rustping-logo@rustping.local";
 const SMTP_TIMEOUT: Duration = Duration::from_secs(20);
 #[allow(dead_code)]
 const NOTIFICATION_INTERVAL: Duration = Duration::from_secs(1800);
@@ -46,7 +49,7 @@ pub struct EmailConfig {
 }
 
 fn default_subject() -> String {
-    "[RustPing Alert] Host Down: {device_name}".to_string()
+    "RustPing Alert | Host Unreachable: {device_name}".to_string()
 }
 
 fn default_body() -> String {
@@ -111,7 +114,29 @@ pub(crate) fn html_escape(input: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn build_rustping_alert_html(
+pub(crate) fn rustping_logo_data_uri() -> String {
+    format!("data:image/png;base64,{}", B64_STD.encode(RUSTPING_FAVICON_PNG))
+}
+
+fn build_html_email_message(builder: MessageBuilder, html_body: &str) -> Result<Message> {
+    let data_uri = rustping_logo_data_uri();
+    if html_body.contains(&data_uri) {
+        let cid_uri = format!("cid:{RUSTPING_LOGO_CID}");
+        let html_with_cid = html_body.replace(&data_uri, &cid_uri);
+        let logo_part = Attachment::new_inline(RUSTPING_LOGO_CID.to_string())
+            .body(RUSTPING_FAVICON_PNG.to_vec(), header::ContentType::parse("image/png")?);
+        let related = MultiPart::related()
+            .singlepart(SinglePart::html(html_with_cid))
+            .singlepart(logo_part);
+        Ok(builder.multipart(related)?)
+    } else {
+        Ok(builder
+            .header(header::ContentType::TEXT_HTML)
+            .body(html_body.to_string())?)
+    }
+}
+
+pub(crate) fn build_rustping_alert_html(
     badge_text: &str,
     badge_bg: &str,
     badge_fg: &str,
@@ -146,12 +171,14 @@ fn build_rustping_alert_html(
         "#dc2626"
     };
 
+    let logo_uri = rustping_logo_data_uri();
+
     let console_cta = std::env::var("RUSTPING_PUBLIC_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(|base| format!(
-            r#"<tr><td style="padding:0 28px 28px 28px;"><a href="{}/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:12px 22px;">Open RustPing Console</a></td></tr>"#,
+            r#"<tr><td style="padding:0 24px 22px 24px;"><a href="{}/#/devices" style="display:inline-block;background-color:#15803d;color:#ffffff;text-decoration:none;font-size:12px;font-weight:700;padding:10px 18px;border:1px solid #15803d;">Open Devices in Console</a></td></tr>"#,
             html_escape(&base)
         ))
         .unwrap_or_default();
@@ -164,22 +191,22 @@ fn build_rustping_alert_html(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{headline}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#f5f7fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f5f7fa;padding:32px 16px;">
+<body style="margin:0;padding:0;background-color:#f5f7fa;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f5f7fa;padding:28px 16px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border:1px solid #cbd5e1;">
-          <!-- Top Brand Bar -->
+        <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="max-width:640px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;">
+          <!-- Website-Matched Top Bar -->
           <tr>
-            <td style="background-color:#1d202b;padding:20px 28px;border-bottom:3px solid #15803d;">
+            <td style="background-color:#ffffff;padding:16px 24px;border-bottom:1px solid #e2e8f0;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <span style="display:inline-block;width:10px;height:10px;background-color:#22c55e;margin-right:10px;vertical-align:middle;"></span>
-                    <span style="font-family:'Courier New',monospace;font-size:16px;font-weight:700;letter-spacing:2px;color:#ffffff;vertical-align:middle;">RUST</span><span style="font-family:'Courier New',monospace;font-size:16px;font-weight:600;letter-spacing:2px;color:#4ade80;vertical-align:middle;">PING</span>
+                    <img src="{logo_uri}" width="24" height="24" alt="RustPing" style="display:inline-block;width:24px;height:24px;vertical-align:middle;margin-right:10px;border:0;" />
+                    <span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:700;letter-spacing:0.14em;color:#0f172a;vertical-align:middle;">RUST</span><span style="font-family:'DM Mono','Courier New',monospace;font-size:14px;font-weight:500;letter-spacing:0.14em;color:#64748b;vertical-align:middle;">PING</span>
                   </td>
                   <td align="right" style="vertical-align:middle;">
-                    <span style="font-family:'Courier New',monospace;font-size:10px;letter-spacing:1.5px;color:#94a3b8;text-transform:uppercase;">INFRASTRUCTURE MONITOR</span>
+                    <span style="font-family:'DM Mono','Courier New',monospace;font-size:10px;letter-spacing:0.12em;color:#64748b;text-transform:uppercase;">RUSTPING &gt; <strong style="color:#0f172a;">ALERTS</strong></span>
                   </td>
                 </tr>
               </table>
@@ -188,44 +215,47 @@ fn build_rustping_alert_html(
 
           <!-- Status Banner -->
           <tr>
-            <td style="padding:28px 28px 16px 28px;">
-              <span style="display:inline-block;padding:5px 12px;font-family:'Courier New',monospace;font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;background-color:{badge_bg};color:{badge_fg};border:1px solid {badge_fg};">{badge_text}</span>
-              <h1 style="margin:14px 0 8px 0;font-size:22px;line-height:1.3;font-weight:700;color:#0f172a;">{headline}</h1>
-              <p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">{subtext}</p>
+            <td style="padding:24px 24px 16px 24px;">
+              <span style="display:inline-block;padding:4px 10px;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;background-color:{badge_bg};color:{badge_fg};border:1px solid {badge_fg};">{badge_text}</span>
+              <h1 style="margin:12px 0 6px 0;font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">{headline}</h1>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#64748b;">{subtext}</p>
             </td>
           </tr>
 
-          <!-- Host Detail Card -->
+          <!-- Host Detail Panel Card -->
           <tr>
-            <td style="padding:8px 28px 24px 28px;">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;background-color:#f8fafc;">
+            <td style="padding:4px 24px 20px 24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;background-color:#ffffff;">
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;width:36%;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Host Name</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-size:14px;font-weight:700;color:#0f172a;">{device_name}</td>
+                  <td colspan="2" style="padding:10px 14px;background-color:#f8fafc;border-bottom:1px solid #e2e8f0;font-family:'DM Mono','Courier New',monospace;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Monitored Target Telemetry</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Address / Target</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:13px;color:#0f172a;">{device_ip}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;width:36%;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Host Name</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-size:13px;font-weight:700;color:#0f172a;">{device_name}</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Category</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#334155;">{category}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Address / Target</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:13px;color:#475569;">{device_ip}</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">ICMP Ping</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:13px;font-weight:700;color:{ping_color};">{ping_status}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Category</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-size:13px;color:#334155;">{category}</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">HTTP / Web Probe</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:13px;font-weight:700;color:{http_color};">{http_status}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">ICMP Ping</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:13px;font-weight:700;color:{ping_color};">{ping_status}</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Throughput</td>
-                  <td style="padding:14px 16px;border-bottom:1px solid #e2e8f0;font-family:'Courier New',monospace;font-size:13px;color:#334155;">{bandwidth}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">HTTP / Web Probe</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:13px;font-weight:700;color:{http_color};">{http_status}</td>
                 </tr>
                 <tr>
-                  <td style="padding:14px 16px;font-family:'Courier New',monospace;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:1px;">Detected At</td>
-                  <td style="padding:14px 16px;font-family:'Courier New',monospace;font-size:13px;color:#334155;">{date} {time}</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Throughput</td>
+                  <td style="padding:11px 14px;border-bottom:1px solid #f1f5f9;font-family:'DM Mono','Courier New',monospace;font-size:13px;color:#334155;">{bandwidth}</td>
+                </tr>
+                <tr>
+                  <td style="padding:11px 14px;font-family:'DM Mono','Courier New',monospace;font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Timestamp</td>
+                  <td style="padding:11px 14px;font-family:'DM Mono','Courier New',monospace;font-size:13px;color:#334155;">{date} {time}</td>
                 </tr>
               </table>
             </td>
@@ -234,10 +264,20 @@ fn build_rustping_alert_html(
           <!-- Action Button -->
           {console_cta}
 
-          <!-- Footer -->
+          <!-- Website-Matched Footer -->
           <tr>
-            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 28px;font-size:12px;color:#64748b;">
-              Automated incident notification generated by <strong>RustPing</strong> Self-Hosted Infrastructure Monitor.
+            <td style="background-color:#ffffff;border-top:1px solid #e2e8f0;padding:14px 24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td style="vertical-align:middle;font-size:11px;color:#334155;font-weight:500;">
+                    <img src="{logo_uri}" width="16" height="16" alt="" style="display:inline-block;width:16px;height:16px;vertical-align:middle;margin-right:8px;border:0;" />
+                    <span style="vertical-align:middle;">&copy; 2026 RustPing. All rights reserved.</span>
+                  </td>
+                  <td align="right" style="vertical-align:middle;font-size:11px;color:#64748b;">
+                    Automated Infrastructure Notification
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
         </table>
@@ -246,6 +286,7 @@ fn build_rustping_alert_html(
   </table>
 </body>
 </html>"#,
+        logo_uri = logo_uri,
         badge_text = html_escape(badge_text),
         badge_bg = badge_bg,
         badge_fg = badge_fg,
@@ -828,8 +869,7 @@ impl EmailService {
 
         let mut email_builder = Message::builder()
             .from(config.sender_email.parse()?)
-            .subject(format!("RustPing Status Report - {}", date))
-            .header(lettre::message::header::ContentType::TEXT_HTML);
+            .subject(format!("RustPing | Infrastructure Status Summary — {}", date));
 
         for recipient in &config.recipients {
             if !recipient.trim().is_empty() {
@@ -837,7 +877,7 @@ impl EmailService {
             }
         }
 
-        let email = email_builder.body(html_body)?;
+        let email = build_html_email_message(email_builder, &html_body)?;
         let mailer = match self.get_mailer().await {
             Ok(m) => m,
             Err(e) => {
@@ -881,9 +921,9 @@ impl EmailService {
         );
 
         let subject = if log_data.recovered {
-            format!("[RustPing Alert] Host Recovered: {device_name}")
+            format!("RustPing Alert | Host Recovered: {device_name}")
         } else if config.email_subject.trim().is_empty() {
-            format!("[RustPing Alert] Host Down: {device_name}")
+            format!("RustPing Alert | Host Unreachable: {device_name}")
         } else {
             config
                 .email_subject
@@ -931,8 +971,7 @@ impl EmailService {
 
         let mut email_builder = Message::builder()
             .from(config.sender_email.trim().parse()?)
-            .subject(subject)
-            .header(lettre::message::header::ContentType::TEXT_HTML);
+            .subject(subject);
 
         for recipient in &config.recipients {
             if !recipient.trim().is_empty() {
@@ -940,7 +979,7 @@ impl EmailService {
             }
         }
 
-        let email = email_builder.body(html_body)?;
+        let email = build_html_email_message(email_builder, &html_body)?;
         let mailer = self.get_mailer().await?;
 
         match timeout(SMTP_TIMEOUT, mailer.send(email)).await {
@@ -980,27 +1019,28 @@ impl EmailService {
 
         let now = chrono::Local::now();
         let html_body = build_rustping_alert_html(
-            "HOST DOWN (TEST ALERT)",
-            "#fef2f2",
-            "#dc2626",
-            "RustPing SMTP Test Alert",
-            "Your SMTP gateway is configured correctly. When a monitored host goes down, alerts will arrive in this exact RustPing console format.",
-            "Sample Production Host",
-            "192.168.1.10",
-            "Network / Test",
+            "SMTP VERIFIED",
+            "#ecfdf5",
+            "#15803d",
+            "SMTP Configuration Verified",
+            "Your SMTP gateway credentials and TLS transport were verified successfully. Scheduled SLA reports and host incident notifications will be delivered from this console using this format.",
+            "RustPing Gateway Check",
+            "SMTP Relay",
+            "Notifications / SMTP",
             &now.format("%Y-%m-%d").to_string(),
             &now.format("%H:%M:%S").to_string(),
-            "Down",
-            "Down",
-            "0.00 Mbps",
+            "Up",
+            "N/A",
+            "—",
         );
 
-        let email = Message::builder()
-            .from(config.sender_email.trim().parse()?)
-            .to(test_email.trim().parse()?)
-            .subject("[RustPing] SMTP Test Alert — Host Down Preview")
-            .header(lettre::message::header::ContentType::TEXT_HTML)
-            .body(html_body)?;
+        let email = build_html_email_message(
+            Message::builder()
+                .from(config.sender_email.trim().parse()?)
+                .to(test_email.trim().parse()?)
+                .subject("RustPing | SMTP Delivery Verification"),
+            &html_body,
+        )?;
 
         let mailer = self.get_mailer().await?;
 
@@ -1041,12 +1081,13 @@ impl EmailService {
         }
         let mailer = self.get_mailer().await?;
         for recipient in targets {
-            let email = Message::builder()
-                .from(config.sender_email.trim().parse()?)
-                .to(recipient.trim().parse()?)
-                .subject(subject)
-                .header(lettre::message::header::ContentType::TEXT_HTML)
-                .body(html_body.to_string())?;
+            let email = build_html_email_message(
+                Message::builder()
+                    .from(config.sender_email.trim().parse()?)
+                    .to(recipient.trim().parse()?)
+                    .subject(subject),
+                html_body,
+            )?;
             timeout(SMTP_TIMEOUT, mailer.send(email))
                 .await
                 .map_err(|_| anyhow::anyhow!("Email send timed out"))??;
@@ -1231,5 +1272,40 @@ mod tests {
         assert!(decrypt_email_config_envelope(&parsed_env, &wrong_key).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mime_embeds_inline_rustping_logo_cid_for_smtp_clients() {
+        let html = build_rustping_alert_html(
+            "SMTP VERIFIED",
+            "#ecfdf5",
+            "#15803d",
+            "SMTP Configuration Verified",
+            "Verified relay.",
+            "Core Gateway",
+            "10.0.0.1",
+            "Network",
+            "2026-12-10",
+            "12:00:00",
+            "Up",
+            "Up",
+            "10.00 Mbps",
+        );
+        assert!(html.contains(&rustping_logo_data_uri()));
+        assert!(html.contains("© 2026 RustPing. All rights reserved.") || html.contains("&copy; 2026 RustPing. All rights reserved."));
+
+        let msg = build_html_email_message(
+            Message::builder()
+                .from("sender@example.com".parse().unwrap())
+                .to("ops@example.com".parse().unwrap())
+                .subject("RustPing | SMTP Delivery Verification"),
+            &html,
+        )
+        .unwrap();
+        let raw = String::from_utf8_lossy(&msg.formatted()).to_string();
+        assert!(raw.contains("multipart/related"));
+        assert!(raw.contains("Content-ID: <rustping-logo@rustping.local>"));
+        assert!(raw.contains("cid:rustping-logo@rustping.local"));
+        assert!(!raw.contains(&rustping_logo_data_uri()));
     }
 }

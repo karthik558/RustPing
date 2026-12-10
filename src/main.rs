@@ -4257,19 +4257,54 @@ async fn dispatch_pending_outbox(db: &Database, email_service: &EmailService) {
         }
 
         if notify_em && email_enabled {
-            let html_body = format!(
-                "<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0'>\
-                 <h2 style='margin:0 0 8px'>{}</h2>\
-                 <p style='margin:0 0 8px;color:#334155'>{}</p>\
-                 <small style='color:#64748b'>Target: {} ({}) at {}</small></div>",
-                email::html_escape(&item.title),
-                email::html_escape(&item.message),
-                email::html_escape(parsed["device_name"].as_str().unwrap_or("")),
-                email::html_escape(parsed["device_ip"].as_str().unwrap_or("")),
-                email::html_escape(&item.created_at_utc),
+            let sev_upper = item.severity.to_ascii_uppercase();
+            let is_recovery = item.title.to_ascii_lowercase().contains("recover")
+                || item.title.to_ascii_lowercase().contains("resolved")
+                || item.message.to_ascii_lowercase().contains("recovered");
+            let is_warn = item.severity.eq_ignore_ascii_case("warning")
+                || item.severity.eq_ignore_ascii_case("warn");
+            let (badge_text, badge_bg, badge_fg) = if is_recovery {
+                ("HOST RECOVERED", "#ecfdf5", "#15803d")
+            } else if is_warn {
+                ("WARNING ALERT", "#fffbeb", "#b45309")
+            } else {
+                ("HOST DOWN", "#fef2f2", "#dc2626")
+            };
+            let ping_txt = parsed["ping_status"].as_str().unwrap_or(if is_recovery {
+                "Up"
+            } else {
+                sev_upper.as_str()
+            });
+            let http_txt = parsed["http_status"].as_str().unwrap_or("N/A");
+            let bw_txt = parsed["bandwidth"].as_str().unwrap_or("—");
+            let dev_cat = parsed["category"].as_str().unwrap_or("Infrastructure");
+            let (date_part, time_part) = item
+                .created_at_utc
+                .split_once('T')
+                .map(|(d, t)| (d, t.trim_end_matches('Z')))
+                .unwrap_or((item.created_at_utc.as_str(), ""));
+            let html_body = email::build_rustping_alert_html(
+                badge_text,
+                badge_bg,
+                badge_fg,
+                &item.title,
+                &item.message,
+                parsed["device_name"].as_str().unwrap_or("Monitored Host"),
+                parsed["device_ip"].as_str().unwrap_or("—"),
+                dev_cat,
+                date_part,
+                time_part,
+                ping_txt,
+                http_txt,
+                bw_txt,
             );
+            let subject = if item.title.starts_with("RustPing") {
+                item.title.clone()
+            } else {
+                format!("RustPing Alert | {}", item.title)
+            };
             // When email service isn't configured, don't treat skipped email as failure unless SMTP is configured
-            let email_res = email_service.send_custom_html(&[], &item.title, &html_body).await;
+            let email_res = email_service.send_custom_html(&[], &subject, &html_body).await;
             if let Err(ref e) = email_res {
                 let lower = e.to_string().to_ascii_lowercase();
                 if !lower.contains("not configured") && !lower.contains("disabled") {
