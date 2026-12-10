@@ -5229,12 +5229,13 @@ onBeforeUnmount(() => {
 
               <section v-if="localHostSummary" class="panel discovery-local-card">
                 <div class="discovery-local-meta">
+                  <small class="discovery-local-kicker">LOCAL SYSTEM</small>
                   <div class="discovery-local-title">
                     <strong>{{ localHostSummary.hostname }}</strong>
                     <em class="host-self-tag">THIS HOST</em>
                     <span class="mono" style="font-size:12px;color:var(--muted)">{{ localHostSummary.ip }}</span>
                   </div>
-                  <div class="mono" style="font-size:11px;color:var(--muted)">
+                  <div class="discovery-local-specs mono">
                     OS: {{ localHostSummary.os }} · Interface: {{ localHostSummary.interface }} · MAC: {{ localHostSummary.mac || '—' }} · Probes: {{ (localHostSummary.ports || []).join(', ') }}
                   </div>
                 </div>
