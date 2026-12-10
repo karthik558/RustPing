@@ -35,7 +35,7 @@ const pageTitles = {
   interfaces: 'Interfaces & Links',
   flows_events: 'Flows & Events',
   assurance: 'Service Assurance',
-  wireless: 'Wireless (Aruba)',
+  wireless: 'Wireless Controllers',
   inventory_ext: 'IPAM & Configs',
   enterprise_admin: 'Enterprise Auth & Ops',
   sensors: 'Sensors',
@@ -70,7 +70,20 @@ const verifyingSession = ref(
 const sidebarStateKey = 'rustping-sidebar-collapsed'
 const sidebarCollapsed = ref(window.sessionStorage?.getItem(sidebarStateKey) === 'true')
 const sidebarLogo = ref(null)
-const theme = ref(localStorage.getItem('rustping-theme') || 'light')
+function resolveInitialTheme() {
+  const stored = localStorage.getItem('rustping-theme')
+  if (stored === 'dark' || stored === 'light') return stored
+  try {
+    const saved = JSON.parse(localStorage.getItem('rustping-settings') || '{}')
+    if (saved?.theme === 'Dark') return 'dark'
+    if (saved?.theme === 'Light') return 'light'
+  } catch {}
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark'
+  }
+  return 'light'
+}
+const theme = ref(resolveInitialTheme())
 const settingsSection = ref('all')
 watch([route, settingsSection, verifyingSession], ([page, section, verifying]) => {
   if (typeof document === 'undefined' || verifying) return
@@ -3231,7 +3244,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="site" :class="[(isApp || informationRoutes.includes(route)) ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
+  <div class="site" :class="[(isApp || informationRoutes.includes(route) || route === 'login') ? `theme-${theme.toLowerCase()}` : 'theme-dark', `density-${(userSettings.density || 'Comfortable').toLowerCase()}`]">
     <!-- Dynamic Interactive Floating Tooltip -->
     <div v-if="hoverTooltip.visible" class="floating-tooltip" :style="{ left: `${hoverTooltip.x}px`, top: `${hoverTooltip.y}px` }">
       <small>{{ hoverTooltip.title }}</small>
@@ -3384,6 +3397,7 @@ onBeforeUnmount(() => {
             <a href="/#/terms">Terms &amp; conditions</a>
             <a href="/#/privacy">Privacy</a>
             <a href="/#/help">Help &amp; license</a>
+            <button type="button" class="login-theme-toggle" @click="toggleTheme">{{ theme === 'dark' ? 'Light mode' : 'Dark mode' }}</button>
           </nav>
           <span>© 2026 RustPing. All rights reserved.</span>
         </footer>
@@ -3420,7 +3434,7 @@ onBeforeUnmount(() => {
               <button :class="{active: route === 'interfaces'}" title="Interfaces & Links" @click="go('interfaces')"><Network :size="18" /><span v-if="!sidebarCollapsed">Interfaces &amp; Links</span></button>
               <button :class="{active: route === 'flows_events'}" title="Flows & Events" @click="go('flows_events')"><Activity :size="18" /><span v-if="!sidebarCollapsed">Flows &amp; Events</span></button>
               <button :class="{active: route === 'assurance'}" title="Service Assurance" @click="go('assurance')"><ShieldCheck :size="18" /><span v-if="!sidebarCollapsed">Service Assurance</span></button>
-              <button :class="{active: route === 'wireless'}" title="Wireless (Aruba)" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless (Aruba)</span></button>
+              <button :class="{active: route === 'wireless'}" title="Wireless Controllers" @click="go('wireless')"><Wifi :size="18" /><span v-if="!sidebarCollapsed">Wireless</span></button>
               <button :class="{active: route === 'inventory_ext'}" title="IPAM &amp; Configs" @click="go('inventory_ext')"><Database :size="18" /><span v-if="!sidebarCollapsed">IPAM &amp; Configs</span></button>
               <button :class="{active: route === 'enterprise_admin'}" title="Enterprise Auth &amp; Ops" @click="go('enterprise_admin')"><Users :size="18" /><span v-if="!sidebarCollapsed">Enterprise Auth</span></button>
               <button :class="{active: route === 'map'}" title="Topology Map" @click="go('map')"><MapIcon :size="18" /><span v-if="!sidebarCollapsed">Topology Map</span></button>

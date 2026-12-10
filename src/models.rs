@@ -1280,8 +1280,15 @@ pub struct ServicePathCompareResponse {
 pub struct ArubaConnector {
     pub id: String,
     pub name: String,
+    pub vendor: String, // "aruba_central" | "tplink_omada" | "unifi" | "cisco_meraki" | "cisco_wlc" | "ruckus" | "juniper_mist" | "generic_json"
     pub base_url: String,
     pub api_version: String,
+    pub controller_site_id: String,
+    pub auth_header_name: String,
+    pub insecure_tls: bool,
+    pub custom_aps_path: String,
+    pub custom_clients_path: String,
+    pub custom_sites_path: String,
     pub client_id: String,
     pub oauth_token_url: String,
     pub enabled: bool,

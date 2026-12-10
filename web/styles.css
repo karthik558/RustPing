@@ -287,9 +287,13 @@ a { color: inherit; text-decoration: none; }
 .faq-section h2{font-size:58px;margin-bottom:50px}.faq-list{border-top:1px solid var(--line)}.faq-list article{border-bottom:1px solid var(--line)}.faq-list button{width:100%;min-height:68px;background:transparent;border:0;display:grid;grid-template-columns:40px 1fr 20px;align-items:center;text-align:left;cursor:pointer}.faq-list button small{color:#626962;font:8px "DM Mono",monospace}.faq-list button span{font-size:12px}.faq-list svg{color:var(--lime);transition:.2s}.faq-list p{max-height:0;overflow:hidden;margin:0 0 0 40px;color:#747c75;font-size:11px;line-height:1.7;transition:.25s;max-width:650px}.faq-list article.open p{max-height:100px;padding-bottom:24px}.faq-list article.open svg{transform:rotate(180deg)}
 .cta-section{background:var(--lime);color:#090c09;padding:72px 0}.cta-section>div{display:flex;align-items:center;justify-content:space-between}.cta-section small{font:8px "DM Mono",monospace;letter-spacing:.14em}.cta-section h2{font-size:58px;margin-top:22px}.dark-button{background:#090b09;color:#f6f7f4}.dark-button:hover{transform:translateY(-2px)}
 .site-footer{min-height:180px;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:30px}.site-footer img{width:130px}.site-footer>div{display:flex;justify-content:flex-end;gap:25px;color:#697069;font-size:9px}.site-footer small{grid-column:1/-1;border-top:1px solid var(--line);padding-top:20px;color:#424843;font:7px "DM Mono",monospace}
-.auth-page{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:#f5f7fa}
+.auth-page{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:var(--ink);color:#e2e8f0}
 .auth-center{flex:1;width:100%;display:flex;align-items:center;justify-content:center;padding:24px}
-.login-footer{width:100%;padding:14px 28px;border-top:1px solid #e2e8f0;background:#ffffff;text-align:center;font-size:11px;font-weight:500;color:#64748b}
+.login-footer{width:100%;padding:14px 28px;border-top:1px solid var(--line);background:var(--surface);text-align:center;font-size:11px;font-weight:500;color:var(--muted)}
+.login-theme-toggle{border:0;background:transparent;padding:0;color:inherit;cursor:pointer;font:inherit}
+.login-theme-toggle:hover{color:var(--lime)}
+.theme-light .auth-page{background:#f5f7fa;color:#0f172a}
+.theme-light .login-footer{border-top-color:#e2e8f0;background:#ffffff;color:#64748b}
 .app-shell{display:grid;grid-template-columns:196px 1fr;min-height:100vh;background:var(--ink);transition:grid-template-columns 0.25s ease}
 .app-shell.collapsed{grid-template-columns:56px 1fr}
 .app-sidebar{position:sticky;top:0;height:100dvh;background:#1d202b;border-right:1px solid var(--line);padding:18px 10px;display:flex;flex-direction:column;z-index:20;transition:width 0.25s ease, padding 0.25s ease}
@@ -1025,10 +1029,10 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 .login-card {
   width: 100%;
   max-width: 400px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+  background: var(--surface);
+  border: 1px solid var(--line);
   padding: 36px 32px;
-  color: #0f172a;
+  color: #e2e8f0;
 }
 .login-card-brand {
   display: flex;
@@ -1036,10 +1040,10 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   gap: 10px;
   margin-bottom: 24px;
 }
-.login-wordmark b { color: #0f172a; }
-.login-wordmark em { color: #15803d; }
+.login-wordmark b { color: #f3f5f0; }
+.login-wordmark em { color: var(--lime); }
 .login-card h2 {
-  color: #0f172a;
+  color: #f1f5f9;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -1047,7 +1051,7 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
 }
 .login-card label {
   display: block;
-  color: #334155;
+  color: var(--muted-2);
   font-size: 12px;
   font-weight: 600;
   margin-bottom: 16px;
@@ -1057,14 +1061,14 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   height: 42px;
   margin-top: 6px;
   padding: 0 12px;
-  color: #0f172a;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
+  color: #f1f5f9;
+  background: #171922;
+  border: 1px solid var(--line);
   outline: 0;
   font-weight: 400;
 }
 .login-card input:focus {
-  border-color: #15803d;
+  border-color: var(--lime);
 }
 .password-input-wrap {
   position: relative;
@@ -1084,14 +1088,34 @@ input[type="checkbox"]{accent-color:var(--lime);cursor:pointer}
   place-items: center;
   border: 0;
   background: transparent;
-  color: #64748b;
+  color: var(--muted);
 }
 .password-eye-btn:hover {
-  color: #0f172a;
+  color: #f1f5f9;
 }
 .login-card input::placeholder {
-  color: #94a3b8;
+  color: #64748b;
 }
+.theme-light .login-card {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f172a;
+}
+.theme-light .login-wordmark b { color: #0f172a; }
+.theme-light .login-wordmark em { color: #15803d; }
+.theme-light .login-card h2 { color: #0f172a; }
+.theme-light .login-card label { color: #334155; }
+.theme-light .login-card input {
+  color: #0f172a;
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+.theme-light .login-card input:focus {
+  border-color: #15803d;
+}
+.theme-light .password-eye-btn { color: #64748b; }
+.theme-light .password-eye-btn:hover { color: #0f172a; }
+.theme-light .login-card input::placeholder { color: #94a3b8; }
 .login-card .signal-button {
   width: 100%;
   height: 42px;

@@ -744,8 +744,15 @@ impl Database {
             CREATE TABLE IF NOT EXISTS aruba_connectors (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                vendor TEXT NOT NULL DEFAULT 'aruba_central',
                 base_url TEXT NOT NULL,
                 api_version TEXT NOT NULL DEFAULT 'v2',
+                controller_site_id TEXT NOT NULL DEFAULT '',
+                auth_header_name TEXT NOT NULL DEFAULT 'Authorization',
+                insecure_tls INTEGER NOT NULL DEFAULT 0,
+                custom_aps_path TEXT NOT NULL DEFAULT '',
+                custom_clients_path TEXT NOT NULL DEFAULT '',
+                custom_sites_path TEXT NOT NULL DEFAULT '',
                 client_id TEXT NOT NULL DEFAULT '',
                 oauth_token_url TEXT NOT NULL DEFAULT '',
                 enabled INTEGER NOT NULL DEFAULT 1,
@@ -959,6 +966,27 @@ impl Database {
                 created_at_utc TEXT NOT NULL
             );"
         )?;
+        for (column, definition) in [
+            ("vendor", "TEXT NOT NULL DEFAULT 'aruba_central'"),
+            ("controller_site_id", "TEXT NOT NULL DEFAULT ''"),
+            ("auth_header_name", "TEXT NOT NULL DEFAULT 'Authorization'"),
+            ("insecure_tls", "INTEGER NOT NULL DEFAULT 0"),
+            ("custom_aps_path", "TEXT NOT NULL DEFAULT ''"),
+            ("custom_clients_path", "TEXT NOT NULL DEFAULT ''"),
+            ("custom_sites_path", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            let exists: bool = migration.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('aruba_connectors') WHERE name=?1)",
+                [column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                migration.execute(
+                    &format!("ALTER TABLE aruba_connectors ADD COLUMN {column} {definition}"),
+                    [],
+                )?;
+            }
+        }
         migration.execute("CREATE UNIQUE INDEX IF NOT EXISTS traffic_ledger_sample_key ON traffic_ledger(sample_key) WHERE sample_key IS NOT NULL", [])?;
         migration.commit()?;
 
@@ -7359,17 +7387,34 @@ impl Database {
         } else {
             sec.connector.id.trim().to_string()
         };
+        let vendor = if sec.connector.vendor.trim().is_empty() {
+            "aruba_central"
+        } else {
+            sec.connector.vendor.trim()
+        };
+        let auth_header = if sec.connector.auth_header_name.trim().is_empty() {
+            "Authorization"
+        } else {
+            sec.connector.auth_header_name.trim()
+        };
         let cs_enc = crate::auth_crypto::seal_connector_secret(&sec.client_secret, &id);
         let rt_enc = crate::auth_crypto::seal_connector_secret(&sec.refresh_token, &id);
         let at_enc = crate::auth_crypto::seal_connector_secret(&sec.access_token, &id);
         conn.execute(
             "INSERT INTO aruba_connectors
-             (id, name, base_url, api_version, client_id, oauth_token_url, enabled, client_secret_enc, refresh_token_enc, access_token_enc, token_expires_at, last_sync_utc, last_status, last_error, last_rate_limit_retry_after_secs)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+             (id, name, vendor, base_url, api_version, controller_site_id, auth_header_name, insecure_tls, custom_aps_path, custom_clients_path, custom_sites_path, client_id, oauth_token_url, enabled, client_secret_enc, refresh_token_enc, access_token_enc, token_expires_at, last_sync_utc, last_status, last_error, last_rate_limit_retry_after_secs)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
              ON CONFLICT(id) DO UPDATE SET
                name=excluded.name,
+               vendor=excluded.vendor,
                base_url=excluded.base_url,
                api_version=excluded.api_version,
+               controller_site_id=excluded.controller_site_id,
+               auth_header_name=excluded.auth_header_name,
+               insecure_tls=excluded.insecure_tls,
+               custom_aps_path=excluded.custom_aps_path,
+               custom_clients_path=excluded.custom_clients_path,
+               custom_sites_path=excluded.custom_sites_path,
                client_id=excluded.client_id,
                oauth_token_url=excluded.oauth_token_url,
                enabled=excluded.enabled,
@@ -7380,8 +7425,15 @@ impl Database {
             params![
                 id,
                 sec.connector.name,
+                vendor,
                 sec.connector.base_url,
                 if sec.connector.api_version.is_empty() { "v2" } else { sec.connector.api_version.as_str() },
+                sec.connector.controller_site_id,
+                auth_header,
+                if sec.connector.insecure_tls { 1 } else { 0 },
+                sec.connector.custom_aps_path,
+                sec.connector.custom_clients_path,
+                sec.connector.custom_sites_path,
                 sec.connector.client_id,
                 sec.connector.oauth_token_url,
                 if sec.connector.enabled { 1 } else { 0 },
@@ -7405,7 +7457,7 @@ impl Database {
     pub fn get_aruba_connector_with_secrets(&self, id: &str) -> Result<Option<ArubaConnectorSecrets>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, name, base_url, api_version, client_id, oauth_token_url, enabled, client_secret_enc, refresh_token_enc, access_token_enc, token_expires_at, last_sync_utc, last_status, last_error, last_rate_limit_retry_after_secs
+            "SELECT id, name, base_url, api_version, client_id, oauth_token_url, enabled, client_secret_enc, refresh_token_enc, access_token_enc, token_expires_at, last_sync_utc, last_status, last_error, last_rate_limit_retry_after_secs, COALESCE(vendor, 'aruba_central'), COALESCE(controller_site_id, ''), COALESCE(auth_header_name, 'Authorization'), COALESCE(insecure_tls, 0), COALESCE(custom_aps_path, ''), COALESCE(custom_clients_path, ''), COALESCE(custom_sites_path, '')
              FROM aruba_connectors WHERE id=?1",
             params![id],
             |r| {
@@ -7420,8 +7472,15 @@ impl Database {
                     connector: ArubaConnector {
                         id: cid,
                         name: r.get(1)?,
+                        vendor: r.get(15)?,
                         base_url: r.get(2)?,
                         api_version: r.get(3)?,
+                        controller_site_id: r.get(16)?,
+                        auth_header_name: r.get(17)?,
+                        insecure_tls: r.get::<_, i64>(18)? != 0,
+                        custom_aps_path: r.get(19)?,
+                        custom_clients_path: r.get(20)?,
+                        custom_sites_path: r.get(21)?,
                         client_id: r.get(4)?,
                         oauth_token_url: r.get(5)?,
                         enabled: r.get::<_, i64>(6)? != 0,

@@ -11,6 +11,7 @@ const emit = defineEmits(['flash'])
 const activeTab = ref('sites')
 const loading = ref(false)
 const syncingId = ref('')
+const showCustomPaths = ref(false)
 const overview = ref({
   connectors: [],
   sites: [],
@@ -28,14 +29,124 @@ const clientSearch = ref({ clients: [], ambiguous: false, ambiguous_reason: null
 const selectedClientKey = ref('')
 const clientEvents = ref([])
 
-const cName = ref('Aruba Central Primary')
-const cBaseUrl = ref('https://apigw-prod2.central.arubanetworks.com')
-const cVersion = ref('v2')
-const cOauthUrl = ref('https://apigw-prod2.central.arubanetworks.com/oauth2/token')
+const vendorPresets = {
+  aruba_central: {
+    label: 'HPE Aruba Central',
+    name: 'HPE Aruba Central',
+    baseUrl: 'https://apigw-prod2.central.arubanetworks.com',
+    oauthUrl: 'https://apigw-prod2.central.arubanetworks.com/oauth2/token',
+    version: 'v2',
+    authHeader: 'Authorization',
+    siteHint: 'Optional site filter',
+    insecureTls: false
+  },
+  tplink_omada: {
+    label: 'TP-Link Omada SDN',
+    name: 'TP-Link Omada Controller',
+    baseUrl: 'https://omada.local:8043',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'Authorization',
+    siteHint: 'default or omadacId/siteId',
+    insecureTls: true
+  },
+  unifi: {
+    label: 'Ubiquiti UniFi',
+    name: 'UniFi Network Controller',
+    baseUrl: 'https://unifi.local',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'X-API-KEY',
+    siteHint: 'default',
+    insecureTls: true
+  },
+  cisco_meraki: {
+    label: 'Cisco Meraki',
+    name: 'Cisco Meraki Wireless',
+    baseUrl: 'https://api.meraki.com',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'X-Cisco-Meraki-API-Key',
+    siteHint: 'Network ID (e.g. L_123456)',
+    insecureTls: false
+  },
+  cisco_wlc: {
+    label: 'Cisco Catalyst / WLC',
+    name: 'Cisco C9800 WLC',
+    baseUrl: 'https://c9800.local',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'Authorization',
+    siteHint: 'default',
+    insecureTls: true
+  },
+  ruckus: {
+    label: 'Ruckus SmartZone / RUCKUS One',
+    name: 'Ruckus Wireless',
+    baseUrl: 'https://smartzone.local:8443',
+    oauthUrl: '',
+    version: 'v11_1',
+    authHeader: 'Authorization',
+    siteHint: 'domain / zone ID',
+    insecureTls: true
+  },
+  juniper_mist: {
+    label: 'Juniper Mist',
+    name: 'Juniper Mist Cloud',
+    baseUrl: 'https://api.mist.com',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'Authorization',
+    siteHint: 'Mist Site UUID',
+    insecureTls: false
+  },
+  generic_json: {
+    label: 'Generic REST Controller (Any Vendor)',
+    name: 'Wireless Controller',
+    baseUrl: 'https://controller.local',
+    oauthUrl: '',
+    version: 'v1',
+    authHeader: 'Authorization',
+    siteHint: 'default',
+    insecureTls: false
+  }
+}
+
+const vendorOptions = Object.entries(vendorPresets).map(([value, p]) => ({
+  label: p.label,
+  value
+}))
+
+const cVendor = ref('aruba_central')
+const cName = ref(vendorPresets.aruba_central.name)
+const cBaseUrl = ref(vendorPresets.aruba_central.baseUrl)
+const cVersion = ref(vendorPresets.aruba_central.version)
+const cSiteId = ref('')
+const cAuthHeader = ref(vendorPresets.aruba_central.authHeader)
+const cInsecureTls = ref(false)
+const cCustomApsPath = ref('')
+const cCustomClientsPath = ref('')
+const cCustomSitesPath = ref('')
+const cOauthUrl = ref(vendorPresets.aruba_central.oauthUrl)
 const cClientId = ref('')
 const cClientSecret = ref('')
 const cRefreshToken = ref('')
 const cAccessToken = ref('')
+
+function vendorLabel(v) {
+  return vendorPresets[v]?.label || v || 'Wireless Controller'
+}
+
+function applyVendorPreset(nextVendor) {
+  const p = vendorPresets[nextVendor] || vendorPresets.generic_json
+  cName.value = p.name
+  cBaseUrl.value = p.baseUrl
+  cOauthUrl.value = p.oauthUrl
+  cVersion.value = p.version
+  cAuthHeader.value = p.authHeader
+  cInsecureTls.value = p.insecureTls
+  if (nextVendor === 'generic_json') showCustomPaths.value = true
+}
 
 const siteDropdownOptions = computed(() => {
   const s = new Set()
@@ -82,16 +193,23 @@ async function loadClientEvents(ckey) {
 
 async function saveConnector() {
   if (!cName.value.trim() || !cBaseUrl.value.trim()) {
-    emit('flash', 'Connector name and base URL are required')
+    emit('flash', 'Connector name and controller base URL are required')
     return
   }
   const r = await fetch('/api/wireless/connectors', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      vendor: cVendor.value,
       name: cName.value.trim(),
       base_url: cBaseUrl.value.trim(),
-      api_version: cVersion.value.trim() || 'v2',
+      api_version: cVersion.value.trim() || 'v1',
+      controller_site_id: cSiteId.value.trim(),
+      auth_header_name: cAuthHeader.value.trim() || 'Authorization',
+      insecure_tls: cInsecureTls.value,
+      custom_aps_path: cCustomApsPath.value.trim(),
+      custom_clients_path: cCustomClientsPath.value.trim(),
+      custom_sites_path: cCustomSitesPath.value.trim(),
       oauth_token_url: cOauthUrl.value.trim(),
       client_id: cClientId.value.trim(),
       client_secret: cClientSecret.value,
@@ -104,10 +222,10 @@ async function saveConnector() {
     cClientSecret.value = ''
     cRefreshToken.value = ''
     cAccessToken.value = ''
-    emit('flash', 'Aruba Central read-only connector saved')
+    emit('flash', `${vendorLabel(cVendor.value)} read-only connector saved`)
     await loadAll()
   } else {
-    emit('flash', 'Failed to save connector')
+    emit('flash', 'Failed to save wireless connector')
   }
 }
 
@@ -117,7 +235,7 @@ async function syncConnector(id) {
     const r = await fetch(`/api/wireless/connectors/${encodeURIComponent(id)}/sync`, { method: 'POST' })
     if (r.ok) {
       const sum = await r.json()
-      emit('flash', `Aruba sync (${sum.status}): ${sum.aps_synced} APs, ${sum.clients_synced} clients`)
+      emit('flash', `Wireless sync (${sum.status}): ${sum.aps_synced} APs, ${sum.clients_synced} clients`)
       await loadAll()
     }
   } finally {
@@ -128,7 +246,7 @@ async function syncConnector(id) {
 async function deleteConnector(id) {
   const r = await fetch(`/api/wireless/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' })
   if (r.ok) {
-    emit('flash', 'Aruba connector removed')
+    emit('flash', 'Wireless connector removed')
     await loadAll()
   }
 }
@@ -151,8 +269,8 @@ onMounted(() => {
   <div data-testid="wireless-view">
     <div class="page-title">
       <div>
-        <h1>Aruba Central Wireless (Read-Only)</h1>
-        <p>Site, AP, radio, roaming history, and onboarding-stage client telemetry with explicit auth and telemetry-unavailable states.</p>
+        <h1>Wireless Controllers &amp; Telemetry</h1>
+        <p>Multi-vendor read-only controller sync for HPE Aruba, TP-Link Omada, Ubiquiti UniFi, Cisco Meraki/WLC, Ruckus, Juniper Mist, and custom REST endpoints.</p>
       </div>
       <div class="panel-actions">
         <CustomSelect v-model="selectedSite" compact min-width="200px" :options="siteDropdownOptions" @change="loadAll" />
@@ -196,29 +314,58 @@ onMounted(() => {
     <section class="panel" style="margin-bottom:16px">
       <div class="panel-title">
         <div>
-          <small>READ-ONLY API CONNECTORS ({{ (overview.connectors || []).length }})</small>
-          <h2>Configured Read-Only Connectors</h2>
+          <small>MULTI-VENDOR READ-ONLY CONNECTORS ({{ (overview.connectors || []).length }})</small>
+          <h2>Configured Wireless Controllers</h2>
+        </div>
+        <div v-if="canManageSettings" class="panel-actions">
+          <button type="button" class="outline-button compact" @click="showCustomPaths = !showCustomPaths">
+            {{ showCustomPaths ? 'Hide Custom Endpoints' : 'Custom Endpoints' }}
+          </button>
         </div>
       </div>
+
       <template v-if="canManageSettings">
-        <div class="field-grid enterprise-filter-grid" style="margin-bottom:14px">
+        <div class="field-grid enterprise-filter-grid">
+          <label>Vendor / Platform
+            <CustomSelect v-model="cVendor" min-width="100%" :options="vendorOptions" @change="applyVendorPreset" />
+          </label>
           <label>Connector Name<input v-model="cName" /></label>
-          <label>Aruba Base URL<input v-model="cBaseUrl" /></label>
-          <label>OAuth Token URL<input v-model="cOauthUrl" /></label>
-          <label>Client ID<input v-model="cClientId" /></label>
+          <label>Controller Base URL<input v-model="cBaseUrl" /></label>
+          <label>Site / Network / Org ID
+            <input v-model="cSiteId" :placeholder="vendorPresets[cVendor]?.siteHint || 'default'" />
+          </label>
+          <label>API Version<input v-model="cVersion" /></label>
+          <label>Auth Header<input v-model="cAuthHeader" placeholder="Authorization or X-Cisco-Meraki-API-Key" /></label>
+          <label>OAuth Token URL (Optional)<input v-model="cOauthUrl" /></label>
+          <label>Client ID (Optional)<input v-model="cClientId" /></label>
           <label>Client Secret<input v-model="cClientSecret" type="password" autocomplete="new-password" /></label>
           <label>Refresh Token<input v-model="cRefreshToken" type="password" autocomplete="new-password" /></label>
-          <label>Access Token<input v-model="cAccessToken" type="password" autocomplete="new-password" /></label>
+          <label>Access Token / API Key<input v-model="cAccessToken" type="password" autocomplete="new-password" /></label>
+        </div>
+
+        <div v-if="showCustomPaths || cVendor === 'generic_json'" class="field-grid enterprise-filter-grid" style="margin-top:12px">
+          <label>Custom Sites Path<input v-model="cCustomSitesPath" placeholder="e.g. api/v2/sites" /></label>
+          <label>Custom APs Path<input v-model="cCustomApsPath" placeholder="e.g. api/v2/sites/default/eaps" /></label>
+          <label>Custom Clients Path<input v-model="cCustomClientsPath" placeholder="e.g. api/v2/sites/default/clients" /></label>
+        </div>
+
+        <div class="alerts-form-footer" style="margin-bottom:14px">
+          <label class="rp-toggle-box">
+            <input type="checkbox" v-model="cInsecureTls" />
+            <span>Allow self-signed controller TLS</span>
+          </label>
           <button class="signal-button compact" @click="saveConnector">Save Read-Only Connector</button>
         </div>
       </template>
+
       <div class="data-table">
-        <div class="table-row table-head" style="grid-template-columns:1.1fr 1.4fr 0.9fr 1fr 160px;gap:12px">
-          <span>Name</span><span>Base URL</span><span>Status</span><span>Last Sync</span><span style="text-align:right">Actions</span>
+        <div class="table-row table-head" style="grid-template-columns:1.1fr 0.9fr 1.3fr 0.8fr 1fr 160px;gap:12px">
+          <span>Name</span><span>Vendor</span><span>Base URL / Site</span><span>Status</span><span>Last Sync</span><span style="text-align:right">Actions</span>
         </div>
-        <div v-for="c in overview.connectors || []" :key="c.id" class="table-row" style="grid-template-columns:1.1fr 1.4fr 0.9fr 1fr 160px;gap:12px">
-          <span><b>{{ c.name }}</b><br><small class="mono">API {{ c.api_version }} · secret={{ c.client_secret_configured ? 'set' : 'no' }}</small></span>
-          <span class="mono">{{ c.base_url }}</span>
+        <div v-for="c in overview.connectors || []" :key="c.id" class="table-row" style="grid-template-columns:1.1fr 0.9fr 1.3fr 0.8fr 1fr 160px;gap:12px">
+          <span><b>{{ c.name }}</b><br><small class="mono">API {{ c.api_version }} · secret={{ c.client_secret_configured || c.access_token_configured ? 'set' : 'no' }}</small></span>
+          <span class="mono">{{ vendorLabel(c.vendor) }}</span>
+          <span class="mono">{{ c.base_url }}<br v-if="c.controller_site_id"><small v-if="c.controller_site_id">site: {{ c.controller_site_id }}</small></span>
           <span><em :class="['status-pill', { offline: c.last_status !== 'ok' && c.last_status !== 'idle' }]"><i></i>{{ c.last_status }}</em><br v-if="c.last_error"><small class="mono">{{ c.last_error }}</small></span>
           <span class="mono">{{ c.last_sync_utc || 'Never' }}</span>
           <span class="row-action-btns">
@@ -227,7 +374,7 @@ onMounted(() => {
           </span>
         </div>
         <div v-if="!(overview.connectors || []).length" class="empty-state" style="min-height:90px">
-          <strong>No Aruba Central connectors configured</strong>
+          <strong>No wireless controller connectors configured</strong>
         </div>
       </div>
     </section>

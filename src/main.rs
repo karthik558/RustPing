@@ -3355,8 +3355,15 @@ async fn list_wireless_connectors_api(
 struct SaveArubaConnectorReq {
     id: String,
     name: String,
+    vendor: Option<String>,
     base_url: String,
     api_version: Option<String>,
+    controller_site_id: Option<String>,
+    auth_header_name: Option<String>,
+    insecure_tls: Option<bool>,
+    custom_aps_path: Option<String>,
+    custom_clients_path: Option<String>,
+    custom_sites_path: Option<String>,
     client_id: String,
     oauth_token_url: String,
     enabled: Option<bool>,
@@ -3385,18 +3392,53 @@ async fn save_wireless_connector_api(
         body.id.trim().to_string()
     };
     let existing = db.get_aruba_connector_with_secrets(&cid).ok().flatten();
+    let vendor = body
+        .vendor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| existing.as_ref().map(|e| e.connector.vendor.as_str()).filter(|s| !s.is_empty()))
+        .unwrap_or("aruba_central")
+        .to_string();
+    let default_ver = match vendor.as_str() {
+        "cisco_meraki" | "juniper_mist" | "tplink_omada" | "unifi" | "ruckus" | "cisco_wlc" | "generic_json" => "v1",
+        _ => "v2",
+    };
+    let default_auth_hdr = match vendor.as_str() {
+        "cisco_meraki" => "X-Cisco-Meraki-API-Key",
+        "unifi" => "Authorization",
+        _ => "Authorization",
+    };
     let sec = models::ArubaConnectorSecrets {
         connector: models::ArubaConnector {
             id: cid.clone(),
             name: body.name.trim().to_string(),
+            vendor: vendor.clone(),
             base_url: body.base_url.trim().trim_end_matches('/').to_string(),
             api_version: body
                 .api_version
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("v2")
+                .unwrap_or(default_ver)
                 .to_string(),
+            controller_site_id: body
+                .controller_site_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string(),
+            auth_header_name: body
+                .auth_header_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_auth_hdr)
+                .to_string(),
+            insecure_tls: body.insecure_tls.unwrap_or(false),
+            custom_aps_path: body.custom_aps_path.as_deref().map(str::trim).unwrap_or("").to_string(),
+            custom_clients_path: body.custom_clients_path.as_deref().map(str::trim).unwrap_or("").to_string(),
+            custom_sites_path: body.custom_sites_path.as_deref().map(str::trim).unwrap_or("").to_string(),
             client_id: body.client_id.trim().to_string(),
             oauth_token_url: body.oauth_token_url.trim().to_string(),
             enabled: body.enabled.unwrap_or(true),
@@ -3412,8 +3454,8 @@ async fn save_wireless_connector_api(
         Ok(saved) => {
             let _ = db.log_audit(
                 &auth.0.email,
-                "SAVE_ARUBA_CONNECTOR",
-                &format!("Saved read-only Aruba connector {} ({})", saved.name, saved.base_url),
+                "SAVE_WIRELESS_CONNECTOR",
+                &format!("Saved read-only {} connector {} ({})", saved.vendor, saved.name, saved.base_url),
             );
             Ok(Json(saved))
         }
@@ -3446,7 +3488,7 @@ async fn sync_wireless_connector_api(
     id: &str,
     db: &State<Database>,
 ) -> Json<aruba::ArubaSyncSummary> {
-    Json(aruba::sync_aruba_connector(db, id).await)
+    Json(aruba::sync_wireless_connector(db, id).await)
 }
 
 #[get("/api/wireless/overview?<connector_id>&<site>")]
